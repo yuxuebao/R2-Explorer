@@ -1,4 +1,4 @@
-import { type APIRequestContext } from "@playwright/test";
+import type { APIRequestContext } from "@playwright/test";
 
 const BASE = "http://localhost:8787";
 const BUCKET = "MY_BUCKET";
@@ -10,7 +10,11 @@ function encodeKey(key: string): string {
 
 /**
  * Upload a file to the test bucket via the worker API.
- * The upload endpoint expects raw binary body (application/octet-stream).
+ *
+ * The endpoint never reads the request's Content-Type header: an object's MIME
+ * type comes only from `?httpMetadata=` (base64 JSON). So the body is always
+ * sent as application/octet-stream and `contentType` is forwarded through the
+ * query string, which is what the dashboard itself does.
  */
 export async function uploadFile(
 	request: APIRequestContext,
@@ -19,11 +23,12 @@ export async function uploadFile(
 	contentType = "text/plain",
 ) {
 	const encoded = encodeKey(key);
+	const encodedMetadata = encodeKey(JSON.stringify({ contentType }));
 	const body =
 		typeof content === "string" ? Buffer.from(content, "utf-8") : content;
 
 	const resp = await request.post(
-		`${BASE}/api/buckets/${BUCKET}/upload?key=${encoded}`,
+		`${BASE}/api/buckets/${BUCKET}/upload?key=${encoded}&httpMetadata=${encodeURIComponent(encodedMetadata)}`,
 		{
 			data: body,
 			headers: {
@@ -61,10 +66,7 @@ export async function createFolder(
 /**
  * Delete an object from the test bucket.
  */
-export async function deleteObject(
-	request: APIRequestContext,
-	key: string,
-) {
+export async function deleteObject(request: APIRequestContext, key: string) {
 	const encoded = encodeKey(key);
 	await request.post(`${BASE}/api/buckets/${BUCKET}/delete`, {
 		data: { key: encoded },
