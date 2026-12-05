@@ -1,6 +1,7 @@
 import { OpenAPIRoute } from "chanfana";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
+import { getR2Bucket } from "../../foundation/buckets";
 import { decodeJson, decodeKey } from "../../foundation/encoding";
 import type { AppContext } from "../../types";
 
@@ -43,7 +44,7 @@ export class PutObject extends OpenAPIRoute {
 		const data = await this.getValidatedData<typeof this.schema>();
 
 		const bucketName = data.params.bucket;
-		const bucket = c.env[bucketName] as R2Bucket | undefined;
+		const bucket = getR2Bucket(c.env, bucketName);
 
 		if (!bucket) {
 			throw new HTTPException(500, {

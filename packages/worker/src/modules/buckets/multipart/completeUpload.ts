@@ -1,5 +1,6 @@
 import { OpenAPIRoute } from "chanfana";
 import { z } from "zod";
+import { getR2Bucket } from "../../../foundation/buckets";
 import { decodeKey } from "../../../foundation/encoding";
 import type { AppContext } from "../../../types";
 
@@ -34,13 +35,9 @@ export class CompleteUpload extends OpenAPIRoute {
 	async handle(c: AppContext) {
 		const data = await this.getValidatedData<typeof this.schema>();
 
-		const bucket = c.env[data.params.bucket];
+		const bucket = getR2Bucket(c.env, data.params.bucket);
 
-		if (
-			!bucket ||
-			typeof bucket !== "object" ||
-			!("resumeMultipartUpload" in bucket)
-		) {
+		if (!bucket) {
 			return Response.json(
 				{ error: `Bucket binding not found: ${data.params.bucket}` },
 				{ status: 500 },

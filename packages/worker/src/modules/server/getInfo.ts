@@ -1,4 +1,5 @@
 import { OpenAPIRoute } from "chanfana";
+import { isR2Bucket } from "../../foundation/buckets";
 import { settings } from "../../foundation/settings";
 import type { AppContext } from "../../types";
 
@@ -15,7 +16,7 @@ export class GetInfo extends OpenAPIRoute {
 		const buckets = [];
 
 		for (const [key, value] of Object.entries(c.env)) {
-			if (value.constructor.name === "R2Bucket") {
+			if (isR2Bucket(value)) {
 				buckets.push({
 					name: key,
 					publicUrl: bucketsConfig?.[key]?.publicUrl || null,

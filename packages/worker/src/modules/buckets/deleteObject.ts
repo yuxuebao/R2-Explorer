@@ -1,6 +1,7 @@
 import { OpenAPIRoute } from "chanfana";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
+import { getR2Bucket } from "../../foundation/buckets";
 import { decodeKey } from "../../foundation/encoding";
 import type { AppContext } from "../../types";
 
@@ -29,7 +30,7 @@ export class DeleteObject extends OpenAPIRoute {
 		const data = await this.getValidatedData<typeof this.schema>();
 
 		const bucketName = data.params.bucket; // Store bucket name
-		const bucket = c.env[bucketName] as R2Bucket | undefined; // Explicitly type as potentially undefined
+		const bucket = getR2Bucket(c.env, bucketName); // Explicitly type as potentially undefined
 
 		if (!bucket) {
 			// Using Hono's HTTPException for proper error response
