@@ -1,10 +1,9 @@
 name: Deploy
 
 on:
+  # 此 fork 不自动部署：push 到 main 不再触发，仅保留手动执行，
+  # 避免任何一次合并/同步直接覆盖线上 Worker。
   workflow_dispatch:
-  push:
-    branches:
-      - main
 
 jobs:
   deploy:
