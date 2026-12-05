@@ -1,6 +1,7 @@
 import { OpenAPIRoute } from "chanfana";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
+import { decodeJson, decodeKey } from "../../../foundation/encoding";
 import type { AppContext } from "../../../types";
 
 export class CreateUpload extends OpenAPIRoute {
@@ -44,33 +45,17 @@ export class CreateUpload extends OpenAPIRoute {
 			);
 		}
 
-		const key = decodeURIComponent(escape(atob(data.query.key)));
+		const key = decodeKey(data.query.key);
 
-		let customMetadata = undefined;
-		if (data.query.customMetadata) {
-			try {
-				customMetadata = JSON.parse(
-					decodeURIComponent(escape(atob(data.query.customMetadata))),
-				);
-			} catch {
-				throw new HTTPException(400, {
-					message: "Invalid customMetadata: expected base64-encoded JSON",
-				});
-			}
-		}
-
-		let httpMetadata = undefined;
-		if (data.query.httpMetadata) {
-			try {
-				httpMetadata = JSON.parse(
-					decodeURIComponent(escape(atob(data.query.httpMetadata))),
-				);
-			} catch {
-				throw new HTTPException(400, {
-					message: "Invalid httpMetadata: expected base64-encoded JSON",
-				});
-			}
-		}
+		const customMetadata = data.query.customMetadata
+			? decodeJson<Record<string, string>>(
+					data.query.customMetadata,
+					"customMetadata",
+				)
+			: undefined;
+		const httpMetadata = data.query.httpMetadata
+			? decodeJson<R2HTTPMetadata>(data.query.httpMetadata, "httpMetadata")
+			: undefined;
 
 		return await bucket.createMultipartUpload(key, {
 			customMetadata: customMetadata,

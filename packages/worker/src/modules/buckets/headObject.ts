@@ -1,6 +1,7 @@
 import { OpenAPIRoute } from "chanfana";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
+import { decodeKeyLenient } from "../../foundation/encoding";
 import type { AppContext } from "../../types";
 
 export class HeadObject extends OpenAPIRoute {
@@ -28,18 +29,7 @@ export class HeadObject extends OpenAPIRoute {
 			});
 		}
 
-		let filePath;
-		try {
-			filePath = decodeURIComponent(escape(atob(data.params.key)));
-		} catch {
-			try {
-				filePath = decodeURIComponent(
-					escape(atob(decodeURIComponent(data.params.key))),
-				);
-			} catch {
-				filePath = escape(atob(decodeURIComponent(data.params.key)));
-			}
-		}
+		const filePath = decodeKeyLenient(data.params.key);
 
 		const objectMeta = await bucket.head(filePath);
 

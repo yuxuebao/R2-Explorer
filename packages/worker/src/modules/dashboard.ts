@@ -14,6 +14,18 @@ export function dashboardIndex(c: AppContext) {
 	);
 }
 
+// Paths that must never be answered with the SPA shell. `/api/*` and `/share/*`
+// are JSON endpoints: serving them index.html would turn a missing route into a
+// 200 text/html response that clients then fail to parse. `/_cf` and `/cdn-cgi`
+// belong to Cloudflare.
+const RESERVED_PREFIXES = ["/api", "/share", "/cdn-cgi"];
+
+function isReservedPath(pathname: string): boolean {
+	return RESERVED_PREFIXES.some(
+		(prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`),
+	);
+}
+
 export async function dashboardRedirect(c: AppContext, next) {
 	if (c.env.ASSETS === undefined) {
 		return c.text(
@@ -23,6 +35,10 @@ export async function dashboardRedirect(c: AppContext, next) {
 	}
 
 	const url = new URL(c.req.url);
+
+	if (isReservedPath(url.pathname)) {
+		return await next();
+	}
 
 	if (!url.pathname.includes(".")) {
 		return c.env.ASSETS.fetch(new Request(url.origin));

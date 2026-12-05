@@ -1,7 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { setActivePinia, createPinia } from "pinia";
-import { useMainStore } from "stores/main-store";
 import { api } from "boot/axios";
+import { createPinia, setActivePinia } from "pinia";
+import { useMainStore } from "stores/main-store";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockServerConfig } from "../helpers";
 
 describe("main-store", () => {
@@ -146,6 +146,84 @@ describe("main-store", () => {
 			await store.loadServerConfigs(mockRouter as any, {} as any);
 
 			expect(mockRouter.replace).toHaveBeenCalledWith("/other-bucket/files");
+		});
+
+		it("ignores ?next=/ so login does not land on HomePage's permanent spinner", async () => {
+			const serverConfig = mockServerConfig();
+			vi.mocked(api.get).mockResolvedValue({ data: serverConfig });
+
+			const mockRouter = {
+				push: vi.fn(),
+				replace: vi.fn(),
+				currentRoute: { value: { fullPath: "/auth/login" } },
+			};
+
+			// This is exactly the URL the boot 401 redirect produces.
+			Object.defineProperty(window, "location", {
+				value: {
+					href: "http://localhost/auth/login?next=%2F",
+					origin: "http://localhost",
+				},
+				writable: true,
+			});
+
+			await store.loadServerConfigs(mockRouter as any, {} as any);
+
+			expect(mockRouter.replace).not.toHaveBeenCalled();
+			expect(mockRouter.push).toHaveBeenCalledWith({
+				name: "files-home",
+				params: { bucket: "my-bucket" },
+			});
+		});
+
+		it("ignores a ?next pointing back at the auth pages or off-site", async () => {
+			const serverConfig = mockServerConfig();
+			vi.mocked(api.get).mockResolvedValue({ data: serverConfig });
+
+			for (const next of ["/auth/login", "//evil.example.com"]) {
+				vi.clearAllMocks();
+				const mockRouter = {
+					push: vi.fn(),
+					replace: vi.fn(),
+					currentRoute: { value: { fullPath: "/auth/login" } },
+				};
+
+				Object.defineProperty(window, "location", {
+					value: {
+						href: `http://localhost/auth/login?next=${encodeURIComponent(next)}`,
+						origin: "http://localhost",
+					},
+					writable: true,
+				});
+
+				await store.loadServerConfigs(mockRouter as any, {} as any);
+
+				expect(mockRouter.replace).not.toHaveBeenCalled();
+				expect(mockRouter.push).toHaveBeenCalledWith({
+					name: "files-home",
+					params: { bucket: "my-bucket" },
+				});
+			}
+		});
+
+		it("does not crash when the instance exposes no buckets", async () => {
+			const serverConfig = mockServerConfig({ buckets: [] });
+			vi.mocked(api.get).mockResolvedValue({ data: serverConfig });
+
+			const mockRouter = {
+				push: vi.fn(),
+				replace: vi.fn(),
+				currentRoute: { value: { fullPath: "/" } },
+			};
+
+			Object.defineProperty(window, "location", {
+				value: { href: "http://localhost/", origin: "http://localhost" },
+				writable: true,
+			});
+
+			await store.loadServerConfigs(mockRouter as any, {} as any);
+
+			expect(mockRouter.push).not.toHaveBeenCalled();
 		});
 	});
 });
