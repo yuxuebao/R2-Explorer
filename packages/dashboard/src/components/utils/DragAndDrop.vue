@@ -34,7 +34,9 @@ const DEFAULT_MULTIPART_CHUNK_SIZE = 95 * 1024 * 1024;
 // exercised with a few MiB instead of ~100 MiB. Production keeps the default.
 const getMultipartChunkSize = () => {
 	const override =
-		typeof window === "undefined" ? undefined : window.__R2_MULTIPART_CHUNK_SIZE__;
+		typeof window === "undefined"
+			? undefined
+			: window.__R2_MULTIPART_CHUNK_SIZE__;
 	return Number.isFinite(override) && override > 0
 		? override
 		: DEFAULT_MULTIPART_CHUNK_SIZE;
