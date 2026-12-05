@@ -14,7 +14,9 @@ if (WORKERS_CI === "1") {
 	R2EXPLORER_WORKER_NAME = R2EXPLORER_WORKER_NAME || "r2-explorer";
 } else {
 	if (!CF_API_TOKEN) {
-		console.error("CF_API_TOKEN variable is required to continue!");
+		console.error(
+			"CF_API_TOKEN is empty. Add it under Settings → Secrets and variables → Actions → Secrets.",
+		);
 		process.exit(1);
 	}
 }
@@ -30,7 +32,13 @@ if (!R2EXPLORER_BUCKETS) {
 }
 
 if (!R2EXPLORER_CONFIG) {
-	console.error("R2EXPLORER_CONFIG variable is required to continue!");
+	// Fail loudly rather than deploy with an empty config: R2Explorer({}) would
+	// serve the bucket without any basicAuth, exposing every object publicly.
+	console.error(
+		"R2EXPLORER_CONFIG is empty. It must be a repository SECRET (not a variable, " +
+			"otherwise GitHub prints its value unmasked in the Actions log). " +
+			"Add it under Settings → Secrets and variables → Actions → Secrets.",
+	);
 	process.exit(1);
 }
 
@@ -78,18 +86,12 @@ preview_bucket_name = '${bucketName}'
   }
 }
 
-console.log(wranglerConfig);
 fs.writeFileSync(`${baseDir}/wrangler.toml`, wranglerConfig);
 
 if (!fs.existsSync(`${baseDir}/src/`)) {
 	fs.mkdirSync(`${baseDir}/src/`);
 }
 
-console.log(`
-import { R2Explorer } from "r2-explorer";
-
-export default R2Explorer(${R2EXPLORER_CONFIG});
-`);
 fs.writeFileSync(
 	`${baseDir}/src/index.ts`,
 	`

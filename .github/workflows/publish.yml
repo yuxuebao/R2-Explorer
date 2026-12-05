@@ -12,6 +12,9 @@ permissions:
 
 jobs:
   release:
+    # 只有上游仓库具备发布 r2-explorer 到 npm 的权限。
+    # fork 里跑会必然失败（无包权限），因此在 fork 中直接跳过。
+    if: github.repository == 'G4brym/R2-Explorer'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
