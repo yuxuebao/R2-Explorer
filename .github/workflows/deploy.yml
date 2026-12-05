@@ -15,8 +15,11 @@ jobs:
       # Deploy the repository's own build instead of the published npm package.
       # The previous flow ran `npm install r2-explorer@latest`, so this fork's
       # unreleased work (HTTP Range support, Notes app) never reached production.
+      # v6 is the first release that both runs on Node 24 (v4's Node 20 is
+      # deprecated on runners) and officially supports pnpm 11, which is what
+      # the root packageManager field pins.
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
 
       - name: Setup node
         uses: actions/setup-node@v7
