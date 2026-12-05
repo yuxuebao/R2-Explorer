@@ -42,11 +42,14 @@ if (!R2EXPLORER_CONFIG) {
 	process.exit(1);
 }
 
+// assets.directory is resolved relative to the CURRENT WORKING DIRECTORY, not
+// relative to this generated wrangler.toml. The deploy step runs from
+// packages/github-action, so ../dashboard/dist/spa is packages/dashboard/dist/spa.
 let wranglerConfig = `
 name = "${R2EXPLORER_WORKER_NAME}"
 compatibility_date = "2024-11-06"
 main = "src/index.ts"
-assets = { directory = "node_modules/r2-explorer/dashboard", binding = "ASSETS", html_handling = "auto-trailing-slash", not_found_handling = "single-page-application", run_worker_first = ["/api/*", "/share/*"] }
+assets = { directory = "../dashboard/dist/spa", binding = "ASSETS", html_handling = "auto-trailing-slash", not_found_handling = "single-page-application", run_worker_first = ["/api/*", "/share/*"] }
 `;
 
 if (R2EXPLORER_DOMAIN) {
@@ -95,7 +98,9 @@ if (!fs.existsSync(`${baseDir}/src/`)) {
 fs.writeFileSync(
 	`${baseDir}/src/index.ts`,
 	`
-import { R2Explorer } from "r2-explorer";
+// Bundled from this repository instead of the published r2-explorer package,
+// so unreleased work on this branch actually reaches production.
+import { R2Explorer } from "../../worker/src/index";
 
 export default R2Explorer(${R2EXPLORER_CONFIG});
 `,
