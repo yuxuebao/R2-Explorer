@@ -1,15 +1,11 @@
 import { expect, test } from "@playwright/test";
-import { BUCKET, cleanupPrefix, uploadFile } from "./helpers";
+import { BUCKET, b64Encode, cleanupPrefix, uploadFile } from "./helpers";
 
 const NOTES_PREFIX = ".r2-explorer/notes/";
 
-function encodeKey(key: string): string {
-	return btoa(unescape(encodeURIComponent(key)));
-}
-
 async function getNoteContent(request, name: string): Promise<string> {
 	const resp = await request.get(
-		`http://localhost:8787/api/buckets/${BUCKET}/${encodeKey(`${NOTES_PREFIX}${name}`)}`,
+		`http://localhost:8787/api/buckets/${BUCKET}/${b64Encode(`${NOTES_PREFIX}${name}`)}`,
 	);
 	expect(resp.ok()).toBe(true);
 	return await resp.text();
@@ -47,7 +43,7 @@ test.describe("Notes app", () => {
 	});
 
 	test("renders markdown preview", async ({ page }) => {
-		await page.goto(`/${BUCKET}/notes/${encodeKey("welcome.md")}`);
+		await page.goto(`/${BUCKET}/notes/${b64Encode("welcome.md")}`);
 
 		await expect(page.getByTestId("note-textarea")).toBeVisible();
 		await page.getByRole("button", { name: "Preview" }).click();
@@ -58,7 +54,7 @@ test.describe("Notes app", () => {
 	});
 
 	test("edits and saves a note", async ({ page, request }) => {
-		await page.goto(`/${BUCKET}/notes/${encodeKey("welcome.md")}`);
+		await page.goto(`/${BUCKET}/notes/${b64Encode("welcome.md")}`);
 
 		const textarea = page.getByTestId("note-textarea");
 		await expect(textarea).toHaveValue(/Hello/);
@@ -130,7 +126,7 @@ test.describe("Notes app", () => {
 	});
 
 	test("deletes a note", async ({ page }) => {
-		await page.goto(`/${BUCKET}/notes/${encodeKey("welcome.md")}`);
+		await page.goto(`/${BUCKET}/notes/${b64Encode("welcome.md")}`);
 
 		await expect(page.getByTestId("note-textarea")).toBeVisible();
 		await page.getByTestId("delete-note-btn").click();

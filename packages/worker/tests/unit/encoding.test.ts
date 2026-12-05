@@ -59,6 +59,13 @@ describe("decodeKeyLenient", () => {
 		);
 	});
 
+	it("falls back to a lenient decode for bytes that are not valid UTF-8", () => {
+		// btoa("\u00ff") is well-formed base64 but the byte 0xff can never lead a
+		// UTF-8 sequence, so the strict pass rejects it. The lenient pass keeps
+		// the key usable and leaves a replacement character instead of failing.
+		expect(decodeKeyLenient(btoa("\u00ff"))).toBe("\ufffd");
+	});
+
 	it("answers 400 when every accepted shape fails", () => {
 		expect(status(() => decodeKeyLenient("!!!not-base64!!!"))).toBe(400);
 	});

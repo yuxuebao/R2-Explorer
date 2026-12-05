@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { BUCKET, deleteObject, uploadFile } from "./helpers";
+import { BUCKET, b64Encode, deleteObject, uploadFile } from "./helpers";
 
 const BASE = "http://localhost:8787";
 
@@ -33,11 +33,6 @@ const PDF_SOURCE = [
 	"",
 ].join("\n");
 
-/** Base64-encode a key the same way the dashboard does. */
-function b64(key: string): string {
-	return btoa(unescape(encodeURIComponent(key)));
-}
-
 test.describe("PDF preview", () => {
 	const key = "e2e-preview.pdf";
 	const plainKey = "e2e-preview-typed-as-text.pdf";
@@ -58,7 +53,9 @@ test.describe("PDF preview", () => {
 	test("serves the PDF with the uploaded MIME type and exact bytes", async ({
 		request,
 	}) => {
-		const resp = await request.get(`${BASE}/api/buckets/${BUCKET}/${b64(key)}`);
+		const resp = await request.get(
+			`${BASE}/api/buckets/${BUCKET}/${b64Encode(key)}`,
+		);
 		expect(resp.status()).toBe(200);
 		expect(resp.headers()["content-type"]).toBe("application/pdf");
 

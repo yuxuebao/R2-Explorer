@@ -1,12 +1,13 @@
 import { expect, test } from "@playwright/test";
-import { BUCKET, cleanupPrefix, deleteObject, uploadFile } from "./helpers";
+import {
+	BUCKET,
+	b64Encode,
+	cleanupPrefix,
+	deleteObject,
+	uploadFile,
+} from "./helpers";
 
 const BASE = "http://localhost:8787";
-
-/** Base64-encode a key the same way the dashboard does. */
-function enc(k: string): string {
-	return btoa(unescape(encodeURIComponent(k)));
-}
 
 test.describe("Share links", () => {
 	test.beforeAll(async ({ request }) => {
@@ -206,7 +207,7 @@ test.describe("Share link limits (HTTP)", () => {
 		let shareId: string | undefined;
 		try {
 			const createResp = await request.post(
-				`${BASE}/api/buckets/${BUCKET}/${enc(key)}/share`,
+				`${BASE}/api/buckets/${BUCKET}/${b64Encode(key)}/share`,
 				{ data: { maxDownloads: 2 } },
 			);
 			expect(createResp.status()).toBe(200);
@@ -243,7 +244,7 @@ test.describe("Share link limits (HTTP)", () => {
 		let shareId: string | undefined;
 		try {
 			const createResp = await request.post(
-				`${BASE}/api/buckets/${BUCKET}/${enc(key)}/share`,
+				`${BASE}/api/buckets/${BUCKET}/${b64Encode(key)}/share`,
 				{ data: { expiresIn: 2 } },
 			);
 			expect(createResp.status()).toBe(200);

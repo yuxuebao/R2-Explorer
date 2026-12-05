@@ -17,7 +17,8 @@ const READONLY_ERROR = {
 	],
 };
 
-const b64 = (value: string) => btoa(unescape(encodeURIComponent(value)));
+const b64 = (value: string) =>
+	btoa(String.fromCharCode(...new TextEncoder().encode(value)));
 
 describe("Read-only mode (readOnlyMiddleware)", () => {
 	let app: ReturnType<typeof createTestApp>;

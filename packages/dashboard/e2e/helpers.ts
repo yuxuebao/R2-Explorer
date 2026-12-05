@@ -3,9 +3,19 @@ import type { APIRequestContext } from "@playwright/test";
 const BASE = "http://localhost:8787";
 const BUCKET = "MY_BUCKET";
 
-/** Base64-encode a key the same way the dashboard does. */
-function encodeKey(key: string): string {
-	return btoa(unescape(encodeURIComponent(key)));
+/**
+ * Base64-encode a UTF-8 string the same way the dashboard does.
+ *
+ * `unescape(encodeURIComponent(...))` used to be the way to hand `btoa` a
+ * Latin-1 byte string, but both functions are deprecated and slated for
+ * removal. Encoding to UTF-8 bytes explicitly produces byte-for-byte the
+ * same base64, which is what the worker expects.
+ */
+export function b64Encode(value: string): string {
+	const bytes = new TextEncoder().encode(value);
+	let binary = "";
+	for (const byte of bytes) binary += String.fromCharCode(byte);
+	return btoa(binary);
 }
 
 /**
@@ -22,8 +32,8 @@ export async function uploadFile(
 	content: string | Buffer,
 	contentType = "text/plain",
 ) {
-	const encoded = encodeKey(key);
-	const encodedMetadata = encodeKey(JSON.stringify({ contentType }));
+	const encoded = b64Encode(key);
+	const encodedMetadata = b64Encode(JSON.stringify({ contentType }));
 	const body =
 		typeof content === "string" ? Buffer.from(content, "utf-8") : content;
 
@@ -50,7 +60,7 @@ export async function createFolder(
 	request: APIRequestContext,
 	folderKey: string,
 ) {
-	const encoded = encodeKey(
+	const encoded = b64Encode(
 		folderKey.endsWith("/") ? folderKey : `${folderKey}/`,
 	);
 	const resp = await request.post(`${BASE}/api/buckets/${BUCKET}/folder`, {
@@ -67,7 +77,7 @@ export async function createFolder(
  * Delete an object from the test bucket.
  */
 export async function deleteObject(request: APIRequestContext, key: string) {
-	const encoded = encodeKey(key);
+	const encoded = b64Encode(key);
 	await request.post(`${BASE}/api/buckets/${BUCKET}/delete`, {
 		data: { key: encoded },
 	});
@@ -115,10 +125,8 @@ export async function seedEmail(
 		timestamp: String(Date.now()),
 	};
 
-	const encodedKey = encodeKey(key);
-	const encodedMeta = btoa(
-		unescape(encodeURIComponent(JSON.stringify(customMeta))),
-	);
+	const encodedKey = b64Encode(key);
+	const encodedMeta = b64Encode(JSON.stringify(customMeta));
 
 	const resp = await request.post(
 		`${BASE}/api/buckets/${BUCKET}/upload?key=${encodedKey}&customMetadata=${encodedMeta}`,
@@ -144,7 +152,7 @@ export async function cleanupPrefix(
 	prefix: string,
 ) {
 	const resp = await request.get(
-		`${BASE}/api/buckets/${BUCKET}?prefix=${encodeKey(prefix)}&delimiter=/`,
+		`${BASE}/api/buckets/${BUCKET}?prefix=${b64Encode(prefix)}&delimiter=/`,
 	);
 	if (resp.ok()) {
 		const data = await resp.json();
