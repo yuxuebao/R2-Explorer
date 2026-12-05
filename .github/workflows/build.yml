@@ -9,6 +9,7 @@ on:
       - '.editorconfig'
     branches:
       - main
+      - develop
   pull_request:
     paths-ignore:
       - 'docs/**'
