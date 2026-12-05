@@ -1,8 +1,49 @@
 import { OpenAPIRoute } from "chanfana";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
+import { isR2Bucket } from "../../foundation/buckets";
 import { verifyPassword } from "../../foundation/passwords";
 import type { AppContext, ShareMetadata } from "../../types";
+
+// A public share URL with a password is an unauthenticated brute-force target,
+// and every guess costs a 100k-iteration PBKDF2 on Workers CPU time. Failed
+// attempts are counted per share in R2; once a window fills up, the endpoint
+// answers 429 until it slides past. Counters are best-effort: concurrent
+// failures can lose an increment, which only makes the limit slightly looser.
+const ATTEMPTS_PREFIX = ".r2-explorer/share-attempts/";
+const ATTEMPT_WINDOW_MS = 10 * 60 * 1000;
+const MAX_FAILED_ATTEMPTS = 10;
+
+type AttemptRecord = { count: number; windowStart: number };
+
+async function readAttempts(
+	bucket: R2Bucket,
+	shareId: string,
+): Promise<AttemptRecord | null> {
+	const obj = await bucket.get(`${ATTEMPTS_PREFIX}${shareId}.json`);
+	if (!obj) {
+		return null;
+	}
+	try {
+		return JSON.parse(await obj.text()) as AttemptRecord;
+	} catch {
+		return null;
+	}
+}
+
+async function writeAttempts(
+	bucket: R2Bucket,
+	shareId: string,
+	record: AttemptRecord,
+): Promise<void> {
+	await bucket.put(
+		`${ATTEMPTS_PREFIX}${shareId}.json`,
+		JSON.stringify(record),
+		{
+			httpMetadata: { contentType: "application/json" },
+		},
+	);
+}
 
 export class GetShareLink extends OpenAPIRoute {
 	schema = {
@@ -37,6 +78,9 @@ export class GetShareLink extends OpenAPIRoute {
 			"403": {
 				description: "Download limit reached",
 			},
+			"429": {
+				description: "Too many failed password attempts",
+			},
 		},
 	};
 
@@ -49,12 +93,17 @@ export class GetShareLink extends OpenAPIRoute {
 		let bucket: R2Bucket | null = null;
 
 		for (const key in c.env) {
+			// In the vitest/miniflare runtime the assets binding is an RPC stub that
+			// answers every method probe with a callable, so no duck-type check can
+			// exclude it (calling any of those methods throws). Skip it by name as
+			// well; in production `isR2Bucket` alone already rejects the Fetcher.
 			if (key === "ASSETS") continue;
+			// Only real R2 buckets are probed — a KV namespace also exposes `.get`,
+			// and fetching `.r2-explorer/...` from it either fails or, worse,
+			// resolves and corrupts the metadata parse.
+			if (!isR2Bucket(c.env[key])) continue;
 
 			const currentBucket = c.env[key] as R2Bucket;
-			if (!currentBucket.get || typeof currentBucket.get !== "function") {
-				continue;
-			}
 
 			const shareObject = await currentBucket.get(
 				`.r2-explorer/sharable-links/${shareId}.json`,
@@ -107,16 +156,34 @@ export class GetShareLink extends OpenAPIRoute {
 				});
 			}
 
+			const attempts = await readAttempts(bucket, shareId);
+			const now = Date.now();
+			const windowOpen =
+				attempts !== null && now - attempts.windowStart < ATTEMPT_WINDOW_MS;
+
+			if (attempts && windowOpen && attempts.count >= MAX_FAILED_ATTEMPTS) {
+				throw new HTTPException(429, {
+					message: "Too many failed attempts. Try again later.",
+				});
+			}
+
 			const passwordMatches = await verifyPassword(
 				providedPassword,
 				shareMetadata.passwordHash,
 			);
 
 			if (!passwordMatches) {
+				await writeAttempts(bucket, shareId, {
+					count: windowOpen && attempts ? attempts.count + 1 : 1,
+					windowStart: windowOpen && attempts ? attempts.windowStart : now,
+				});
 				throw new HTTPException(401, {
 					message: "Incorrect password",
 				});
 			}
+
+			// A correct password clears the failure history for this share.
+			await bucket.delete(`${ATTEMPTS_PREFIX}${shareId}.json`);
 		}
 
 		// Get the actual file before incrementing counter
@@ -128,7 +195,11 @@ export class GetShareLink extends OpenAPIRoute {
 			});
 		}
 
-		// Increment download counter only after confirming file exists
+		// Increment download counter only after confirming file exists. This is a
+		// non-atomic read-modify-write: two concurrent downloads can both read the
+		// same `currentDownloads` and one increment is lost, so the limit may be
+		// exceeded by a download or two. R2 has no compare-and-swap; accepting the
+		// drift is cheaper than a Durable Object for a best-effort counter.
 		shareMetadata.currentDownloads++;
 		await bucket.put(
 			`.r2-explorer/sharable-links/${shareId}.json`,

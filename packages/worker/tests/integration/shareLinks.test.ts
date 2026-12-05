@@ -367,6 +367,122 @@ describe("Share Links Endpoints", () => {
 			);
 			expect(correctPasswordResponse.status).toBe(200);
 		});
+
+		it("should return 429 after too many failed password attempts", async () => {
+			const password = "bruteforce-target";
+			const encodedKey = btoa(testFileName);
+			const createRequest = createTestRequest(
+				`/api/buckets/MY_TEST_BUCKET_1/${encodedKey}/share`,
+				"POST",
+				{ password },
+				{ "Content-Type": "application/json" },
+			);
+			const createResponse = await app.fetch(
+				createRequest,
+				env,
+				createExecutionContext(),
+			);
+			const { shareId } = (await createResponse.json()) as {
+				shareId: string;
+			};
+
+			// Fill the failure window.
+			for (let attempt = 0; attempt < 10; attempt++) {
+				const request = new Request(
+					`http://localhost/share/${shareId}?password=wrong-${attempt}`,
+					{ method: "GET" },
+				);
+				const response = await app.fetch(
+					request,
+					env,
+					createExecutionContext(),
+				);
+				expect(response.status).toBe(401);
+			}
+
+			// The window is full: even a wrong guess now gets rate limited instead
+			// of burning another PBKDF2 verification.
+			const throttled = new Request(
+				`http://localhost/share/${shareId}?password=wrong-again`,
+				{ method: "GET" },
+			);
+			const throttledResponse = await app.fetch(
+				throttled,
+				env,
+				createExecutionContext(),
+			);
+			expect(throttledResponse.status).toBe(429);
+		});
+
+		it("should clear the failure counter after a correct password", async () => {
+			const password = "clears-counter";
+			const encodedKey = btoa(testFileName);
+			const createRequest = createTestRequest(
+				`/api/buckets/MY_TEST_BUCKET_1/${encodedKey}/share`,
+				"POST",
+				{ password },
+				{ "Content-Type": "application/json" },
+			);
+			const createResponse = await app.fetch(
+				createRequest,
+				env,
+				createExecutionContext(),
+			);
+			const { shareId } = (await createResponse.json()) as {
+				shareId: string;
+			};
+
+			// A few failures, then the correct password.
+			for (let attempt = 0; attempt < 3; attempt++) {
+				const wrong = new Request(
+					`http://localhost/share/${shareId}?password=nope`,
+					{ method: "GET" },
+				);
+				const wrongResponse = await app.fetch(
+					wrong,
+					env,
+					createExecutionContext(),
+				);
+				expect(wrongResponse.status).toBe(401);
+			}
+
+			const right = new Request(
+				`http://localhost/share/${shareId}?password=${password}`,
+				{ method: "GET" },
+			);
+			const rightResponse = await app.fetch(
+				right,
+				env,
+				createExecutionContext(),
+			);
+			expect(rightResponse.status).toBe(200);
+			// Drain the body: the response streams straight from R2, and an
+			// unread stream keeps the storage op in flight past the test, which
+			// breaks vitest-pool-workers' isolated-storage bookkeeping.
+			await rightResponse.arrayBuffer();
+
+			// History is cleared: the next failures start from zero again instead
+			// of inheriting the earlier ones.
+			for (let attempt = 0; attempt < 10; attempt++) {
+				const wrong = new Request(
+					`http://localhost/share/${shareId}?password=nope-${attempt}`,
+					{ method: "GET" },
+				);
+				const wrongResponse = await app.fetch(
+					wrong,
+					env,
+					createExecutionContext(),
+				);
+				expect(wrongResponse.status).toBe(401);
+			}
+
+			const attemptsObject = await MY_TEST_BUCKET_1.get(
+				`.r2-explorer/share-attempts/${shareId}.json`,
+			);
+			expect(attemptsObject).not.toBeNull();
+			const record = JSON.parse((await attemptsObject?.text()) || "{}");
+			expect(record.count).toBe(10);
+		});
 	});
 
 	describe("List Shares (GET /api/buckets/:bucket/shares)", () => {
