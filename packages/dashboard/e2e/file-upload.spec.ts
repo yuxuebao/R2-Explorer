@@ -73,13 +73,18 @@ test.describe("File download", () => {
 });
 
 test.describe("Large file multipart upload", () => {
-	test("uploads a 100 MiB file through the UI using multipart", async ({
+	test("uploads a file through the UI using multipart", async ({
 		page,
 		request,
 	}) => {
-		test.setTimeout(420_000);
-		const key = "e2e-multipart-100mib.bin";
-		const size = 100 * 1024 * 1024;
+		test.setTimeout(120_000);
+		// The dashboard's chunk size is overridable so this spec can exercise the
+		// multipart path with a few MiB. A real 100 MiB upload is fine locally but
+		// pushes `wrangler dev` over the CI runner's memory budget. 6 MiB keeps
+		// every non-final part above R2's 5 MiB minimum.
+		const chunkSize = 6 * 1024 * 1024;
+		const key = "e2e-multipart.bin";
+		const size = 13 * 1024 * 1024;
 		const data = Buffer.alloc(size);
 		for (let i = 0; i < size; i += 4096) {
 			data.writeUInt32BE(i >>> 0, i);
@@ -87,6 +92,11 @@ test.describe("Large file multipart upload", () => {
 		const expectedHash = createHash("sha256").update(data).digest("hex");
 		const file = path.join(os.tmpdir(), key);
 		fs.writeFileSync(file, data);
+
+		await page.addInitScript((chunk) => {
+			(window as unknown as Record<string, number>).__R2_MULTIPART_CHUNK_SIZE__ =
+				chunk;
+		}, chunkSize);
 
 		const multipartUrls: string[] = [];
 		page.on("request", (req) => {
@@ -105,11 +115,11 @@ test.describe("Large file multipart upload", () => {
 				.setInputFiles(file);
 
 			await expect(page.locator(`text=${key}`)).toBeVisible({
-				timeout: 300_000,
+				timeout: 60_000,
 			});
 
-			// 100 MiB is above the 95 MiB chunk size, so the dashboard must have
-			// gone through create/upload/complete instead of a single POST.
+			// The file is above the overridden chunk size, so the dashboard must
+			// have gone through create/upload/complete instead of a single POST.
 			expect(multipartUrls.some((u) => u.includes("multipart/create"))).toBe(
 				true,
 			);
