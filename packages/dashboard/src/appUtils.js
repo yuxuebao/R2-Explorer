@@ -119,6 +119,19 @@ export const decode = (key) => {
 	return decodeURIComponent(escape(atob(key)));
 };
 
+/**
+ * Encode a key for use as a *single* URL path segment.
+ *
+ * `encode` returns plain base64, whose alphabet includes "/". Interpolating that
+ * straight into a path splits the segment in two, so the worker route no longer
+ * matches and the request 404s. This is not exotic: the base64 of a key that
+ * starts with "docs/" followed by a multi-byte character ("docs/华为...") always
+ * contains "/", which is why files in such folders could be listed but never
+ * opened. Percent-encoding the whole segment keeps the route intact; the worker
+ * decodes it before base64-decoding the key.
+ */
+export const encodePathSegment = (key) => encodeURIComponent(encode(key));
+
 export const apiHandler = {
 	createFolder: (key, bucket) => {
 		return api.post(`/buckets/${bucket}/folder`, {
@@ -151,7 +164,7 @@ export const apiHandler = {
 			extra.onDownloadProgress = onDownloadProgress;
 		}
 
-		return api.get(`/buckets/${bucket}/${encode(key)}`, extra);
+		return api.get(`/buckets/${bucket}/${encodePathSegment(key)}`, extra);
 	},
 	headFile: async (bucket, key) => {
 		let prefix = "";
@@ -159,7 +172,9 @@ export const apiHandler = {
 			prefix = key.replace(key.split("/").pop(), "");
 		}
 
-		const resp = await api.get(`/buckets/${bucket}/${encode(key)}/head`);
+		const resp = await api.get(
+			`/buckets/${bucket}/${encodePathSegment(key)}/head`,
+		);
 
 		if (resp.status === 200) {
 			return mapFile(resp.data, prefix);
@@ -183,10 +198,13 @@ export const apiHandler = {
 			prefix = key.replace(key.split("/").pop(), "");
 		}
 
-		const resp = await api.post(`/buckets/${bucket}/${encode(key)}`, {
-			customMetadata: customMetadata,
-			httpMetadata: httpMetadata,
-		});
+		const resp = await api.post(
+			`/buckets/${bucket}/${encodePathSegment(key)}`,
+			{
+				customMetadata: customMetadata,
+				httpMetadata: httpMetadata,
+			},
+		);
 
 		if (resp.status === 200) {
 			return mapFile(resp.data, prefix);
@@ -399,7 +417,10 @@ export const apiHandler = {
 		return [...contentFolders, ...contentFiles];
 	},
 	createShareLink: (bucket, key, options) => {
-		return api.post(`/buckets/${bucket}/${encode(key)}/share`, options);
+		return api.post(
+			`/buckets/${bucket}/${encodePathSegment(key)}/share`,
+			options,
+		);
 	},
 	listShares: (bucket) => {
 		return api.get(`/buckets/${bucket}/shares`);
