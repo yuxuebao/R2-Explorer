@@ -9,12 +9,17 @@
  * which made e.g. GetShareLink probe it for share metadata. One duck-type check
  * keyed on R2-only methods keeps every module consistent.
  *
- * Caveat: a vitest/miniflare assets binding is an RPC stub that reports every
- * method as callable, so it still passes this check in tests. Call paths that
- * iterate the whole env must also skip it by name.
+ * Caveat: a local-runtime assets binding (wrangler dev, vitest/miniflare) is an
+ * RPC proxy that reports every property as callable, so it passes this check.
+ * Anything that enumerates the whole env must go through `listR2Buckets`, which
+ * skips it by name. In production the assets binding is a plain Fetcher and the
+ * duck-type check alone rejects it.
  */
 
 import type { AppEnv } from "../types";
+
+/** Bindings that are never buckets, whatever they claim to implement. */
+const NON_BUCKET_BINDINGS = new Set(["ASSETS"]);
 
 /** Return the R2 bucket binding with the given name, or undefined. */
 export function getR2Bucket(env: AppEnv, name: string): R2Bucket | undefined {
@@ -29,4 +34,26 @@ export function isR2Bucket(value: unknown): value is R2Bucket {
 		typeof (value as R2Bucket).put === "function" &&
 		typeof (value as R2Bucket).createMultipartUpload === "function"
 	);
+}
+
+/**
+ * Every R2 bucket binding, in declaration order.
+ *
+ * Use this instead of `Object.entries(env)` everywhere: enumerating raw bindings
+ * picks up the assets stub in local runtimes, which then shows up as a phantom
+ * bucket in the dashboard and 500s when selected.
+ */
+export function listR2Buckets(env: AppEnv): Array<[string, R2Bucket]> {
+	const buckets: Array<[string, R2Bucket]> = [];
+
+	for (const [name, binding] of Object.entries(env)) {
+		if (NON_BUCKET_BINDINGS.has(name)) {
+			continue;
+		}
+		if (isR2Bucket(binding)) {
+			buckets.push([name, binding]);
+		}
+	}
+
+	return buckets;
 }

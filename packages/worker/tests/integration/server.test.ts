@@ -40,6 +40,13 @@ describe("Server Endpoints", () => {
 		);
 		// Check for at least the expected buckets (test environment may create additional ones)
 		expect(body.buckets.length).toBeGreaterThanOrEqual(3);
+
+		// The local runtime's assets binding answers every method probe with a
+		// callable, so duck-typed bucket detection listed it as a bucket; the
+		// dashboard then offered a phantom bucket whose every request 500s.
+		expect(
+			body.buckets.map((bucket: { name: string }) => bucket.name),
+		).not.toContain("ASSETS");
 	});
 
 	it("GET /api/server/config should return auth info if authenticated via basic auth", async () => {
@@ -65,5 +72,29 @@ describe("Server Endpoints", () => {
 			type: "basic-auth",
 			username: "testuser",
 		});
+	});
+
+	it("should treat a basic auth entry without a password as a failed login, not a crash", async () => {
+		// A config typo that drops `password`. Constant-time comparison reads
+		// `.length` off the value, so an unguarded compare turned every request
+		// into a 500 instead of the 401 the plain `===` compare produced.
+		const app = createTestApp({
+			basicAuth: { username: "typo" } as unknown as {
+				username: string;
+				password: string;
+			},
+		});
+
+		const headers = new Headers();
+		headers.set("Authorization", `Basic ${btoa("typo:anything")}`);
+		const request = createTestRequest(
+			"/api/server/config",
+			"GET",
+			undefined,
+			headers,
+		);
+
+		const response = await app.fetch(request, env, createExecutionContext());
+		expect(response.status).toBe(401);
 	});
 });

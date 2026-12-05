@@ -106,6 +106,16 @@ export function R2Explorer(config?: R2ExplorerConfig) {
 					) as BasicAuthType[];
 
 					for (const user of users) {
+						// A config typo (a user object without a password) used to fail
+						// authentication; with constant-time compare it would throw on
+						// `.length` and turn every request into a 500. Skip such entries.
+						if (
+							typeof user?.username !== "string" ||
+							typeof user?.password !== "string"
+						) {
+							continue;
+						}
+
 						// Constant-time compare: `===` lets response timing hint at how
 						// many leading characters of the credentials matched.
 						if (
