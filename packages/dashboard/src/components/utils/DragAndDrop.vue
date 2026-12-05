@@ -27,6 +27,21 @@ import { useQuasar } from "quasar";
 import { ROOT_FOLDER, apiHandler, decode, sleep } from "src/appUtils";
 import { useMainStore } from "stores/main-store";
 
+// Files bigger than the chunk size go through the multipart path.
+const DEFAULT_MULTIPART_CHUNK_SIZE = 95 * 1024 * 1024;
+
+// e2e specs override this via addInitScript so the multipart path can be
+// exercised with a few MiB instead of ~100 MiB. Production keeps the default.
+const getMultipartChunkSize = () => {
+	const override =
+		typeof window === "undefined"
+			? undefined
+			: window.__R2_MULTIPART_CHUNK_SIZE__;
+	return Number.isFinite(override) && override > 0
+		? override
+		: DEFAULT_MULTIPART_CHUNK_SIZE;
+};
+
 export default {
 	data: () => ({
 		isHover: false,
@@ -167,8 +182,7 @@ export default {
 
 					const key = targetFolder + file.name;
 
-					const chunkSize = 95 * 1024 * 1024;
-					// Files bigger than 100MB require multipart upload
+					const chunkSize = getMultipartChunkSize();
 
 					try {
 						if (file.size > chunkSize) {
