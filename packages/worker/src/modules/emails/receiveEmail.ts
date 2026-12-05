@@ -18,6 +18,28 @@ async function streamToArrayBuffer(stream, streamSize) {
 	return result;
 }
 
+// R2 custom metadata values must be strings, and the dashboard reads them as
+// strings (`customMetadata.read === "false"`). Writing booleans/numbers here left
+// `has_attachments` and `read` unreadable, so every value is stringified.
+const metadataValue = (value: unknown, maxLength = 1024): string =>
+	String(value ?? "").slice(0, maxLength);
+
+// Attachment names come straight from the sender. Keep a single path segment and
+// drop characters that break R2 key paths or the inbox folder listing, otherwise
+// a name like "../../logs/x" writes outside the email prefix.
+function safeAttachmentName(name: string): string {
+	const base = (name || "").split(/[\\/]/).pop() ?? "";
+	// Drop control characters by code point rather than with a regex range: the
+	// lint rules reject literal control characters in patterns.
+	const cleaned = Array.from(base)
+		.filter((char) => char.codePointAt(0) > 0x1f)
+		.join("")
+		.replace(/[<>:"|?*]/g, "_")
+		.replace(/^\.+/, "_")
+		.trim();
+	return (cleaned || "attachment").slice(0, 200);
+}
+
 export async function receiveEmail(
 	event: { raw: unknown; rawSize: unknown },
 	env: AppEnv,
@@ -57,28 +79,28 @@ export async function receiveEmail(
 	const parsedEmail = await parser.parse(rawEmail);
 
 	const emailPath = `${getCurrentTimestampMilliseconds()}-${crypto.randomUUID()}`;
+	const firstRecipient = parsedEmail.to?.[0];
 
 	await bucket.put(
 		`.r2-explorer/emails/inbox/${emailPath}.json`,
 		JSON.stringify(parsedEmail),
 		{
 			customMetadata: {
-				subject: parsedEmail.subject,
-				from_address: parsedEmail.from?.address,
-				from_name: parsedEmail.from?.name,
-				to_address:
-					parsedEmail.to.length > 0 ? parsedEmail.to[0].address : null,
-				to_name: parsedEmail.to.length > 0 ? parsedEmail.to[0].name : null,
-				has_attachments: parsedEmail.attachments.length > 0,
-				read: false,
-				timestamp: Date.now(),
+				subject: metadataValue(parsedEmail.subject),
+				from_address: metadataValue(parsedEmail.from?.address),
+				from_name: metadataValue(parsedEmail.from?.name),
+				to_address: metadataValue(firstRecipient?.address),
+				to_name: metadataValue(firstRecipient?.name),
+				has_attachments: String(parsedEmail.attachments.length > 0),
+				read: "false",
+				timestamp: String(Date.now()),
 			},
 		},
 	);
 
 	for (const att of parsedEmail.attachments) {
 		await bucket.put(
-			`.r2-explorer/emails/inbox/${emailPath}/${att.filename}`,
+			`.r2-explorer/emails/inbox/${emailPath}/${safeAttachmentName(att.filename)}`,
 			att.content,
 		);
 	}

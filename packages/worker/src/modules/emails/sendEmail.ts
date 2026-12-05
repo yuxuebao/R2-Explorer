@@ -1,4 +1,5 @@
 import { OpenAPIRoute, Str } from "chanfana";
+import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import type { AppContext } from "../../types";
 
@@ -32,37 +33,18 @@ export class SendEmail extends OpenAPIRoute {
 	};
 
 	async handle(c: AppContext) {
-		if (c.get("config").readonly === true)
-			return Response.json({ msg: "unauthorized" }, { status: 401 });
+		if (c.get("config").readonly === true) {
+			throw new HTTPException(403, {
+				message: "This instance is in ReadOnly Mode, no changes are allowed!",
+			});
+		}
 
-		// TODO: re-enable this with cloudflare workers
-		// const emailResp = await fetch("https://api.mailchannels.net/tx/v1/send", {
-		// 	method: "POST",
-		// 	headers: {
-		// 		"content-type": "application/json",
-		// 	},
-		// 	body: JSON.stringify({
-		// 		personalizations: [
-		// 			{
-		// 				to: data.body.to,
-		// 			},
-		// 		],
-		// 		from: data.body.from,
-		// 		subject: data.body.subject,
-		// 		content: [
-		// 			{
-		// 				type: "text/plain",
-		// 				value: data.body.content["text/plain"],
-		// 			},
-		// 		],
-		// 	}),
-		// });
-
-		return {
-			success: false,
-			error: "unavailable",
-		};
-
-		// return { msg: await emailResp.text() };
+		// Outbound email used to go through MailChannels' free Workers integration,
+		// which was discontinued. There is no transport configured here, so answer
+		// 501 instead of 200 with `success: false`, which looked like a silent bug
+		// to any caller.
+		throw new HTTPException(501, {
+			message: "Sending email is not configured on this instance",
+		});
 	}
 }

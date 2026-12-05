@@ -18,12 +18,13 @@ describe("LoginPage", () => {
 		expect(wrapper.text()).toContain("Sign in");
 	});
 
-	it("has remember me toggle defaulting to true", async () => {
+	it("offers no remember-me toggle, since credentials are tab-scoped", async () => {
 		const wrapper = await mountWithContext(LoginPage, {
 			initialRoute: "/auth/login",
 		});
 
-		expect(wrapper.vm.form.remind).toBe(true);
+		expect(wrapper.vm.form.remind).toBeUndefined();
+		expect(wrapper.find(".q-toggle").exists()).toBe(false);
 	});
 
 	it("calls authStore.LogIn on form submit", async () => {

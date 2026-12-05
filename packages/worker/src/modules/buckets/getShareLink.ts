@@ -1,6 +1,7 @@
 import { OpenAPIRoute } from "chanfana";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
+import { verifyPassword } from "../../foundation/passwords";
 import type { AppContext, ShareMetadata } from "../../types";
 
 export class GetShareLink extends OpenAPIRoute {
@@ -79,32 +80,39 @@ export class GetShareLink extends OpenAPIRoute {
 			});
 		}
 
-		// Check download limit
+		// Check download limit. Records created before this was normalised stored
+		// `maxDownloads: 0` to mean "unlimited" (the check was a falsy test), so 0
+		// and undefined both keep meaning unlimited here.
+		const maxDownloads = shareMetadata.maxDownloads;
 		if (
-			shareMetadata.maxDownloads &&
-			shareMetadata.currentDownloads >= shareMetadata.maxDownloads
+			typeof maxDownloads === "number" &&
+			maxDownloads > 0 &&
+			shareMetadata.currentDownloads >= maxDownloads
 		) {
 			throw new HTTPException(403, {
 				message: "Download limit reached",
 			});
 		}
 
-		// Validate password if required
+		// Validate password if required. A header is preferred over the query
+		// string: query parameters leak into proxy logs, browser history and
+		// Referer headers, request headers do not.
 		if (shareMetadata.passwordHash) {
-			if (!data.query.password) {
+			const providedPassword =
+				c.req.header("x-share-password") ?? data.query.password;
+
+			if (!providedPassword) {
 				throw new HTTPException(401, {
 					message: "Password required",
 				});
 			}
 
-			const encoder = new TextEncoder();
-			const passwordData = encoder.encode(data.query.password);
-			const hashBuffer = await crypto.subtle.digest("SHA-256", passwordData);
-			const providedHash = Array.from(new Uint8Array(hashBuffer))
-				.map((b) => b.toString(16).padStart(2, "0"))
-				.join("");
+			const passwordMatches = await verifyPassword(
+				providedPassword,
+				shareMetadata.passwordHash,
+			);
 
-			if (providedHash !== shareMetadata.passwordHash) {
+			if (!passwordMatches) {
 				throw new HTTPException(401, {
 					message: "Incorrect password",
 				});
@@ -138,12 +146,30 @@ export class GetShareLink extends OpenAPIRoute {
 		const headers = new Headers();
 		file.writeHttpMetadata(headers);
 		headers.set("etag", file.httpEtag);
+		// Shared content must not be cached by intermediaries, and the share URL
+		// must not travel as a Referer to wherever the file is opened from.
+		headers.set("Cache-Control", "no-store");
+		headers.set("Referrer-Policy", "no-referrer");
+		headers.set("X-Content-Type-Options", "nosniff");
+		// Keep a download from running scripts inside this origin if the file is
+		// opened inline instead of downloaded. No `sandbox` directive: it would
+		// also block the download itself (no allow-downloads).
+		headers.set(
+			"Content-Security-Policy",
+			"default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+		);
 
-		// Add content disposition for download
+		// Add content disposition for download. `filename*` (RFC 5987) is used so
+		// non-ASCII names survive, while encodeURIComponent keeps the value free of
+		// quotes and control characters.
 		const fileName = shareMetadata.key.split("/").pop() || "download";
+		const encodedName = encodeURIComponent(fileName).replace(
+			/['()*]/g,
+			(char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+		);
 		headers.set(
 			"Content-Disposition",
-			`attachment; filename="${encodeURIComponent(fileName)}"`,
+			`attachment; filename*=UTF-8''${encodedName}`,
 		);
 
 		return new Response(file.body, {

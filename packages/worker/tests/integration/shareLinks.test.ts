@@ -116,7 +116,11 @@ describe("Share Links Endpoints", () => {
 			const metadata = JSON.parse((await shareMetadata?.text()) || "{}");
 			expect(metadata.passwordHash).toBeDefined();
 			expect(metadata.passwordHash).not.toBe(password); // Should be hashed
-			expect(metadata.passwordHash).toHaveLength(64); // SHA-256 hex length
+			// Salted PBKDF2: `pbkdf2$sha256$<iterations>$<salt>$<hash>`. A bare
+			// 64-char SHA-256 digest is the legacy format and no longer written.
+			expect(metadata.passwordHash).toMatch(
+				/^pbkdf2\$sha256\$\d+\$[A-Za-z0-9+/=]+\$[A-Za-z0-9+/=]+$/,
+			);
 		});
 
 		it("should create share link with max downloads", async () => {

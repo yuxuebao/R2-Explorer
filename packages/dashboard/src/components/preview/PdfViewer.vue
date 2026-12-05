@@ -1,54 +1,40 @@
 <template>
-  <div id="pdfvuer">
-    <pdf
-      :src="pdfdata"
-      v-for="i in numPages"
-      :key="i"
-      :id="i"
-      :page="i"
-      v-model:scale="scale"
-      style="width: 100%; margin: 20px auto"
-      :annotation="true"
-      :resize="true"
-    >
-      <template v-slot:loading> loading content here... </template>
-    </pdf>
+  <div class="pdf-preview">
+    <!-- The dashboard already has the file as a blob URL. Handing it to the
+         browser's built-in PDF viewer removes the need for a PDF library in the
+         bundle (pdfjs 4 could not be integrated here without shipping duplicate
+         class instances, and 2.x carried CVE-2024-4367) and gives users the full
+         native viewer: paging, zoom, search, printing. -->
+    <iframe
+      v-if="pdfUrl"
+      :src="pdfUrl"
+      class="pdf-frame"
+      title="PDF preview"
+    />
+    <div v-else class="pdf-loading">Loading PDF…</div>
   </div>
 </template>
 
 <script>
-import pdf from "components/preview/PdfVuer.vue";
-
 export default {
-	components: {
-		pdf,
-	},
 	props: ["pdfUrl"],
-	data() {
-		return {
-			page: 1,
-			numPages: 0,
-			pdfdata: undefined,
-			errors: [],
-			scale: "page-width",
-		};
-	},
-	mounted() {
-		this.getPdf();
-	},
-	methods: {
-		getPdf() {
-			this.pdfdata = pdf.createLoadingTask(this.pdfUrl);
-			this.pdfdata.then((pdf) => {
-				this.numPages = pdf.numPages;
-			});
-		},
-	},
 };
 </script>
+
 <style lang="css" scoped>
-/* Page content */
-.content {
+.pdf-preview {
+  height: 100%;
+  min-height: 400px;
+}
+
+.pdf-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.pdf-loading {
   padding: 16px;
 }
 </style>

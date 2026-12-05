@@ -134,5 +134,45 @@ describe("Dashboard Endpoints", () => {
 			expect(mockAssets.fetch).not.toHaveBeenCalled();
 			expect(response.status).toBe(404); // Hono's default for unhandled routes after next()
 		});
+
+		it.each(["/api/unknown", "/share/unknown/extra", "/cdn-cgi/x"])(
+			"reserved path %s must never be answered with the SPA shell",
+			async (path) => {
+				const mockAssets = { fetch: vi.fn() };
+				const app = createTestApp();
+				const currentEnv = { ...testEnv, ASSETS: mockAssets as any };
+
+				const response = await app.fetch(
+					createTestRequest(path),
+					currentEnv,
+					createExecutionContext(),
+				);
+
+				// Serving index.html here would turn a missing endpoint into a
+				// 200 text/html that clients cannot parse.
+				expect(mockAssets.fetch).not.toHaveBeenCalled();
+				expect(response.status).toBe(404);
+				expect(response.headers.get("content-type")).toContain(
+					"application/json",
+				);
+			},
+		);
+
+		it("still serves the SPA shell for ordinary client-side routes", async () => {
+			const mockAssets = {
+				fetch: vi.fn().mockResolvedValue(new Response("SPA shell")),
+			};
+			const app = createTestApp();
+			const currentEnv = { ...testEnv, ASSETS: mockAssets as any };
+
+			const response = await app.fetch(
+				createTestRequest("/files/files/some-folder"),
+				currentEnv,
+				createExecutionContext(),
+			);
+
+			expect(mockAssets.fetch).toHaveBeenCalledTimes(1);
+			expect(await response.text()).toBe("SPA shell");
+		});
 	});
 });

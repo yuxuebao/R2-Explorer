@@ -1,5 +1,6 @@
 import { OpenAPIRoute } from "chanfana";
 import { z } from "zod";
+import { decodeKey } from "../../../foundation/encoding";
 import type { AppContext } from "../../../types";
 
 export class CompleteUpload extends OpenAPIRoute {
@@ -47,7 +48,7 @@ export class CompleteUpload extends OpenAPIRoute {
 		}
 
 		const uploadId = data.body.uploadId;
-		const key = decodeURIComponent(escape(atob(data.body.key)));
+		const key = decodeKey(data.body.key);
 		const parts = data.body.parts as R2UploadedPart[];
 
 		const multipartUpload = await bucket.resumeMultipartUpload(key, uploadId);

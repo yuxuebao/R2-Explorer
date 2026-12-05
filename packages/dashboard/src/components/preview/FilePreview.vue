@@ -83,23 +83,23 @@
           </template>
 
           <template v-else-if="type === 'text'">
-            <div v-html="fileData.replaceAll('\n', '<br>')"></div>
+            <div v-html="textToHtml(fileData)"></div>
           </template>
 
           <template v-else-if="type === 'json'">
-            <pre v-html="JSON.stringify(fileData, null, 2)"></pre>
+            <pre v-html="textToHtml(JSON.stringify(fileData, null, 2))"></pre>
           </template>
 
           <template v-else-if="type === 'html'">
-            <pre v-html="fileData"></pre>
+            <div v-html="sanitizeHtml(fileData)"></div>
           </template>
 
           <template v-else-if="type === 'markdown'">
-            <div class="markdown" v-html="markdownParser(fileData)"></div>
+            <div class="markdown" v-html="sanitizeHtml(markdownParser(fileData))"></div>
           </template>
 
           <template v-else-if="type === 'csv'">
-            <div class="markdown" v-html="csvParser(fileData)"></div>
+            <div class="markdown" v-html="sanitizeHtml(csvParser(fileData))"></div>
           </template>
 
           <template v-else-if="type === 'logs'">
@@ -118,7 +118,7 @@
                 </q-card-section>
               </q-card>
               <div class="file-edit">
-                <div v-html="fileData.replaceAll('\n', '<br>')"></div>
+                <div v-html="textToHtml(fileData)"></div>
               </div>
             </div>
           </template>
@@ -140,6 +140,7 @@ import {
 	decode,
 } from "src/appUtils";
 import { parseMarkdown } from "src/parsers/markdown";
+import { escapeHtml, sanitizeHtml, textToHtml } from "src/utils/sanitize";
 
 export default {
 	components: {
@@ -218,6 +219,8 @@ export default {
 		],
 	}),
 	methods: {
+		textToHtml,
+		sanitizeHtml,
 		getType(filename) {
 			for (const config of this.previewConfig) {
 				for (const extension of config.extensions) {
@@ -284,7 +287,14 @@ export default {
 
 				let data;
 				if (previewConfig.downloadType === "objectUrl") {
-					const blob = new Blob([response.data]);
+					// Keep the MIME type the server sent. Without it the browser treats
+					// the blob as opaque data: a PDF in an <iframe> renders as raw text
+					// and some media types refuse to play.
+					const contentType =
+						response.headers?.["content-type"] ||
+						file.httpMetadata?.contentType ||
+						"application/octet-stream";
+					const blob = new Blob([response.data], { type: contentType });
 					data = URL.createObjectURL(blob);
 				} else if (previewConfig.downloadType === "blob") {
 					data = response.data;
@@ -349,10 +359,11 @@ export default {
 					});
 
 				for (const col of columns) {
+					const cell = escapeHtml(col.replaceAll('"', ""));
 					if (index === 0) {
-						line += `<th>${col.replaceAll('"', "")}</th>`;
+						line += `<th>${cell}</th>`;
 					} else {
-						line += `<td>${col.replaceAll('"', "")}</td>`;
+						line += `<td>${cell}</td>`;
 					}
 				}
 

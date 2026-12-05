@@ -1,6 +1,7 @@
 import { OpenAPIRoute } from "chanfana";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
+import { decodeKey } from "../../foundation/encoding";
 import type { AppContext } from "../../types";
 
 export class MoveObject extends OpenAPIRoute {
@@ -37,8 +38,8 @@ export class MoveObject extends OpenAPIRoute {
 			});
 		}
 
-		const oldKey = decodeURIComponent(escape(atob(data.body.oldKey)));
-		const newKey = decodeURIComponent(escape(atob(data.body.newKey)));
+		const oldKey = decodeKey(data.body.oldKey, "oldKey");
+		const newKey = decodeKey(data.body.newKey, "newKey");
 
 		const object = await bucket.get(oldKey);
 

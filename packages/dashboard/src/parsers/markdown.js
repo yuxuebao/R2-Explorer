@@ -18,13 +18,29 @@ const orderedListRegex = /(\n\s*([0-9]+\.)\s.*)+/g;
 const paragraphRegex =
 	/\n+(?!<pre>)(?!<h)(?!<ul>)(?!<blockquote)(?!<hr)(?!\t)([^\n]+)\n/g;
 // Replacer functions for Markdown
+// The replacers only add markup around the text, they never escape it. Everything
+// that reaches this parser comes from an uploaded file, so the raw text has to be
+// escaped first, otherwise `<img src=x onerror=...>` is rendered as-is.
+const ESCAPE_MAP = {
+	"&": "&amp;",
+	"<": "&lt;",
+	">": "&gt;",
+	'"': "&quot;",
+	"'": "&#39;",
+};
+const escapeHtmlEntities = (str) =>
+	String(str ?? "").replace(/[&<>"']/g, (char) => ESCAPE_MAP[char]);
+// Stop `[x](javascript:...)` / `![x](data:...)` from becoming an href/src.
+const safeUrl = (url) =>
+	/^\s*(?:javascript|data|vbscript|file)\s*:/i.test(url) ? "#" : url;
+
 const codeBlockReplacer = (fullMatch) => `\n<pre>${fullMatch}</pre>`;
 const inlineCodeReplacer = (fullMatch, tagStart, tagContents) =>
 	`<code>${tagContents}</code>`;
 const imageReplacer = (fullMatch, tagTitle, tagURL) =>
-	`<img src="${tagURL}" alt="${tagTitle}" />`;
+	`<img src="${safeUrl(tagURL)}" alt="${tagTitle}" />`;
 const linkReplacer = (fullMatch, tagTitle, tagURL) =>
-	`<a href="${tagURL}">${tagTitle}</a>`;
+	`<a href="${safeUrl(tagURL)}" rel="noopener noreferrer nofollow">${tagTitle}</a>`;
 const headingReplacer = (fullMatch, tagStart, tagContents) =>
 	`\n<h${tagStart.trim().length}>${tagContents}</h${tagStart.trim().length}>`;
 const boldItalicsReplacer = (fullMatch, tagStart, tagContents) =>
@@ -118,4 +134,4 @@ const replaceMarkdown = (str) =>
 // Parser for Markdown (fixes code, adds empty lines around for parsing)
 // Usage: parseMarkdown(strVar)
 export const parseMarkdown = (str) =>
-	fixCodeBlocks(replaceMarkdown(`\n${str}\n`)).trim();
+	fixCodeBlocks(replaceMarkdown(`\n${escapeHtmlEntities(str)}\n`)).trim();

@@ -38,13 +38,29 @@ export const useMainStore = defineStore("main", {
 				this.buckets = response.data.buckets;
 
 				const url = new URL(window.location.href);
-				if (url.searchParams.get("next")) {
-					await router.replace(url.searchParams.get("next"));
+				const next = url.searchParams.get("next");
+				// Only follow `next` when it points somewhere useful. After a failed
+				// boot request the login redirect carries `next=/`, and landing back
+				// on `/` shows HomePage's permanent spinner, because the only code
+				// that leaves `/` is this branch and it has already run. Treat the
+				// home and auth paths like "no next" and pick a bucket instead.
+				const nextIsUsable =
+					typeof next === "string" &&
+					next.startsWith("/") &&
+					!next.startsWith("//") &&
+					next !== "/" &&
+					!next.startsWith("/auth");
+
+				if (nextIsUsable) {
+					await router.replace(next);
 				} else if (url.pathname === "/" || url.pathname === "/auth/login") {
-					await router.push({
-						name: "files-home",
-						params: { bucket: this.buckets[0].name },
-					});
+					const firstBucket = this.buckets[0];
+					if (firstBucket) {
+						await router.push({
+							name: "files-home",
+							params: { bucket: firstBucket.name },
+						});
+					}
 				}
 
 				return true;
