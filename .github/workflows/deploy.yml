@@ -11,11 +11,26 @@ jobs:
     name: Deploy
     steps:
       - uses: actions/checkout@v7
+
+      # Deploy the repository's own build instead of the published npm package.
+      # The previous flow ran `npm install r2-explorer@latest`, so this fork's
+      # unreleased work (HTTP Range support, Notes app) never reached production.
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
       - name: Setup node
         uses: actions/setup-node@v7
         with:
           node-version: '22.x'
           registry-url: 'https://registry.npmjs.org'
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build dashboard
+        run: pnpm --filter r2-explorer-dashboard build
+
       - name: Setup R2-Explorer
         env:
           R2EXPLORER_WORKER_NAME: ${{ vars.R2EXPLORER_WORKER_NAME }}
@@ -24,8 +39,12 @@ jobs:
           R2EXPLORER_DOMAIN: ${{ vars.R2EXPLORER_DOMAIN }}
           CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
         run: node packages/github-action/prepareDeploy.js
-      - name: Get latest version
-        run: cd packages/github-action && npm install && npm install --save r2-explorer@latest
+
+      # wrangler-action needs a wrangler CLI on disk; package.json only pins it
+      # as a devDependency. Installs that one package and nothing else.
+      - name: Install wrangler
+        run: cd packages/github-action && npm install
+
       - name: Deploy
         uses: cloudflare/wrangler-action@v4
         with:
