@@ -9,6 +9,7 @@ import { basicAuth } from "hono/basic-auth";
 import { cors } from "hono/cors";
 import { z } from "zod";
 import { readOnlyMiddleware } from "./foundation/middlewares/readonly";
+import { timingSafeEqual } from "./foundation/passwords";
 import { settings } from "./foundation/settings";
 import { CopyObject } from "./modules/buckets/copyObject";
 import { CreateFolder } from "./modules/buckets/createFolder";
@@ -105,7 +106,12 @@ export function R2Explorer(config?: R2ExplorerConfig) {
 					) as BasicAuthType[];
 
 					for (const user of users) {
-						if (user.username === username && user.password === password) {
+						// Constant-time compare: `===` lets response timing hint at how
+						// many leading characters of the credentials matched.
+						if (
+							timingSafeEqual(user.username, username) &&
+							timingSafeEqual(user.password, password)
+						) {
 							c.set("authentication_type", "basic-auth");
 							c.set("authentication_username", username);
 							return true;

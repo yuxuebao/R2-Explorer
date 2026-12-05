@@ -66,7 +66,9 @@ export const useMainStore = defineStore("main", {
 				return true;
 			} catch (error) {
 				console.log(error);
-				if (error.response.status === 302) {
+				// Network failures have no `response` at all; without the optional
+				// chain the TypeError here masked the original error.
+				if (error.response?.status === 302) {
 					// Handle cloudflare access login page
 					const nextUrl = error.response.headers.Location;
 					if (nextUrl) {
