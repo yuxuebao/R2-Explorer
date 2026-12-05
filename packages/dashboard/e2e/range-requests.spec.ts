@@ -1,17 +1,12 @@
 import { type APIRequestContext, expect, test } from "@playwright/test";
-import { BUCKET, deleteObject, uploadFile } from "./helpers";
+import { BUCKET, b64Encode, deleteObject, uploadFile } from "./helpers";
 
 const RANGE_KEY = "e2e-range.txt";
 const RANGE_CONTENT = "0123456789".repeat(400);
 const RANGE_TOTAL = RANGE_CONTENT.length;
 
-/** Base64-encode a key the same way the dashboard does. */
-function encodeKey(key: string): string {
-	return btoa(unescape(encodeURIComponent(key)));
-}
-
 function downloadUrl(key: string): string {
-	return `http://localhost:8787/api/buckets/${BUCKET}/${encodeKey(key)}`;
+	return `http://localhost:8787/api/buckets/${BUCKET}/${b64Encode(key)}`;
 }
 
 /** Upload the range fixture, run `fn`, then delete the fixture. */

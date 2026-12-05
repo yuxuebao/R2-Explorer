@@ -93,16 +93,43 @@ export const bytesToMegabytes = (bytes) => {
 	return Math.round(bytes / 1024 ** 2);
 };
 
+/**
+ * Base64 helpers for object keys.
+ *
+ * `btoa` only understands one char per byte, so non-ASCII keys must be turned
+ * into a UTF-8 byte string first. The long-standing trick was
+ * `unescape(encodeURIComponent(...))`, but both of those globals are
+ * deprecated; encode to bytes explicitly instead. The base64 output is
+ * byte-for-byte identical, which matters because the worker decodes it with a
+ * strict UTF-8 decoder.
+ */
+const utf8ToBinary = (value) => {
+	const bytes = new TextEncoder().encode(value);
+	let binary = "";
+	for (const byte of bytes) binary += String.fromCharCode(byte);
+	return binary;
+};
+
+const binaryToUtf8 = (binary) => {
+	const bytes = new Uint8Array(binary.length);
+	for (let index = 0; index < binary.length; index++) {
+		bytes[index] = binary.charCodeAt(index);
+	}
+	// `fatal` preserves the old decodeURIComponent contract: malformed bytes
+	// throw instead of silently turning into U+FFFD.
+	return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+};
+
 export const encode = (key) => {
 	if (key && key !== "/" && key.startsWith("/")) {
 		// File keys should never start with /
 		key = key.slice(1);
 	}
-	return btoa(unescape(encodeURIComponent(key)));
+	return btoa(utf8ToBinary(key));
 };
 
 export const decode = (key) => {
-	return decodeURIComponent(escape(atob(key)));
+	return binaryToUtf8(atob(key));
 };
 
 /**

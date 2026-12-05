@@ -3,14 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { expect, test } from "@playwright/test";
-import { BUCKET, deleteObject } from "./helpers";
+import { BUCKET, b64Encode, deleteObject } from "./helpers";
 
 const BASE = "http://localhost:8787";
-
-/** Base64-encode a key the same way the dashboard does. */
-function enc(k: string): string {
-	return btoa(unescape(encodeURIComponent(k)));
-}
 
 test.describe("File upload", () => {
 	let tmpFile: string;
@@ -94,8 +89,9 @@ test.describe("Large file multipart upload", () => {
 		fs.writeFileSync(file, data);
 
 		await page.addInitScript((chunk) => {
-			(window as unknown as Record<string, number>).__R2_MULTIPART_CHUNK_SIZE__ =
-				chunk;
+			(
+				window as unknown as Record<string, number>
+			).__R2_MULTIPART_CHUNK_SIZE__ = chunk;
 		}, chunkSize);
 
 		const multipartUrls: string[] = [];
@@ -137,7 +133,7 @@ test.describe("Large file multipart upload", () => {
 
 			// Multipart assembly must produce the exact bytes that were uploaded.
 			const getResp = await request.get(
-				`${BASE}/api/buckets/${BUCKET}/${enc(key)}`,
+				`${BASE}/api/buckets/${BUCKET}/${b64Encode(key)}`,
 			);
 			expect(getResp.status()).toBe(200);
 			const body = await getResp.body();
@@ -178,7 +174,7 @@ test.describe("Upload content types", () => {
 			// rather than HEAD: HEAD answers with the R2Object JSON body and sets
 			// no Content-Type header of its own.
 			const getResp = await request.get(
-				`${BASE}/api/buckets/${BUCKET}/${enc(key)}`,
+				`${BASE}/api/buckets/${BUCKET}/${b64Encode(key)}`,
 			);
 			expect(getResp.status()).toBe(200);
 			expect(getResp.headers()["content-type"] ?? "").toContain(

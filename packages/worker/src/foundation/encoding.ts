@@ -8,7 +8,7 @@ import { HTTPException } from "hono/http-exception";
  * bucket is broken.
  */
 
-function base64ToUtf8(value: string): string {
+function base64ToUtf8(value: string, fatal = true): string {
 	// `atob` yields one char per byte, so widen it back to bytes before asking
 	// TextDecoder to interpret them as UTF-8. `fatal` keeps invalid sequences
 	// an error rather than silently turning them into U+FFFD.
@@ -17,9 +17,7 @@ function base64ToUtf8(value: string): string {
 	for (let index = 0; index < binary.length; index++) {
 		bytes[index] = binary.charCodeAt(index);
 	}
-	return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(
-		bytes,
-	);
+	return new TextDecoder("utf-8", { fatal, ignoreBOM: false }).decode(bytes);
 }
 
 function invalid(field: string, expected: string): HTTPException {
@@ -46,7 +44,9 @@ export function decodeKeyLenient(value: string, field = "key"): string {
 	const attempts = [
 		() => base64ToUtf8(value),
 		() => base64ToUtf8(decodeURIComponent(value)),
-		() => escape(atob(decodeURIComponent(value))),
+		// Legacy clients may have sent a Latin-1 byte string, which only decodes
+		// if invalid UTF-8 is tolerated; this is the non-fatal form.
+		() => base64ToUtf8(decodeURIComponent(value), false),
 	];
 
 	for (const attempt of attempts) {
