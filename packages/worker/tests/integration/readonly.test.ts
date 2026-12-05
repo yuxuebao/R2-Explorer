@@ -1,0 +1,159 @@
+import { createExecutionContext, env } from "cloudflare:test";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { createTestApp, createTestRequest } from "./setup";
+
+const BUCKET = "MY_TEST_BUCKET_1";
+const EXISTING_KEY = "readonly-existing.txt";
+
+/** The exact payload readOnlyMiddleware answers with. 403, not 401: the
+ *  request is authenticated, it is just not permitted. */
+const READONLY_ERROR = {
+	success: false,
+	errors: [
+		{
+			code: 10005,
+			message: "This instance is in ReadOnly Mode, no changes are allowed!",
+		},
+	],
+};
+
+const b64 = (value: string) => btoa(unescape(encodeURIComponent(value)));
+
+describe("Read-only mode (readOnlyMiddleware)", () => {
+	let app: ReturnType<typeof createTestApp>;
+	let bucket: R2Bucket;
+
+	beforeEach(async () => {
+		app = createTestApp({ readonly: true });
+		bucket = env.MY_TEST_BUCKET_1;
+		await bucket.put(EXISTING_KEY, "keep me");
+	});
+
+	afterEach(async () => {
+		const listed = await bucket.list({ prefix: "readonly-" });
+		const keys = listed.objects.map((obj) => obj.key);
+		if (keys.length > 0) await bucket.delete(keys);
+	});
+
+	async function expectForbidden(response: Response) {
+		expect(response.status).toBe(403);
+		expect(await response.json()).toEqual(READONLY_ERROR);
+	}
+
+	describe("rejects every mutating endpoint", () => {
+		it("POST upload", async () => {
+			const request = createTestRequest(
+				`/api/buckets/${BUCKET}/upload?key=${b64("readonly-uploaded.txt")}`,
+				"POST",
+				"new content",
+				{ "Content-Type": "application/octet-stream" },
+			);
+			await expectForbidden(
+				await app.fetch(request, env, createExecutionContext()),
+			);
+			// Nothing may reach R2 on a rejected write.
+			expect(await bucket.head("readonly-uploaded.txt")).toBeNull();
+		});
+
+		it("POST delete", async () => {
+			const request = createTestRequest(
+				`/api/buckets/${BUCKET}/delete`,
+				"POST",
+				{ key: b64(EXISTING_KEY) },
+				{ "Content-Type": "application/json" },
+			);
+			await expectForbidden(
+				await app.fetch(request, env, createExecutionContext()),
+			);
+			expect(await bucket.head(EXISTING_KEY)).not.toBeNull();
+		});
+
+		it("POST folder", async () => {
+			const request = createTestRequest(
+				`/api/buckets/${BUCKET}/folder`,
+				"POST",
+				{ key: b64("readonly-folder/") },
+				{ "Content-Type": "application/json" },
+			);
+			await expectForbidden(
+				await app.fetch(request, env, createExecutionContext()),
+			);
+		});
+
+		it("POST copy", async () => {
+			const request = createTestRequest(
+				`/api/buckets/${BUCKET}/copy`,
+				"POST",
+				{
+					sourceKey: b64(EXISTING_KEY),
+					destinationKey: b64("readonly-copied.txt"),
+				},
+				{ "Content-Type": "application/json" },
+			);
+			await expectForbidden(
+				await app.fetch(request, env, createExecutionContext()),
+			);
+			expect(await bucket.head("readonly-copied.txt")).toBeNull();
+		});
+
+		it("POST multipart/create", async () => {
+			const request = createTestRequest(
+				`/api/buckets/${BUCKET}/multipart/create?key=${b64("readonly-multipart.bin")}`,
+				"POST",
+				undefined,
+				{ "Content-Type": "application/json" },
+			);
+			await expectForbidden(
+				await app.fetch(request, env, createExecutionContext()),
+			);
+		});
+
+		it("DELETE share link", async () => {
+			const request = createTestRequest(
+				`/api/buckets/${BUCKET}/share/0123456789`,
+				"DELETE",
+			);
+			await expectForbidden(
+				await app.fetch(request, env, createExecutionContext()),
+			);
+		});
+	});
+
+	describe("leaves read endpoints working", () => {
+		it("GET list objects", async () => {
+			const request = createTestRequest(`/api/buckets/${BUCKET}`);
+			const response = await app.fetch(request, env, createExecutionContext());
+			expect(response.status).toBe(200);
+			const body = (await response.json()) as R2Objects;
+			expect(body.objects.map((obj) => obj.key)).toContain(EXISTING_KEY);
+		});
+
+		it("GET object", async () => {
+			const request = createTestRequest(
+				`/api/buckets/${BUCKET}/${b64(EXISTING_KEY)}`,
+			);
+			const response = await app.fetch(request, env, createExecutionContext());
+			expect(response.status).toBe(200);
+			expect(await response.text()).toBe("keep me");
+		});
+
+		it("HEAD object", async () => {
+			const request = createTestRequest(
+				`/api/buckets/${BUCKET}/${b64(EXISTING_KEY)}/head`,
+				"HEAD",
+			);
+			const response = await app.fetch(request, env, createExecutionContext());
+			expect(response.status).toBe(200);
+		});
+
+		it("GET server config reports readonly", async () => {
+			const request = createTestRequest("/api/server/config");
+			const response = await app.fetch(request, env, createExecutionContext());
+			expect(response.status).toBe(200);
+			const body = (await response.json()) as {
+				config: { readonly: boolean };
+			};
+			expect(body.config.readonly).toBe(true);
+		});
+	});
+});

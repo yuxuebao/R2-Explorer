@@ -238,7 +238,7 @@ export const apiHandler = {
 			},
 			onUploadProgress: callback,
 			headers: {
-				"Content-Type": "multipart/form-data",
+				"Content-Type": "application/octet-stream",
 			},
 		});
 	},
@@ -255,7 +255,7 @@ export const apiHandler = {
 						),
 					},
 					headers: {
-						"Content-Type": "multipart/form-data",
+						"Content-Type": "application/octet-stream",
 					},
 					onUploadProgress: callback,
 				});

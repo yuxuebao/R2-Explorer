@@ -1,0 +1,23 @@
+# Store and check out LF everywhere.
+#
+# Without this, Windows with the default core.autocrlf=true gives the working
+# tree CRLF while CI runs LF. biome is configured for LF, so a local `pnpm lint`
+# reports dozens of phantom format errors that hide real ones — and `pnpm lint`
+# auto-runs `biome check --write` on failure, which then rewrites the tree.
+* text=auto eol=lf
+
+# Never touch binary assets. `text=auto` normally detects these, but being
+# explicit protects images that once contained a stray 0x0d 0x0a pair.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.avif binary
+*.pdf binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.zip binary
+*.gz binary
