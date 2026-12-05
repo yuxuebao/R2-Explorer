@@ -53,10 +53,7 @@ export const useMainStore = defineStore("main", {
 
 				if (nextIsUsable) {
 					await router.replace(next);
-				} else if (
-					url.pathname === "/" ||
-					url.pathname === "/auth/login"
-				) {
+				} else if (url.pathname === "/" || url.pathname === "/auth/login") {
 					const firstBucket = this.buckets[0];
 					if (firstBucket) {
 						await router.push({

@@ -61,10 +61,7 @@ export function decodeKeyLenient(value: string, field = "key"): string {
 }
 
 /** Decode a base64-encoded JSON blob, answering 400 when either step fails. */
-export function decodeJson<T = unknown>(
-	value: string,
-	field: string,
-): T {
+export function decodeJson<T = unknown>(value: string, field: string): T {
 	try {
 		return JSON.parse(base64ToUtf8(value)) as T;
 	} catch {
