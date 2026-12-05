@@ -216,9 +216,11 @@ describe("Multipart Upload Endpoints", () => {
 			);
 			const response = await app.fetch(request, env, createExecutionContext());
 			expect(response.status).toBe(400); // R2 typically errors if uploadId is not found
-			const errorText = await response.text();
-			expect(errorText).toMatch(
-				/The specified multipart upload does not exist/i,
+			const body = (await response.json()) as { msg: string };
+			expect(body.msg).toBe("Part upload failed");
+			// R2's own wording must not reach the client
+			expect(JSON.stringify(body)).not.toMatch(
+				/multipart upload does not exist/i,
 			);
 		});
 
@@ -319,12 +321,11 @@ describe("Multipart Upload Endpoints", () => {
 			const response = await app.fetch(request, env, createExecutionContext());
 			expect(response.status).toBe(200);
 			const responseBody = (await response.json()) as {
-				success: boolean;
-				str: any;
-			}; // str should be R2Object
-			expect(responseBody.success).toBe(true);
-			expect(responseBody.str.key).toBe(objectKey);
-			expect(responseBody.str.size).toBe(part1Content.length);
+				key: string;
+				size: number;
+			}; // the completed R2Object itself
+			expect(responseBody.key).toBe(objectKey);
+			expect(responseBody.size).toBe(part1Content.length);
 
 			// Verify object content in R2 (requires R2 get to be working in test env)
 			// const r2Object = await MY_TEST_BUCKET_1.get(objectKey);
@@ -352,10 +353,9 @@ describe("Multipart Upload Endpoints", () => {
 			const response = await app.fetch(request, env, createExecutionContext());
 			expect(response.status).toBe(400);
 			const errorBody = (await response.json()) as { msg: string };
-			// R2 error messages can vary, check for common patterns
-			expect(errorBody.msg).toMatch(
-				/One or more of the specified parts could not be found/i,
-			);
+			expect(errorBody.msg).toBe("Failed to complete upload");
+			// R2's own wording must not reach the client
+			expect(errorBody.msg).not.toMatch(/specified parts could not be found/i);
 		});
 
 		it("should return 400 for completion with non-existent uploadId", async () => {
@@ -373,7 +373,7 @@ describe("Multipart Upload Endpoints", () => {
 			const response = await app.fetch(request, env, createExecutionContext());
 			expect(response.status).toBe(400); // The handler catches errors and returns 400 with JSON
 			const errorBody = (await response.json()) as { msg: string };
-			expect(errorBody.msg).toMatch(/We encountered an internal error/i); // Or more specific if R2 changes
+			expect(errorBody.msg).toBe("Failed to complete upload");
 		});
 
 		it("should return 500 for completion on a non-existent bucket", async () => {

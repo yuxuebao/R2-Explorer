@@ -1,5 +1,12 @@
 import { describe, it, expect, vi } from "vitest";
-import { encode, decode, bytesToSize, sleep, retryWithBackoff } from "src/appUtils";
+import {
+	encode,
+	decode,
+	bytesToSize,
+	sleep,
+	retryWithBackoff,
+	timeSince,
+} from "src/appUtils";
 
 describe("encode / decode", () => {
 	it("round-trips a simple key", () => {
@@ -29,8 +36,8 @@ describe("encode / decode", () => {
 });
 
 describe("bytesToSize", () => {
-	it("returns '0 Byte' for 0", () => {
-		expect(bytesToSize(0)).toBe("0 Byte");
+	it("returns '0 Bytes' for 0", () => {
+		expect(bytesToSize(0)).toBe("0 Bytes");
 	});
 
 	it("returns bytes for small values", () => {
@@ -49,8 +56,42 @@ describe("bytesToSize", () => {
 		expect(bytesToSize(1024 * 1024 * 1024)).toBe("1 GB");
 	});
 
-	it("rounds appropriately", () => {
-		expect(bytesToSize(1536)).toBe("2 KB"); // 1.5 KB rounds to 2
+	it("keeps one decimal place for fractional units", () => {
+		expect(bytesToSize(1536)).toBe("1.5 KB");
+		expect(bytesToSize(1024 * 1024 * 2.25)).toBe("2.3 MB");
+	});
+
+	it("does not fall off the end of the size table", () => {
+		expect(bytesToSize(1024 ** 5)).toBe("1024 TB");
+	});
+});
+
+describe("timeSince", () => {
+	const ago = (ms: number) => new Date(Date.now() - ms);
+
+	it("returns 'just now' under a minute", () => {
+		expect(timeSince(ago(0))).toBe("just now");
+		expect(timeSince(ago(59_000))).toBe("just now");
+	});
+
+	it("handles a clock that runs slightly ahead", () => {
+		expect(timeSince(new Date(Date.now() + 5_000))).toBe("just now");
+	});
+
+	it("counts minutes without off-by-one at 60s", () => {
+		expect(timeSince(ago(60_000))).toBe("1 minute");
+		expect(timeSince(ago(90_000))).toBe("1 minute");
+		expect(timeSince(ago(120_000))).toBe("2 minutes");
+	});
+
+	it("counts hours without off-by-one at 60min", () => {
+		expect(timeSince(ago(3_600_000))).toBe("1 hour");
+		expect(timeSince(ago(5 * 3_600_000))).toBe("5 hours");
+	});
+
+	it("switches to a calendar date at a day or more", () => {
+		const fiveDaysAgo = ago(5 * 86_400_000);
+		expect(timeSince(fiveDaysAgo)).toBe(fiveDaysAgo.toLocaleDateString());
 	});
 });
 

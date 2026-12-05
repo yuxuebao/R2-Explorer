@@ -51,14 +51,15 @@ export class CompleteUpload extends OpenAPIRoute {
 		const multipartUpload = await bucket.resumeMultipartUpload(key, uploadId);
 
 		try {
-			const resp = await multipartUpload.complete(parts);
-
-			return {
-				success: true,
-				str: resp,
-			};
+			// R2Object itself, not an envelope: nothing consumed the old
+			// { success, str } shape, and "str" carried no meaning.
+			return await multipartUpload.complete(parts);
 		} catch (error: any) {
-			return Response.json({ msg: error.message }, { status: 400 });
+			console.error(`Completing upload ${uploadId} for ${key} failed:`, error);
+			return Response.json(
+				{ msg: "Failed to complete upload" },
+				{ status: 400 },
+			);
 		}
 	}
 }

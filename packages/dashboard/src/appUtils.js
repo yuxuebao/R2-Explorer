@@ -62,45 +62,31 @@ export async function retryWithBackoff(
 export const timeSince = (date) => {
 	const seconds = Math.floor((new Date() - date) / 1000);
 
-	let interval = seconds / 31536000;
-	let calc;
+	// Anything under a minute reads better as "just now" than "0 seconds";
+	// this also absorbs the small negative values a skewed client clock produces.
+	if (!Number.isFinite(seconds) || seconds < 60) return "just now";
 
-	if (interval > 1) {
-		// calc = Math.floor(interval)
-		// return calc + (calc === 1 ? ' year' : ' years')
-		return date.toLocaleDateString();
-	}
-	interval = seconds / 2592000;
-	if (interval > 1) {
-		// calc = Math.floor(interval)
-		// return calc + (calc === 1 ? ' month' : ' months')
-		return date.toLocaleDateString();
-	}
-	interval = seconds / 86400;
-	if (interval > 1) {
-		// calc = Math.floor(interval)
-		// return calc + (calc === 1 ? ' day' : ' days')
-		return date.toLocaleDateString();
-	}
-	interval = seconds / 3600;
-	if (interval > 1) {
-		calc = Math.floor(interval);
-		return calc + (calc === 1 ? " hour" : " hours");
-	}
-	interval = seconds / 60;
-	if (interval > 1) {
-		calc = Math.floor(interval);
-		return calc + (calc === 1 ? " minute" : " minutes");
-	}
+	const minutes = Math.floor(seconds / 60);
+	if (minutes < 60) return `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
 
-	calc = Math.floor(interval);
-	return calc + (calc === 1 ? " second" : " seconds");
+	const hours = Math.floor(minutes / 60);
+	if (hours < 24) return `${hours} ${hours === 1 ? "hour" : "hours"}`;
+
+	// A day or more out: a calendar date is more useful than "3 days".
+	return date.toLocaleDateString();
 };
+
 export const bytesToSize = (bytes) => {
 	const sizes = ["Bytes", "KB", "MB", "GB", "TB"];
-	if (bytes === 0) return "0 Byte";
-	const i = Number.parseInt(Math.floor(Math.log(bytes) / Math.log(1024)));
-	return `${Math.round(bytes / 1024 ** i, 2)} ${sizes[i]}`;
+	if (bytes === 0) return "0 Bytes";
+	const i = Math.min(
+		Math.floor(Math.log(bytes) / Math.log(1024)),
+		sizes.length - 1,
+	);
+	const value = bytes / 1024 ** i;
+	// One decimal place, but drop a trailing ".0" so exact units stay "1 KB".
+	const rounded = i === 0 ? value : Math.round(value * 10) / 10;
+	return `${rounded} ${sizes[i]}`;
 };
 
 export const bytesToMegabytes = (bytes) => {

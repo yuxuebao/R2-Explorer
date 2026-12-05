@@ -56,7 +56,12 @@ export class PartUpload extends OpenAPIRoute {
 				c.req.raw.body,
 			);
 		} catch (error: any) {
-			return new Response(error.message, { status: 400 });
+			// Keep R2's internals out of the response; log them for debugging.
+			console.error(
+				`Part upload failed for ${key} part ${data.query.partNumber}:`,
+				error,
+			);
+			return Response.json({ msg: "Part upload failed" }, { status: 400 });
 		}
 	}
 }
