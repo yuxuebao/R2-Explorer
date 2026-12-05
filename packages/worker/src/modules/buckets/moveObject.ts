@@ -41,6 +41,21 @@ export class MoveObject extends OpenAPIRoute {
 		const oldKey = decodeKey(data.body.oldKey, "oldKey");
 		const newKey = decodeKey(data.body.newKey, "newKey");
 
+		if (oldKey === newKey) {
+			// A same-key "move" used to end with delete(oldKey), which removed the
+			// object that had just been written back — renaming a file to its own
+			// name destroyed it. Treat it as a no-op instead.
+			const existing = await bucket.head(oldKey);
+
+			if (existing === null) {
+				throw new HTTPException(404, {
+					message: `Source object not found: ${oldKey}`,
+				});
+			}
+
+			return { success: true, key: newKey };
+		}
+
 		const object = await bucket.get(oldKey);
 
 		if (object === null) {

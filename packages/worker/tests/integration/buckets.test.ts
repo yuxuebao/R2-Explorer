@@ -517,8 +517,37 @@ describe("Bucket Endpoints", () => {
 			expect(response.status).toBe(404);
 		});
 
-		it("should return 400 for missing sourceKey in request body", async () => {
-			const base64DestKey = btoa(DEST_KEY);
+		it("should not delete the object when oldKey equals newKey", async () => {
+			// Rename-to-same-name used to run copy-then-delete against the same
+			// key, which removed the object entirely.
+			const base64SameKey = btoa(SOURCE_KEY);
+			const request = createTestRequest(
+				`/api/buckets/${BUCKET_NAME}/move`,
+				"POST",
+				{ oldKey: base64SameKey, newKey: base64SameKey },
+				{ "Content-Type": "application/json" },
+			);
+			const response = await app.fetch(request, env, createExecutionContext());
+			expect(response.status).toBe(200);
+
+			const object = await MY_TEST_BUCKET_1.get(SOURCE_KEY);
+			expect(object).not.toBeNull();
+			expect(await object?.text()).toBe(CONTENT);
+		});
+
+		it("should return 404 when moving a non-existent object onto itself", async () => {
+			const base64MissingKey = btoa("non-existent-same-key.txt");
+			const request = createTestRequest(
+				`/api/buckets/${BUCKET_NAME}/move`,
+				"POST",
+				{ oldKey: base64MissingKey, newKey: base64MissingKey },
+				{ "Content-Type": "application/json" },
+			);
+			const response = await app.fetch(request, env, createExecutionContext());
+			expect(response.status).toBe(404);
+		});
+
+		it("should return 400 for missing sourceKey in request body", async () => {			const base64DestKey = btoa(DEST_KEY);
 			const request = createTestRequest(
 				`/api/buckets/${BUCKET_NAME}/move`,
 				"POST",
