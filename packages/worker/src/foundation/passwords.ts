@@ -49,8 +49,9 @@ async function deriveKey(
 }
 
 // Constant-time string comparison so verification does not leak how many leading
-// characters matched.
-function timingSafeEqual(a: string, b: string): boolean {
+// characters matched. Exported for other comparisons that handle secrets, e.g.
+// basic-auth credentials.
+export function timingSafeEqual(a: string, b: string): boolean {
 	if (a.length !== b.length) {
 		return false;
 	}

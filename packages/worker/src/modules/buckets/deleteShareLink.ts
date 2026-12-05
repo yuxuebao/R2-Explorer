@@ -1,6 +1,8 @@
 import { OpenAPIRoute } from "chanfana";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
+import { getR2Bucket } from "../../foundation/buckets";
+import { shareAttemptsKey, shareMetadataKey } from "../../foundation/shares";
 import type { AppContext } from "../../types";
 
 export class DeleteShareLink extends OpenAPIRoute {
@@ -32,7 +34,7 @@ export class DeleteShareLink extends OpenAPIRoute {
 		const data = await this.getValidatedData<typeof this.schema>();
 
 		const bucketName = data.params.bucket;
-		const bucket = c.env[bucketName] as R2Bucket | undefined;
+		const bucket = getR2Bucket(c.env, bucketName);
 
 		if (!bucket) {
 			throw new HTTPException(500, {
@@ -41,7 +43,7 @@ export class DeleteShareLink extends OpenAPIRoute {
 		}
 
 		const shareId = data.params.shareId;
-		const shareKey = `.r2-explorer/sharable-links/${shareId}.json`;
+		const shareKey = shareMetadataKey(shareId);
 
 		// Verify the share exists before deleting
 		const shareExists = await bucket.head(shareKey);
@@ -51,8 +53,9 @@ export class DeleteShareLink extends OpenAPIRoute {
 			});
 		}
 
-		// Delete the share metadata
-		await bucket.delete(shareKey);
+		// Delete the share metadata, plus the failed-password counter. R2 objects
+		// have no TTL, so a counter left behind would outlive the share forever.
+		await bucket.delete([shareKey, shareAttemptsKey(shareId)]);
 
 		return c.json({ success: true });
 	}

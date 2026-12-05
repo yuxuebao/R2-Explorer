@@ -201,12 +201,25 @@ export default defineComponent({
 				return;
 			}
 
+			const newKey = this.row.key
+				.split("/")
+				.slice(0, -1)
+				.concat(this.renameInput)
+				.join("/");
+
+			// Moving onto the same key used to delete the object (move is
+			// copy-then-delete); the worker now guards it, but skip the round trip.
+			if (newKey === this.row.key) {
+				this.q.notify({
+					type: "warning",
+					message: "New name is the same as the current one",
+					timeout: 2500,
+				});
+				return;
+			}
+
 			this.loading = true;
-			await apiHandler.renameObject(
-				this.selectedBucket,
-				this.row.key,
-				this.row.key.split("/").slice(0, -1).concat(this.renameInput).join("/"),
-			);
+			await apiHandler.renameObject(this.selectedBucket, this.row.key, newKey);
 
 			this.$bus.emit("fetchFiles");
 			this.reset();

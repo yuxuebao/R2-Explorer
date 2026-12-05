@@ -1,6 +1,8 @@
 import { OpenAPIRoute } from "chanfana";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
+import { getR2Bucket } from "../../foundation/buckets";
+import { SHARE_METADATA_PREFIX } from "../../foundation/shares";
 import type { AppContext, ShareMetadata } from "../../types";
 
 export class ListShares extends OpenAPIRoute {
@@ -44,7 +46,7 @@ export class ListShares extends OpenAPIRoute {
 		const data = await this.getValidatedData<typeof this.schema>();
 
 		const bucketName = data.params.bucket;
-		const bucket = c.env[bucketName] as R2Bucket | undefined;
+		const bucket = getR2Bucket(c.env, bucketName);
 
 		if (!bucket) {
 			throw new HTTPException(500, {
@@ -54,7 +56,7 @@ export class ListShares extends OpenAPIRoute {
 
 		// List all share metadata files
 		const sharesList = await bucket.list({
-			prefix: ".r2-explorer/sharable-links/",
+			prefix: SHARE_METADATA_PREFIX,
 		});
 
 		const shares = [];
