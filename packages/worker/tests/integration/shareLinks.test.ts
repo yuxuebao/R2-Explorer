@@ -412,6 +412,27 @@ describe("Share Links Endpoints", () => {
 				createExecutionContext(),
 			);
 			expect(throttledResponse.status).toBe(429);
+			// The client needs to know when the window reopens; the lockout is
+			// per share, so "retry immediately" would just prolong it.
+			expect(throttledResponse.headers.get("retry-after")).toMatch(/^\d+$/);
+
+			// Deleting the share must take the counter with it: R2 has no TTL, so
+			// a leftover counter would live in the bucket forever.
+			const deleteRequest = createTestRequest(
+				`/api/buckets/MY_TEST_BUCKET_1/share/${shareId}`,
+				"DELETE",
+			);
+			const deleteResponse = await app.fetch(
+				deleteRequest,
+				env,
+				createExecutionContext(),
+			);
+			expect(deleteResponse.status).toBe(200);
+
+			const attemptsObject = await MY_TEST_BUCKET_1.get(
+				`.r2-explorer/share-attempts/${shareId}.json`,
+			);
+			expect(attemptsObject).toBeNull();
 		});
 
 		it("should clear the failure counter after a correct password", async () => {

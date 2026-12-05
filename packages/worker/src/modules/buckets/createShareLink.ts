@@ -4,6 +4,7 @@ import { z } from "zod";
 import { getR2Bucket } from "../../foundation/buckets";
 import { decodeKey } from "../../foundation/encoding";
 import { hashPassword } from "../../foundation/passwords";
+import { shareMetadataKey } from "../../foundation/shares";
 import type { AppContext, ShareMetadata } from "../../types";
 
 export class CreateShareLink extends OpenAPIRoute {
@@ -81,9 +82,7 @@ export class CreateShareLink extends OpenAPIRoute {
 
 		while (attempts < maxAttempts) {
 			shareId = crypto.randomUUID().replace(/-/g, "").substring(0, 10);
-			const existingShare = await bucket.head(
-				`.r2-explorer/sharable-links/${shareId}.json`,
-			);
+			const existingShare = await bucket.head(shareMetadataKey(shareId));
 			if (!existingShare) {
 				break;
 			}
@@ -128,17 +127,13 @@ export class CreateShareLink extends OpenAPIRoute {
 		};
 
 		// Store share metadata in R2
-		await bucket.put(
-			`.r2-explorer/sharable-links/${shareId}.json`,
-			JSON.stringify(shareMetadata),
-			{
-				httpMetadata: { contentType: "application/json" },
-				customMetadata: {
-					targetBucket: bucketName,
-					targetKey: key,
-				},
+		await bucket.put(shareMetadataKey(shareId), JSON.stringify(shareMetadata), {
+			httpMetadata: { contentType: "application/json" },
+			customMetadata: {
+				targetBucket: bucketName,
+				targetKey: key,
 			},
-		);
+		});
 
 		// Construct share URL
 		const shareUrl = `${new URL(c.req.url).origin}/share/${shareId}`;
