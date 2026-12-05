@@ -41,7 +41,11 @@ test.describe("Navigation", () => {
 		await expect(page.locator("text=e2e-nav-folder")).toBeVisible({
 			timeout: 10_000,
 		});
-		await expect(page.locator(`text=${BUCKET}`)).toBeVisible();
+		// Scope to the breadcrumbs: the toolbar's bucket picker renders the same
+		// name, and which of the two paints first is a load-dependent race.
+		await expect(
+			page.getByRole("main").locator(".q-breadcrumbs").getByText(BUCKET),
+		).toBeVisible();
 	});
 
 	test("navigates back via breadcrumb click", async ({ page }) => {

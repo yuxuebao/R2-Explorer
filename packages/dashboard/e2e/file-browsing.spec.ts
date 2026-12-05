@@ -5,7 +5,11 @@ test.describe("File browsing", () => {
 	test("shows breadcrumbs on bucket root", async ({ page }) => {
 		await page.goto(`/${BUCKET}/files`);
 
-		await expect(page.locator(`text=${BUCKET}`)).toBeVisible({
+		// Scope to the breadcrumbs: the toolbar's bucket picker renders the same
+		// name, and which of the two paints first is a load-dependent race.
+		await expect(
+			page.getByRole("main").locator(".q-breadcrumbs").getByText(BUCKET),
+		).toBeVisible({
 			timeout: 10_000,
 		});
 	});
