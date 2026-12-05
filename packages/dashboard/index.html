@@ -4,6 +4,10 @@
     <title>R2-Explorer</title>
 
     <meta charset="utf-8">
+    <!-- The dashboard renders user-supplied bucket objects. Every v-html path is
+         sanitised in code; this policy is the second layer. `style-src` needs
+         'unsafe-inline' because Quasar injects style tags at runtime. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' blob:; worker-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'">
     <meta name="description" content="<%= productDescription %>">
     <meta name="format-detection" content="telephone=no">
     <meta name="msapplication-tap-highlight" content="no">
@@ -60,15 +64,5 @@
     <!-- quasar:entry-point -->
   </body>
 
-  <script>
-      var elem = document.getElementById('q-app')
-      elem.innerHTML = `
-<div class="initialLoading">
-  <div class="loading-container" id="loadingContainer">
-    <div class="spinner"></div>
-    <p class="loading-text">Loading R2-Explorer</p>
-    <p style="color: #666; font-size: 0.9rem;">Please wait while the application initializes...</p>
-  </div>
-</div>` + elem.innerHTML;
-  </script>
+  <script src="initial-loading.js"></script>
 </html>

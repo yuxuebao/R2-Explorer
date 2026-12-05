@@ -32,7 +32,7 @@ function createMockEmailEvent(rawEmailString: string): {
 
 describe("Email Endpoints", () => {
 	describe("SendEmail (POST /api/emails/send)", () => {
-		it("should return unavailable when email sending is not configured", async () => {
+		it("should return 501 when email sending is not configured", async () => {
 			const app = createTestApp();
 			const request = createTestRequest(
 				"/api/emails/send",
@@ -46,12 +46,13 @@ describe("Email Endpoints", () => {
 				{ "Content-Type": "application/json" },
 			);
 			const response = await app.fetch(request, env, createExecutionContext());
-			expect(response.status).toBe(200);
-			const body = await response.json();
-			expect(body).toEqual({ success: false, error: "unavailable" });
+			// No mail transport is configured, so the endpoint must fail loudly
+			// instead of answering 200 with `success: false`.
+			expect(response.status).toBe(501);
+			expect(await response.text()).toContain("not configured");
 		});
 
-		it("should return unauthorized when in readonly mode", async () => {
+		it("should return 403 when in readonly mode", async () => {
 			const app = createTestApp({ readonly: true });
 			const request = createTestRequest(
 				"/api/emails/send",
@@ -65,7 +66,8 @@ describe("Email Endpoints", () => {
 				{ "Content-Type": "application/json" },
 			);
 			const response = await app.fetch(request, env, createExecutionContext());
-			expect(response.status).toBe(401);
+			// 403, not 401: the credentials are fine, the operation is not allowed.
+			expect(response.status).toBe(403);
 			const body = await response.json();
 			expect(body).toEqual({
 				success: false,

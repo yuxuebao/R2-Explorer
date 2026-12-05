@@ -26,33 +26,32 @@ export const useAuthStore = defineStore("auth", {
 
 			api.defaults.headers.common.Authorization = `Basic ${token}`;
 
-			if (form.remind === true) {
-				localStorage.setItem(SESSION_KEY, token);
-			} else {
-				sessionStorage.setItem(SESSION_KEY, token);
-			}
+			// The token is `base64(user:password)`, i.e. the password itself. It is kept
+			// in sessionStorage only: localStorage would persist it on disk after the
+			// browser closes, where any script reaching this origin could read it.
+			sessionStorage.setItem(SESSION_KEY, token);
+			localStorage.removeItem(SESSION_KEY);
 		},
 		async CheckLoginInStorage(router, q) {
-			let token = sessionStorage.getItem(SESSION_KEY);
-			let authed = false;
-			if (!token) {
-				token = localStorage.getItem(SESSION_KEY);
-			}
+			const token = sessionStorage.getItem(SESSION_KEY);
 
 			if (!token) {
+				// Drop tokens written by older builds that used localStorage.
+				localStorage.removeItem(SESSION_KEY);
 				return false;
 			}
 
 			const mainStore = useMainStore();
 			api.defaults.headers.common["Authorization"] = `Basic ${token}`;
 
-			authed = await mainStore.loadServerConfigs(router, q, true);
+			const authed = await mainStore.loadServerConfigs(router, q, true);
 			if (!authed) {
 				delete api.defaults.headers.common["Authorization"];
+				sessionStorage.removeItem(SESSION_KEY);
 				return false;
 			}
 
-			return false;
+			return true;
 		},
 		async LogOut(router) {
 			localStorage.removeItem(SESSION_KEY);

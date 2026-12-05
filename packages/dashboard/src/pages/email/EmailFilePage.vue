@@ -51,7 +51,7 @@
                   sandbox="allow-popups allow-popups-to-escape-sandbox allow-same-origin"
                   csp="script-src 'none'"
           />
-          <div v-else v-html="file.text.replaceAll('\n', '<br>')"></div>
+          <div v-else v-html="textToHtml(file.text)"></div>
         </div>
       </q-card-actions>
 
@@ -93,6 +93,7 @@
 <script>
 import { api } from "boot/axios";
 import { useQuasar } from "quasar";
+import { textToHtml } from "src/utils/sanitize";
 import { useMainStore } from "stores/main-store";
 import { defineComponent } from "vue";
 import { apiHandler, decode, encode, timeSince } from "../../appUtils";
@@ -131,6 +132,7 @@ export default defineComponent({
 	},
 	methods: {
 		timeSince,
+		textToHtml,
 		contentFinishedLoading() {
 			clearInterval(this.timeInterval);
 			this.timeInterval = null;

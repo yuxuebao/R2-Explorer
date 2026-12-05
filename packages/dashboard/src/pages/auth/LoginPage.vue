@@ -33,7 +33,12 @@
             type='password'
           />
 
-          <q-toggle v-model="form.remind" label="Remember me" />
+          <!-- Credentials are only kept for the lifetime of this tab, so an
+               always-on "Remember me" would be a lie. Say what actually happens. -->
+          <div class="text-caption text-grey-7 q-mb-sm">
+            You stay signed in for this browser tab only. The password is never
+            written to disk.
+          </div>
 
           <div>
             <q-btn :loading="loading" label="Sign in" type="submit" color="primary"/>
@@ -59,7 +64,6 @@ export default defineComponent({
 			form: {
 				username: "",
 				password: "",
-				remind: true,
 			},
 		};
 	},

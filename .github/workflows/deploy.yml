@@ -5,6 +5,11 @@ on:
   # 避免任何一次合并/同步直接覆盖线上 Worker。
   workflow_dispatch:
 
+# Nothing here needs write access to the repository: wrangler authenticates with
+# the Cloudflare API token, not with GITHUB_TOKEN.
+permissions:
+  contents: read
+
 jobs:
   deploy:
     runs-on: ubuntu-latest

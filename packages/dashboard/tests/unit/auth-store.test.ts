@@ -51,7 +51,7 @@ describe("auth-store", () => {
 			expect(localStorage.getItem("r2_explorer_session_token")).toBeNull();
 		});
 
-		it("stores token in localStorage when remind=true", async () => {
+		it("keeps the token in sessionStorage only, ignoring the legacy remind flag", async () => {
 			const serverConfig = mockServerConfig();
 			vi.mocked(api.get).mockResolvedValue({ data: serverConfig });
 
@@ -73,9 +73,12 @@ describe("auth-store", () => {
 			});
 
 			const expectedToken = btoa("admin:secret");
-			expect(localStorage.getItem("r2_explorer_session_token")).toBe(
+			expect(sessionStorage.getItem("r2_explorer_session_token")).toBe(
 				expectedToken,
 			);
+			// The token is base64(user:password): it must never reach persistent
+			// storage, whatever the caller asks for.
+			expect(localStorage.getItem("r2_explorer_session_token")).toBeNull();
 		});
 
 		it("throws and clears header on auth failure", async () => {
@@ -146,7 +149,7 @@ describe("auth-store", () => {
 			expect(api.get).toHaveBeenCalled();
 		});
 
-		it("falls back to localStorage token", async () => {
+		it("ignores and removes a legacy localStorage token", async () => {
 			const token = btoa("admin:secret");
 			localStorage.setItem("r2_explorer_session_token", token);
 
@@ -164,13 +167,16 @@ describe("auth-store", () => {
 				writable: true,
 			});
 
-			await authStore.CheckLoginInStorage(mockRouter as any, {
+			const result = await authStore.CheckLoginInStorage(mockRouter as any, {
 				notify: vi.fn(),
 			});
 
-			expect(api.defaults.headers.common["Authorization"]).toBe(
-				`Basic ${token}`,
-			);
+			// Tokens written by older builds are dropped, not honoured.
+			expect(result).toBe(false);
+			expect(
+				api.defaults.headers.common["Authorization"],
+			).toBeUndefined();
+			expect(localStorage.getItem("r2_explorer_session_token")).toBeNull();
 		});
 
 		it("clears auth header when stored token fails validation", async () => {

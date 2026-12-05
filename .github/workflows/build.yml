@@ -16,6 +16,10 @@ on:
       - 'LICENSE'
       - '.editorconfig'
 
+# Read-only token: this workflow only builds, tests and uploads artifacts.
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest

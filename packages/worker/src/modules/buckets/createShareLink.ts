@@ -1,6 +1,7 @@
 import { OpenAPIRoute } from "chanfana";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
+import { hashPassword } from "../../foundation/passwords";
 import type { AppContext, ShareMetadata } from "../../types";
 
 export class CreateShareLink extends OpenAPIRoute {
@@ -22,7 +23,12 @@ export class CreateShareLink extends OpenAPIRoute {
 								.optional()
 								.describe("Expiration time in seconds"),
 							password: z.string().optional().describe("Optional password"),
-							maxDownloads: z.number().optional().describe("Maximum downloads"),
+							maxDownloads: z
+								.number()
+								.int()
+								.min(0)
+								.optional()
+								.describe("Maximum downloads. Omit or send 0 for no limit."),
 						}),
 					},
 				},
@@ -91,13 +97,16 @@ export class CreateShareLink extends OpenAPIRoute {
 		// Hash password if provided
 		let passwordHash: string | undefined;
 		if (data.body.password) {
-			const encoder = new TextEncoder();
-			const passwordData = encoder.encode(data.body.password);
-			const hashBuffer = await crypto.subtle.digest("SHA-256", passwordData);
-			passwordHash = Array.from(new Uint8Array(hashBuffer))
-				.map((b) => b.toString(16).padStart(2, "0"))
-				.join("");
+			passwordHash = await hashPassword(data.body.password);
 		}
+
+		// Clients default `maxDownloads` to 0 and mean "no limit". Persist that as
+		// absent rather than as 0, so a stored 0 can never be read as "zero
+		// downloads allowed" later.
+		const maxDownloads =
+			typeof data.body.maxDownloads === "number" && data.body.maxDownloads > 0
+				? Math.floor(data.body.maxDownloads)
+				: undefined;
 
 		// Calculate expiration timestamp
 		const expiresAt = data.body.expiresIn
@@ -110,7 +119,7 @@ export class CreateShareLink extends OpenAPIRoute {
 			key: key,
 			expiresAt: expiresAt,
 			passwordHash: passwordHash,
-			maxDownloads: data.body.maxDownloads,
+			maxDownloads: maxDownloads,
 			currentDownloads: 0,
 			createdBy: c.get("authentication_username") || "anonymous",
 			createdAt: Date.now(),
