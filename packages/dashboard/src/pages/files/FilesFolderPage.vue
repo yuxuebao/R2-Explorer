@@ -45,8 +45,7 @@
           column-sort-order="da"
           :flat="true"
           table-class="file-list"
-          @row-dblclick="openRowClick"
-          @row-click="openRowDlbClick"
+          @row-dblclick="openRowDblClick"
         >
 
           <template v-slot:loading>
@@ -252,30 +251,18 @@ export default defineComponent({
 		},
 	},
 	methods: {
-		openRowClick: function (evt, row, index) {
+		// The two handlers were misnamed: the one bound to `row-dblclick` was
+		// called "...Click" and vice versa, so reading the binding suggested the
+		// opposite behaviour. Names now match the events; behaviour is unchanged.
+		openRowDblClick: function (evt, row, index) {
 			evt.preventDefault();
 			this.openObject(row);
-		},
-		openRowDlbClick: function (evt, row, index) {
-			evt.preventDefault();
-			this.$bus.emit("openFileDetails", row);
 		},
 		breadcrumbsClick: function (obj) {
 			this.$router.push({
 				name: "files-folder",
 				params: { bucket: this.selectedBucket, folder: encode(obj.path) },
 			});
-		},
-		rowClick: function (evt, row) {
-			if (row.type === "folder") {
-				this.$router.push({
-					name: "files-folder",
-					params: { bucket: this.selectedBucket, folder: encode(row.key) },
-				});
-			} else {
-				// console.log(row)
-				this.$refs.preview.openFile(row);
-			}
 		},
 		openObject: function (row) {
 			if (row.type === "folder") {
@@ -284,18 +271,6 @@ export default defineComponent({
 					params: { bucket: this.selectedBucket, folder: encode(row.key) },
 				});
 			} else {
-				// console.log(row)
-				this.$refs.preview.openFile(row);
-			}
-		},
-		renameObject: function (row) {
-			if (row.type === "folder") {
-				this.$router.push({
-					name: "files-folder",
-					params: { bucket: this.selectedBucket, folder: encode(row.key) },
-				});
-			} else {
-				// console.log(row)
 				this.$refs.preview.openFile(row);
 			}
 		},

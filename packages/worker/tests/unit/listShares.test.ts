@@ -1,9 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { SHARE_METADATA_PREFIX } from "../../src/foundation/shares";
+import {
+	SHARE_METADATA_PREFIX,
+	shareSummaryMetadata,
+} from "../../src/foundation/shares";
 import { forEachShare } from "../../src/modules/buckets/listShares";
 
-type Stored = { key: string; body: string | null };
+type Stored = {
+	key: string;
+	body: string | null;
+	customMetadata?: Record<string, string>;
+};
 
+/**
+ * A share as it is stored today: the body holds the metadata, the custom
+ * metadata mirrors the listable summary.
+ */
 const shareObject = (id: string, body?: string): Stored => ({
 	key: `${SHARE_METADATA_PREFIX}${id}.json`,
 	body:
@@ -15,7 +26,25 @@ const shareObject = (id: string, body?: string): Stored => ({
 			createdBy: "admin",
 			createdAt: 1_700_000_000_000,
 		}),
+	customMetadata: {
+		targetBucket: "MY_BUCKET",
+		targetKey: `${id}.txt`,
+		...shareSummaryMetadata({
+			key: `${id}.txt`,
+			currentDownloads: 0,
+			createdBy: "admin",
+			createdAt: 1_700_000_000_000,
+			hasPassword: false,
+		}),
+	},
 });
+
+/** A share created before summaries existed: no custom metadata at all. */
+const legacyShareObject = (id: string): Stored => {
+	const stored = shareObject(id);
+	delete stored.customMetadata;
+	return stored;
+};
 
 /**
  * A bucket stub that serves pre-built pages and records how many `get` calls
@@ -24,6 +53,7 @@ const shareObject = (id: string, body?: string): Stored => ({
 function fakeBucket(pages: Stored[][]) {
 	const state = {
 		listCursor: [] as (string | undefined)[],
+		listInclude: [] as unknown[],
 		getKeys: [] as string[],
 		peakInFlight: 0,
 	};
@@ -32,8 +62,9 @@ function fakeBucket(pages: Stored[][]) {
 	const all = pages.flat();
 
 	const bucket = {
-		async list(options: { cursor?: string }) {
+		async list(options: { cursor?: string; include?: unknown }) {
 			state.listCursor.push(options.cursor);
+			state.listInclude.push(options.include);
 			const objects = pages[pageIndex] ?? [];
 			pageIndex++;
 			const truncated = pageIndex < pages.length;
@@ -72,7 +103,6 @@ describe("forEachShare", () => {
 		await forEachShare(bucket, (shareId) => found.push(shareId));
 
 		expect(found).toEqual(["a", "b", "c", "d", "e"]);
-		expect(state.getKeys).toHaveLength(5);
 		// First page has no cursor; each later page reuses the previous one.
 		expect(state.listCursor).toEqual([undefined, "cursor-1", "cursor-2"]);
 	});
@@ -87,9 +117,76 @@ describe("forEachShare", () => {
 		expect(state.listCursor).toHaveLength(1);
 	});
 
-	it("reads a large page in bounded parallel batches", async () => {
+	it("reads no bodies when the summary is present", async () => {
 		const objects = Array.from({ length: 45 }, (_, index) =>
 			shareObject(`s${index}`),
+		);
+		const { bucket, state } = fakeBucket([objects]);
+		const found: string[] = [];
+
+		await forEachShare(bucket, (shareId) => found.push(shareId));
+
+		expect(found).toHaveLength(45);
+		// The whole point: listing shares must not cost one subrequest per share.
+		expect(state.getKeys).toHaveLength(0);
+		// The custom metadata has to be requested, otherwise the summary is absent.
+		expect(state.listInclude[0]).toEqual(["customMetadata"]);
+	});
+
+	it("reports the summary fields without reading the body", async () => {
+		const { bucket } = fakeBucket([
+			[
+				{
+					...shareObject("a"),
+					customMetadata: {
+						targetBucket: "MY_BUCKET",
+						targetKey: "docs/report.pdf",
+						...shareSummaryMetadata({
+							key: "docs/report.pdf",
+							expiresAt: 1_800_000_000_000,
+							maxDownloads: 5,
+							currentDownloads: 2,
+							createdBy: "admin",
+							createdAt: 1_700_000_000_000,
+							hasPassword: true,
+						}),
+					},
+				},
+			],
+		]);
+		const seen: unknown[] = [];
+
+		await forEachShare(bucket, (_shareId, summary) => seen.push(summary));
+
+		expect(seen).toEqual([
+			{
+				key: "docs/report.pdf",
+				expiresAt: 1_800_000_000_000,
+				maxDownloads: 5,
+				currentDownloads: 2,
+				createdBy: "admin",
+				createdAt: 1_700_000_000_000,
+				hasPassword: true,
+			},
+		]);
+	});
+
+	it("falls back to the body for shares without a summary", async () => {
+		const { bucket, state } = fakeBucket([
+			[legacyShareObject("old"), shareObject("new")],
+		]);
+		const found: string[] = [];
+
+		await forEachShare(bucket, (shareId) => found.push(shareId));
+
+		expect(found.sort()).toEqual(["new", "old"]);
+		// Only the legacy share needs a body read.
+		expect(state.getKeys).toEqual([`${SHARE_METADATA_PREFIX}old.json`]);
+	});
+
+	it("reads a large page of legacy shares in bounded parallel batches", async () => {
+		const objects = Array.from({ length: 45 }, (_, index) =>
+			legacyShareObject(`s${index}`),
 		);
 		const { bucket, state } = fakeBucket([objects]);
 		const found: string[] = [];
@@ -105,7 +202,7 @@ describe("forEachShare", () => {
 	it("skips objects that are missing, unreadable, or unnamed", async () => {
 		const { bucket } = fakeBucket([
 			[
-				shareObject("good"),
+				legacyShareObject("good"),
 				{ key: `${SHARE_METADATA_PREFIX}broken.json`, body: "{not json" },
 				// Listed by `list` but gone by the time `get` runs.
 				{ key: `${SHARE_METADATA_PREFIX}missing.json`, body: null },

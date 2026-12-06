@@ -162,6 +162,7 @@ export default {
 			// Upload files
 			let uploadCount = 0;
 			let uploadSize = 0;
+			const failedUploads = [];
 			for (const [folder, files] of Object.entries(folders)) {
 				let targetFolder = this.selectedFolder + folder;
 				if (targetFolder.length > 0 && targetFolder.slice(-1) !== "/") {
@@ -184,6 +185,7 @@ export default {
 
 					const chunkSize = getMultipartChunkSize();
 
+					let uploaded = true;
 					try {
 						if (file.size > chunkSize) {
 							const { uploadId } = (
@@ -247,22 +249,46 @@ export default {
 							);
 						}
 					} catch (e) {
+						// A failed file used to be logged and then silently counted as
+						// uploaded: the run still ended with a 100% "Files Uploaded!"
+						// toast, and the declared progress included bytes that never
+						// reached R2. Track failures and keep the byte counter honest.
+						uploaded = false;
+						failedUploads.push(file.name);
 						console.error(`Unable to upload file ${file.name}: ${e.message}`);
 					}
 
-					uploadSize += file.size;
+					if (uploaded) {
+						uploadSize += file.size;
+					}
 
 					await sleep(200);
 				}
 			}
 
-			notif({
-				icon: "done", // we add an icon
-				spinner: false, // we reset the spinner setting so the icon can be displayed
-				caption: "100%",
-				message: "Files Uploaded!",
-				timeout: 5000, // we will timeout it in 5s
-			});
+			if (failedUploads.length > 0) {
+				const shown = failedUploads.slice(0, 3).join(", ");
+				notif({
+					type: "negative",
+					icon: "error",
+					spinner: false,
+					caption: `${failedUploads.length} of ${filenames.length} failed`,
+					message: `Failed to upload: ${shown}${
+						failedUploads.length > 3
+							? ` and ${failedUploads.length - 3} more`
+							: ""
+					}`,
+					timeout: 10000,
+				});
+			} else {
+				notif({
+					icon: "done", // we add an icon
+					spinner: false, // we reset the spinner setting so the icon can be displayed
+					caption: "100%",
+					message: "Files Uploaded!",
+					timeout: 5000, // we will timeout it in 5s
+				});
+			}
 
 			this.$bus.emit("fetchFiles");
 		},

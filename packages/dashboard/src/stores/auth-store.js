@@ -4,6 +4,21 @@ import { useMainStore } from "stores/main-store";
 
 const SESSION_KEY = "r2_explorer_session_token";
 
+/**
+ * Encode credentials for HTTP Basic auth.
+ *
+ * `btoa` only accepts Latin-1, so a password or user name containing a
+ * Chinese character or an emoji threw `InvalidCharacterError` and the login
+ * never even started. RFC 7617 allows UTF-8 in the credentials, and the
+ * worker decodes them as UTF-8, so the bytes are encoded explicitly.
+ */
+const encodeBasicAuth = (value) => {
+	const bytes = new TextEncoder().encode(value);
+	let binary = "";
+	for (const byte of bytes) binary += String.fromCharCode(byte);
+	return btoa(binary);
+};
+
 export const useAuthStore = defineStore("auth", {
 	state: () => ({}),
 	getters: {
@@ -13,7 +28,7 @@ export const useAuthStore = defineStore("auth", {
 	actions: {
 		async LogIn(router, form) {
 			const mainStore = useMainStore();
-			const token = btoa(`${form.username}:${form.password}`);
+			const token = encodeBasicAuth(`${form.username}:${form.password}`);
 
 			api.defaults.headers.common["Authorization"] = `Basic ${token}`;
 			try {

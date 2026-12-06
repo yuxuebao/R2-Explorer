@@ -2,7 +2,11 @@ import { OpenAPIRoute } from "chanfana";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { getR2Bucket } from "../../foundation/buckets";
-import { SHARE_METADATA_PREFIX } from "../../foundation/shares";
+import {
+	SHARE_METADATA_PREFIX,
+	type ShareSummary,
+	parseShareSummary,
+} from "../../foundation/shares";
 import type { AppContext, ShareMetadata } from "../../types";
 
 /**
@@ -20,48 +24,82 @@ const SHARE_READ_BATCH = 20;
  * `bucket.list` returns at most 1000 keys per call and flags `truncated` when
  * there are more. The caller used to read only the first page, which silently
  * hid every share past the thousandth.
+ *
+ * Shares carry their listable fields in the custom metadata, so the common
+ * case reads nothing but the listing itself. Only shares created before that
+ * existed — or objects whose metadata is unreadable — need a body read, and
+ * those fall back to a bounded batch of `get` calls.
  */
 export async function forEachShare(
 	bucket: R2Bucket,
-	visit: (shareId: string, metadata: ShareMetadata) => void,
+	visit: (shareId: string, summary: ShareSummary) => void,
 ): Promise<void> {
 	let cursor: string | undefined;
 
 	do {
-		const page = await bucket.list({ prefix: SHARE_METADATA_PREFIX, cursor });
+		const page = await bucket.list({
+			prefix: SHARE_METADATA_PREFIX,
+			cursor,
+			include: ["customMetadata"],
+		});
 
-		for (
-			let start = 0;
-			start < page.objects.length;
-			start += SHARE_READ_BATCH
-		) {
-			const batch = page.objects.slice(start, start + SHARE_READ_BATCH);
+		const shareIdOf = (key: string): string =>
+			key.slice(SHARE_METADATA_PREFIX.length).replace(/\.json$/, "");
+
+		const summaries: { shareId: string; summary: ShareSummary }[] = [];
+		const needsBody: { shareId: string; key: string }[] = [];
+
+		for (const obj of page.objects) {
+			const shareId = shareIdOf(obj.key);
+			if (!shareId) continue;
+
+			const summary = parseShareSummary(obj.customMetadata);
+			if (summary) {
+				summaries.push({ shareId, summary });
+			} else {
+				needsBody.push({ shareId, key: obj.key });
+			}
+		}
+
+		// Legacy shares: read the bodies, still in bounded batches.
+		for (let start = 0; start < needsBody.length; start += SHARE_READ_BATCH) {
+			const batch = needsBody.slice(start, start + SHARE_READ_BATCH);
 			const loaded = await Promise.all(
-				batch.map(async (obj) => {
-					const shareId = obj.key
-						.slice(SHARE_METADATA_PREFIX.length)
-						.replace(/\.json$/, "");
-					if (!shareId) return null;
-
-					const shareObject = await bucket.get(obj.key);
+				batch.map(async ({ shareId, key }) => {
+					const shareObject = await bucket.get(key);
 					if (!shareObject) return null;
 
 					try {
 						const metadata = JSON.parse(
 							await shareObject.text(),
 						) as ShareMetadata;
-						return { shareId, metadata };
+						return {
+							shareId,
+							summary: {
+								key: metadata.key,
+								expiresAt: metadata.expiresAt,
+								maxDownloads: metadata.maxDownloads,
+								currentDownloads: metadata.currentDownloads || 0,
+								createdBy: metadata.createdBy,
+								createdAt: metadata.createdAt,
+								hasPassword: !!metadata.passwordHash,
+							} satisfies ShareSummary,
+						};
 					} catch {
 						// One unreadable object must not fail the whole listing.
-						console.error(`Skipping unreadable share metadata: ${obj.key}`);
+						console.error(`Skipping unreadable share metadata: ${key}`);
 						return null;
 					}
 				}),
 			);
 
 			for (const item of loaded) {
-				if (item) visit(item.shareId, item.metadata);
+				if (item) summaries.push(item);
 			}
+		}
+
+		for (const item of summaries) {
+			visit(item.shareId, item.summary);
 		}
 
 		cursor = page.truncated ? page.cursor : undefined;
@@ -121,20 +159,20 @@ export class ListShares extends OpenAPIRoute {
 		const now = Date.now();
 		const origin = new URL(c.req.url).origin;
 
-		await forEachShare(bucket, (shareId, metadata) => {
-			const isExpired = !!(metadata.expiresAt && now > metadata.expiresAt);
+		await forEachShare(bucket, (shareId, summary) => {
+			const isExpired = !!(summary.expiresAt && now > summary.expiresAt);
 
 			shares.push({
 				shareId,
 				shareUrl: `${origin}/share/${shareId}`,
-				key: metadata.key,
-				expiresAt: metadata.expiresAt,
-				maxDownloads: metadata.maxDownloads,
-				currentDownloads: metadata.currentDownloads || 0,
-				createdBy: metadata.createdBy,
-				createdAt: metadata.createdAt,
+				key: summary.key,
+				expiresAt: summary.expiresAt,
+				maxDownloads: summary.maxDownloads,
+				currentDownloads: summary.currentDownloads || 0,
+				createdBy: summary.createdBy,
+				createdAt: summary.createdAt,
 				isExpired,
-				hasPassword: !!metadata.passwordHash,
+				hasPassword: summary.hasPassword,
 			});
 		});
 

@@ -54,7 +54,9 @@ export class MoveObject extends OpenAPIRoute {
 				});
 			}
 
-			return { success: true, key: newKey };
+			// Return the existing object so the response shape matches the
+			// normal (non-same-key) path, which returns an R2Object.
+			return existing;
 		}
 
 		const object = await bucket.get(oldKey);

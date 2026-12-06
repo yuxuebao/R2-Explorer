@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer"; // For btoa
 import { createExecutionContext, env } from "cloudflare:test";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_METADATA_EDIT_BYTES } from "../../src/modules/buckets/putMetadata";
 import { createTestApp, createTestRequest } from "./setup";
 
 // Helper function to convert ArrayBuffer to string
@@ -603,6 +604,108 @@ describe("Object Specific Endpoints", () => {
 			);
 			const response = await app.fetch(request, env, createExecutionContext());
 			expect(response.status).toBe(400); // Chanfana/Hono should return 400 on Zod validation error
+		});
+
+		it("should reject custom metadata that is not made of strings", async () => {
+			// R2 stores custom metadata as string headers; a number would have
+			// failed inside the binding with a 500.
+			const request = createTestRequest(
+				METADATA_URL,
+				"POST",
+				{ customMetadata: { count: 42 } },
+				{ "Content-Type": "application/json" },
+			);
+			const response = await app.fetch(request, env, createExecutionContext());
+			expect(response.status).toBe(400);
+		});
+
+		it("should reject an http metadata field of the wrong type", async () => {
+			const request = createTestRequest(
+				METADATA_URL,
+				"POST",
+				{
+					customMetadata: {},
+					httpMetadata: { cacheControl: { maxAge: 60 } },
+				},
+				{ "Content-Type": "application/json" },
+			);
+			const response = await app.fetch(request, env, createExecutionContext());
+			expect(response.status).toBe(400);
+		});
+
+		it("should reject a cache expiry that is not a date", async () => {
+			const request = createTestRequest(
+				METADATA_URL,
+				"POST",
+				{
+					customMetadata: {},
+					httpMetadata: { cacheExpiry: "not-a-date" },
+				},
+				{ "Content-Type": "application/json" },
+			);
+			const response = await app.fetch(request, env, createExecutionContext());
+			expect(response.status).toBe(400);
+		});
+
+		it("should accept an ISO cache expiry", async () => {
+			const request = createTestRequest(
+				METADATA_URL,
+				"POST",
+				{
+					customMetadata: {},
+					httpMetadata: { cacheExpiry: "2030-01-01T00:00:00.000Z" },
+				},
+				{ "Content-Type": "application/json" },
+			);
+			const response = await app.fetch(request, env, createExecutionContext());
+			expect(response.status).toBe(200);
+			await response.text();
+		});
+
+		it("should refuse to edit metadata of an object above the size limit", async () => {
+			// Editing metadata means reading the object and writing it back, so
+			// there is a ceiling above which the request is refused. Writing a
+			// real object that big would cost the test run 50 MiB of storage and
+			// transfer for one branch, so the binding is stubbed with an object
+			// that only reports a size and a cancellable body — the only two
+			// members the handler reads before rejecting.
+			const cancelBody = vi.fn(async () => {});
+			const put = vi.fn();
+
+			const stubBucket = {
+				head: async () => null,
+				put,
+				createMultipartUpload: async () => {
+					throw new Error("not used by this route");
+				},
+				get: async (key: string) => ({
+					key,
+					size: MAX_METADATA_EDIT_BYTES + 1,
+					body: { cancel: cancelBody } as unknown as ReadableStream,
+				}),
+			};
+
+			const request = createTestRequest(
+				METADATA_URL,
+				"POST",
+				{ customMetadata: { data: "test" }, httpMetadata: {} },
+				{ "Content-Type": "application/json" },
+			);
+			const response = await app.fetch(
+				request,
+				// Only the bucket this route resolves is replaced; the rest of the
+				// bindings stay real so auth and routing behave as in production.
+				{ ...env, MY_TEST_BUCKET_1: stubBucket } as unknown as typeof env,
+				createExecutionContext(),
+			);
+
+			expect(response.status).toBe(413);
+			// Refusing must not write: the whole point is to avoid the second
+			// write operation and the round trip of the body.
+			expect(put).not.toHaveBeenCalled();
+			// An unread body would keep a handle on the object store.
+			expect(cancelBody).toHaveBeenCalledTimes(1);
+			await response.text();
 		});
 	});
 });

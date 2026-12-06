@@ -4,8 +4,14 @@ import { z } from "zod";
 import { getR2Bucket } from "../../foundation/buckets";
 import { decodeKey } from "../../foundation/encoding";
 import { hashPassword } from "../../foundation/passwords";
-import { shareMetadataKey } from "../../foundation/shares";
+import {
+	shareMetadataKey,
+	shareSummaryMetadata,
+} from "../../foundation/shares";
 import type { AppContext, ShareMetadata } from "../../types";
+
+/** Longest lifetime a share link may be given: one year. */
+const MAX_EXPIRY_SECONDS = 31_536_000;
 
 export class CreateShareLink extends OpenAPIRoute {
 	schema = {
@@ -23,8 +29,12 @@ export class CreateShareLink extends OpenAPIRoute {
 						schema: z.object({
 							expiresIn: z
 								.number()
+								.int()
+								.max(MAX_EXPIRY_SECONDS)
 								.optional()
-								.describe("Expiration time in seconds"),
+								.describe(
+									`Expiration time in seconds (at most ${MAX_EXPIRY_SECONDS}; a negative value expires the share immediately)`,
+								),
 							password: z.string().optional().describe("Optional password"),
 							maxDownloads: z
 								.number()
@@ -109,10 +119,13 @@ export class CreateShareLink extends OpenAPIRoute {
 				? Math.floor(data.body.maxDownloads)
 				: undefined;
 
-		// Calculate expiration timestamp
-		const expiresAt = data.body.expiresIn
-			? Date.now() + data.body.expiresIn * 1000
-			: undefined;
+		// Calculate expiration timestamp. The schema bounds the input, but the
+		// arithmetic is guarded as well: an infinite expiry would be stored as
+		// `null` and the share would never expire.
+		const expiresAt =
+			data.body.expiresIn && Number.isFinite(data.body.expiresIn)
+				? Date.now() + data.body.expiresIn * 1000
+				: undefined;
 
 		// Create share metadata
 		const shareMetadata: ShareMetadata = {
@@ -126,12 +139,22 @@ export class CreateShareLink extends OpenAPIRoute {
 			createdAt: Date.now(),
 		};
 
-		// Store share metadata in R2
+		// Store share metadata in R2. The listable summary is mirrored into the
+		// custom metadata so listing shares does not need a body read per share.
 		await bucket.put(shareMetadataKey(shareId), JSON.stringify(shareMetadata), {
 			httpMetadata: { contentType: "application/json" },
 			customMetadata: {
 				targetBucket: bucketName,
 				targetKey: key,
+				...shareSummaryMetadata({
+					key,
+					expiresAt,
+					maxDownloads,
+					currentDownloads: 0,
+					createdBy: shareMetadata.createdBy,
+					createdAt: shareMetadata.createdAt,
+					hasPassword: !!passwordHash,
+				}),
 			},
 		});
 

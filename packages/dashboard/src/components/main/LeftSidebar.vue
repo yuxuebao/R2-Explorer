@@ -151,21 +151,33 @@ export default defineComponent({
 		},
 	},
 	async mounted() {
-		const resp = await fetch(
-			"https://api.github.com/repos/G4brym/R2-Explorer/releases/latest",
-		);
-		if (!resp.ok) {
-			console.log("Unable to retrieve latest r2-explorer updates :(");
-			console.log(
-				"Manually check them here: https://github.com/G4brym/R2-Explorer/releases",
+		// Best-effort update check. Without a timeout this hangs whenever
+		// api.github.com is slow or blocked, and a rejection would surface as an
+		// unhandled promise error. It also points at the upstream repo, so it
+		// cannot tell a fork from upstream: failures stay silent on purpose.
+		const controller = new AbortController();
+		const timer = setTimeout(() => controller.abort(), 3000);
+		try {
+			const resp = await fetch(
+				"https://api.github.com/repos/G4brym/R2-Explorer/releases/latest",
+				{ signal: controller.signal },
 			);
-		} else {
+			if (!resp.ok) {
+				return;
+			}
 			const parsed = await resp.json();
-			const latestVersion = parsed.tag_name.replace("v", "");
-			if (this.isUpdateAvailable(this.mainStore.version, latestVersion)) {
+			const latestVersion = String(parsed.tag_name ?? "").replace(/^v/, "");
+			if (
+				latestVersion &&
+				this.isUpdateAvailable(this.mainStore.version, latestVersion)
+			) {
 				this.latestVersion = latestVersion;
 				this.updateAvailable = true;
 			}
+		} catch {
+			// Offline, blocked or rate-limited: nothing worth reporting.
+		} finally {
+			clearTimeout(timer);
 		}
 	},
 	setup() {

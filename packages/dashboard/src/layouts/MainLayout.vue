@@ -13,10 +13,6 @@
       <left-sidebar/>
     </q-drawer>
 
-<!--    <q-drawer show-if-above v-model="rightDrawerOpen" side="right" bordered>-->
-<!--      <right-sidebar @updateDrawer="updateRightDrawer" />-->
-<!--    </q-drawer>-->
-
     <q-page-container>
       <router-view />
     </q-page-container>
@@ -26,31 +22,21 @@
 
 <script>
 import LeftSidebar from "components/main/LeftSidebar.vue";
-import RightSidebar from "components/main/RightSidebar.vue";
 import TopBar from "components/main/Topbar.vue";
 import { ref } from "vue";
 
 export default {
 	name: "MainLayout",
-	components: { TopBar, RightSidebar, LeftSidebar },
+	components: { TopBar, LeftSidebar },
 	setup() {
 		const leftDrawerOpen = ref(false);
-		const rightDrawerOpen = ref(false);
 
 		return {
 			leftDrawerOpen,
 			toggleLeftDrawer() {
 				leftDrawerOpen.value = !leftDrawerOpen.value;
 			},
-
-			rightDrawerOpen,
-			updateRightDrawer(state) {
-				rightDrawerOpen.value = state;
-			},
 		};
-	},
-	mounted() {
-		this.updateRightDrawer(false);
 	},
 };
 </script>

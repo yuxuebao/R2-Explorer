@@ -1,5 +1,6 @@
 import type { ExecutionContext } from "hono";
 import PostalMime from "postal-mime";
+import { getR2Bucket, listR2Buckets } from "../../foundation/buckets";
 import { getCurrentTimestampMilliseconds } from "../../foundation/dates";
 import type { AppEnv, R2ExplorerConfig } from "../../types";
 
@@ -46,26 +47,23 @@ export async function receiveEmail(
 	ctx: ExecutionContext,
 	config: R2ExplorerConfig,
 ) {
-	let bucket;
+	let bucket: R2Bucket | undefined;
 
 	if (
 		config?.emailRouting &&
 		typeof config.emailRouting === "object" &&
-		config.emailRouting.targetBucket &&
-		env[config.emailRouting.targetBucket]
+		config.emailRouting.targetBucket
 	) {
-		bucket = env[config.emailRouting.targetBucket];
+		bucket = getR2Bucket(env, config.emailRouting.targetBucket);
 	}
 
 	if (!bucket) {
-		// Bucket not set, default to first defined
-		for (const [key, value] of Object.entries(env)) {
-			// @ts-ignore
-			if (value.get && value.put) {
-				bucket = value;
-				break;
-			}
-		}
+		// Bucket not set, default to the first R2 binding. This used to enumerate
+		// raw bindings and accept anything with `.get`/`.put`; the local runtime's
+		// assets stub is an RPC proxy that reports every property as callable, so
+		// incoming mail was written into the assets binding instead of a bucket.
+		const [firstBucket] = listR2Buckets(env);
+		bucket = firstBucket?.[1];
 	}
 
 	if (!bucket) {

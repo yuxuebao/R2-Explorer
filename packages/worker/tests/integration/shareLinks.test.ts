@@ -1,5 +1,6 @@
 import { createExecutionContext, env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { resetRateLimits } from "../../src/foundation/rateLimit";
 import { createTestApp, createTestRequest } from "./setup";
 
 describe("Share Links Endpoints", () => {
@@ -9,6 +10,7 @@ describe("Share Links Endpoints", () => {
 	const testFileContent = "Hello World - Test File";
 
 	beforeEach(async () => {
+		resetRateLimits();
 		app = createTestApp();
 		MY_TEST_BUCKET_1 = env.MY_TEST_BUCKET_1;
 
@@ -246,6 +248,67 @@ describe("Share Links Endpoints", () => {
 
 			const response = await app.fetch(request, env, createExecutionContext());
 			expect(response.status).toBe(404);
+		});
+
+		it("limits misses per client without blocking other clients", async () => {
+			// Create a valid share so we can prove a second client still reaches it.
+			const encodedKey = btoa(testFileName);
+			const createRequest = createTestRequest(
+				`/api/buckets/MY_TEST_BUCKET_1/${encodedKey}/share`,
+				"POST",
+				{},
+			);
+			const createResponse = await app.fetch(
+				createRequest,
+				env,
+				createExecutionContext(),
+			);
+			const { shareId } = (await createResponse.json()) as {
+				shareId: string;
+			};
+
+			const scannerHeaders = { "cf-connecting-ip": "192.0.2.10" };
+			const otherHeaders = { "cf-connecting-ip": "192.0.2.20" };
+
+			// One address burns the whole miss window on random ids.
+			for (let attempt = 0; attempt < 100; attempt++) {
+				const request = new Request(`http://localhost/share/miss-${attempt}`, {
+					method: "GET",
+					headers: scannerHeaders,
+				});
+				const response = await app.fetch(
+					request,
+					env,
+					createExecutionContext(),
+				);
+				expect(response.status).toBe(404);
+				await response.text();
+			}
+
+			// The scanner is now throttled, even if it guesses a real id.
+			const throttled = await app.fetch(
+				new Request(`http://localhost/share/${shareId}`, {
+					method: "GET",
+					headers: scannerHeaders,
+				}),
+				env,
+				createExecutionContext(),
+			);
+			expect(throttled.status).toBe(429);
+			expect(throttled.headers.get("retry-after")).toMatch(/^\d+$/);
+			await throttled.text();
+
+			// A different client is unaffected and still reaches the valid share.
+			const other = await app.fetch(
+				new Request(`http://localhost/share/${shareId}`, {
+					method: "GET",
+					headers: otherHeaders,
+				}),
+				env,
+				createExecutionContext(),
+			);
+			expect(other.status).toBe(200);
+			expect(await other.text()).toBe(testFileContent);
 		});
 
 		it("should return 410 for expired share", async () => {

@@ -42,30 +42,55 @@ export default defineComponent({
 			this.loading = false;
 		},
 		onSubmit: async function () {
+			const name = this.newFileName.trim();
+			// The name was concatenated straight onto the current folder, so "a/b"
+			// quietly created a nested path and "../x" escaped the current folder.
+			if (
+				!name ||
+				name.includes("/") ||
+				name.includes("\\") ||
+				name === "." ||
+				name === ".."
+			) {
+				this.$q.notify({
+					type: "negative",
+					message: 'File names cannot be empty or contain slashes or "."/"..".',
+				});
+				return;
+			}
+
 			this.loading = true;
+			try {
+				const newFile = new Blob([""], { type: "text/plain" });
+				await apiHandler.uploadObjects(
+					newFile,
+					this.selectedFolder + name,
+					this.selectedBucket,
+				);
 
-			const newFile = new Blob([""], { type: "text/plain" });
-			await apiHandler.uploadObjects(
-				newFile,
-				this.selectedFolder + this.newFileName,
-				this.selectedBucket,
-			);
+				this.$bus.emit("fetchFiles");
 
-			this.$bus.emit("fetchFiles");
+				// TODO: open the new file in preview and edit mode
+				// await this.$router.push({
+				//   name: "files-file",
+				//   params: {
+				//     bucket: this.$route.params.bucket,
+				//     folder: this.$route.params.folder || ROOT_FOLDER,
+				//     file: encode(this.newFileName)
+				//   }
+				// });
 
-			// TODO: open the new file in preview and edit mode
-			// await this.$router.push({
-			//   name: "files-file",
-			//   params: {
-			//     bucket: this.$route.params.bucket,
-			//     folder: this.$route.params.folder || ROOT_FOLDER,
-			//     file: encode(this.newFileName)
-			//   }
-			// });
-
-			this.loading = false;
-			this.modal = false;
-			this.newFileName = "";
+				this.modal = false;
+				this.newFileName = "";
+			} catch (e) {
+				// Without this the dialog stayed open with the button spinning forever.
+				this.$q.notify({
+					type: "negative",
+					message: `Unable to create file: ${e.message}`,
+				});
+			} finally {
+				this.loading = false;
+			}
 		},
 		open: function () {
 			this.modal = true;

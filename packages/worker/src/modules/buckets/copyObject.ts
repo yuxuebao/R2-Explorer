@@ -55,6 +55,12 @@ export class CopyObject extends OpenAPIRoute {
 			});
 		}
 
+		if (sourceKey === destinationKey) {
+			// A same-key "copy" would rewrite the object onto itself for no gain;
+			// treat it as a no-op instead of creating a new version.
+			return object;
+		}
+
 		const resp = await bucket.put(destinationKey, object.body, {
 			customMetadata: object.customMetadata,
 			httpMetadata: object.httpMetadata,

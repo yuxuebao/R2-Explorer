@@ -111,6 +111,7 @@ export default defineComponent({
 		file: null,
 		fileHead: null,
 		timeInterval: null,
+		resizeTimeout: null,
 		attachments: [],
 	}),
 	computed: {
@@ -219,7 +220,7 @@ export default defineComponent({
 					}
 				});
 
-			setTimeout(() => {
+			this.resizeTimeout = setTimeout(() => {
 				this.contentFinishedLoading();
 			}, 10000);
 
@@ -278,6 +279,14 @@ export default defineComponent({
 	},
 	created() {
 		this.fetchEmail();
+	},
+	unmounted() {
+		// Both timers outlive the page otherwise: the 400ms interval kept running
+		// after navigation, one more per email opened.
+		clearTimeout(this.resizeTimeout);
+		clearInterval(this.timeInterval);
+		this.resizeTimeout = null;
+		this.timeInterval = null;
 	},
 	setup() {
 		return {
