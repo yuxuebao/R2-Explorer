@@ -79,8 +79,41 @@ outside that prefix: it is not counted against the space's size limit, and the
 | `GET` | `/pub/<path>` | none | Download one file |
 | `PUT` | `/pub/<path>` | `X-Upload-Key` | Upload one file, or create a folder with a trailing `/` |
 | `DELETE` | `/pub/<path>` | `X-Upload-Key` | Delete one file |
+| `POST` | `/pub/move` | `X-Upload-Key` | Rename or move one file inside `share/` |
 | `GET` | `/public/config` | none | Whether the space is available, the file limit, and remaining room |
 | `GET`/`POST` | `/api/public/settings` | dashboard auth | Read or change the settings |
+| `POST` | `/api/public/clear` | dashboard auth | Delete everything in `share/` |
+| `POST` | `/api/public/copy-to-private` | dashboard auth | Copy files into a private bucket |
+
+`/pub/move` takes `{"source": "reports/q1.pdf", "destination": "archive/q1.pdf"}`.
+Both paths are relative to `share/` and obey the same rules as uploads, so a
+rename cannot turn a `.zip` into a `.html`. Anonymous visitors can only
+rearrange the public area: the endpoint has no way to name another bucket, and
+the write allowance is charged once per move.
+
+Moving between spaces is an administrator action, through the authenticated
+move route:
+
+```json
+POST /api/buckets/my-private-bucket/move
+{ "oldKey": "<base64>", "newKey": "<base64>", "destinationBucket": "PUBLIC_BUCKET" }
+```
+
+Keys moved into or out of the public bucket must stay under `share/`; the
+settings object is refused, and a move into the public space is checked against
+its 1 GB budget as well as the per-file limit.
+
+`/api/public/copy-to-private` keeps the source and copies up to twelve files per
+call (three R2 operations each; a Workers Free request allows fifty
+subrequests). It returns `hasMore` so the dashboard can call it again, skips
+files that already exist unless `overwrite` is true, and checks the destination
+bucket's quota before the first write so a batch never fails halfway. Each call
+may name `keys`, or omit them to sweep `share/` in listing order.
+
+`/api/public/clear` deletes at most 20,000 objects per call and reports
+`more: true` when the space is still not empty. It only touches `share/`: the
+settings object, which holds the upload-key hash, survives.
+
 
 Downloads are served as `application/octet-stream` with `Content-Disposition:
 attachment`, `Content-Security-Policy: sandbox` and `X-Content-Type-Options:

@@ -31,9 +31,12 @@ import { PutObject } from "./modules/buckets/putObject";
 import { dashboardIndex, dashboardRedirect } from "./modules/dashboard";
 import { receiveEmail } from "./modules/emails/receiveEmail";
 import { SendEmail } from "./modules/emails/sendEmail";
+import { ClearPublicSpace } from "./modules/public/clearPublicSpace";
+import { CopyPublicSpaceToPrivate } from "./modules/public/copyPublicSpaceToPrivate";
 import { deletePublicObject } from "./modules/public/deletePublicObject";
 import { getPublicObject } from "./modules/public/getPublicObject";
 import { listPublicObjects } from "./modules/public/listPublic";
+import { movePublicObject } from "./modules/public/movePublicObject";
 import {
 	GetPublicSpaceSettings,
 	UpdatePublicSpaceSettings,
@@ -187,6 +190,8 @@ export function R2Explorer(config?: R2ExplorerConfig) {
 
 	openapi.get("/api/public/settings", GetPublicSpaceSettings);
 	openapi.post("/api/public/settings", UpdatePublicSpaceSettings);
+	openapi.post("/api/public/clear", ClearPublicSpace);
+	openapi.post("/api/public/copy-to-private", CopyPublicSpaceToPrivate);
 
 	// Public share access (no authentication required)
 	openapi.get("/share/:shareId", GetShareLink);
@@ -196,6 +201,9 @@ export function R2Explorer(config?: R2ExplorerConfig) {
 	// their contract is documented in guides/public-space.md instead.
 	app.get("/public/config", getPublicConfig);
 	app.get("/pub", listPublicObjects);
+	// Registered before the wildcard routes for clarity; only POST reaches it,
+	// so a file that happens to be named "move" still downloads normally.
+	app.post("/pub/move", movePublicObject);
 	app.on(["GET", "HEAD"], "/pub/*", getPublicObject);
 	app.put("/pub/*", putPublicObject);
 	app.delete("/pub/*", deletePublicObject);

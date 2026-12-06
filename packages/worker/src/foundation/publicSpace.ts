@@ -382,6 +382,26 @@ export function publicObjectKey(relative: string): string {
 }
 
 /**
+ * Refuse a key that would land outside the visible area of the public bucket.
+ *
+ * The authenticated move route can name either bucket, and an administrator
+ * moving a file into the public space must not be able to write over
+ * `.r2-explorer/public-space.json` (which holds the upload-key hash) or leave
+ * objects the visitors can never see. The same guard applies in the other
+ * direction: the settings object must not be movable out of the space.
+ */
+export function assertKeyInsidePublicSpace(key: string, label: string): void {
+	if (!key.startsWith(PUBLIC_PREFIX) || key.length <= PUBLIC_PREFIX.length) {
+		throw new HTTPException(400, {
+			message: `Only files under ${PUBLIC_PREFIX} can be moved in or out of the public space (${label})`,
+		});
+	}
+	// The same rules apply inside as outside: a hidden or dot segment would be
+	// invisible to visitors yet counted against the space.
+	normalizePublicKey(key.slice(PUBLIC_PREFIX.length));
+}
+
+/**
  * The raw path a `/pub/...` request asked for, percent-decoded once.
  *
  * Read from `request.path` rather than a router parameter: the document layer

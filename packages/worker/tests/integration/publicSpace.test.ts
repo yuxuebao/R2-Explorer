@@ -14,6 +14,20 @@ import { createTestApp, createTestRequest } from "./setup";
 const BINDING = "MY_TEST_PUBLIC_BUCKET";
 const KEY_HEADER = { "X-Upload-Key": DEFAULT_PUBLIC_PASSWORD };
 
+const PRIVATE_BINDING = "MY_TEST_BUCKET_1";
+const PUBLIC_BINDING = BINDING;
+
+function base64(value: string): string {
+	return Buffer.from(value).toString("base64");
+}
+
+function adminApp(overrides: Partial<R2ExplorerConfig> = {}) {
+	return createTestApp({
+		publicSpace: { bucket: PUBLIC_BINDING },
+		...overrides,
+	});
+}
+
 function publicApp(overrides: Partial<R2ExplorerConfig> = {}) {
 	return createTestApp({ publicSpace: { bucket: BINDING }, ...overrides });
 }
@@ -53,8 +67,9 @@ describe("Public space", () => {
 		resetStorageQuotaCache();
 		resetRateLimits();
 
-		const bucket = env.MY_TEST_PUBLIC_BUCKET as R2Bucket | undefined;
-		if (bucket) {
+		for (const name of [PUBLIC_BINDING, PRIVATE_BINDING]) {
+			const bucket = env[name] as R2Bucket | undefined;
+			if (!bucket) continue;
 			const listed = await bucket.list();
 			if (listed.objects.length > 0) {
 				await bucket.delete(listed.objects.map((object) => object.key));
@@ -456,6 +471,409 @@ describe("Public space", () => {
 			const read = await call(readonlyApp, "/pub/kept.txt");
 			expect(read.status).toBe(200);
 			await read.text();
+		});
+	});
+
+	describe("moves", () => {
+		it("requires the upload key", async () => {
+			const app = publicApp();
+			await upload(app, "/pub/source.txt", "hello");
+
+			const response = await call(
+				app,
+				"/pub/move",
+				"POST",
+				{ source: "source.txt", destination: "renamed.txt" },
+				{ "Content-Type": "application/json" },
+			);
+			expect(response.status).toBe(401);
+			await response.text();
+		});
+
+		it("renames within the space and leaves the old path empty", async () => {
+			const app = publicApp();
+			await upload(app, "/pub/docs/source.txt", "hello");
+
+			const response = await call(
+				app,
+				"/pub/move",
+				"POST",
+				{ source: "docs/source.txt", destination: "docs/renamed.txt" },
+				{ ...KEY_HEADER, "Content-Type": "application/json" },
+			);
+			const text = await response.text();
+			expect(response.status, text).toBe(200);
+			expect(JSON.parse(text)).toMatchObject({
+				success: true,
+				source: "docs/source.txt",
+				destination: "docs/renamed.txt",
+			});
+
+			const moved = await call(app, "/pub/docs/renamed.txt");
+			expect(moved.status).toBe(200);
+			expect(await moved.text()).toBe("hello");
+
+			const gone = await call(app, "/pub/docs/source.txt");
+			expect(gone.status).toBe(404);
+			await gone.text();
+		});
+
+		it("refuses a destination that uploads would refuse", async () => {
+			const app = publicApp();
+			await upload(app, "/pub/report.zip", "zip");
+
+			const response = await call(
+				app,
+				"/pub/move",
+				"POST",
+				{ source: "report.zip", destination: "report.html" },
+				{ ...KEY_HEADER, "Content-Type": "application/json" },
+			);
+			expect(response.status).toBe(400);
+			await response.text();
+
+			// The original must still be there: a refused rename is not a delete.
+			const original = await call(app, "/pub/report.zip");
+			expect(original.status).toBe(200);
+			await original.text();
+		});
+
+		it("validates both paths", async () => {
+			const app = publicApp();
+			await upload(app, "/pub/source.txt", "hello");
+
+			for (const destination of ["../escape.txt", ".hidden", "a//b.txt"]) {
+				const response = await call(
+					app,
+					"/pub/move",
+					"POST",
+					{ source: "source.txt", destination },
+					{ ...KEY_HEADER, "Content-Type": "application/json" },
+				);
+				expect(response.status, destination).toBe(400);
+				await response.text();
+			}
+		});
+
+		it("counts against the daily write allowance", async () => {
+			const app = publicApp({
+				publicSpace: { bucket: BINDING, writeLimitPerDay: 1 },
+			});
+			await upload(app, "/pub/source.txt", "hello");
+
+			// The upload spent the only write.
+			const response = await call(
+				app,
+				"/pub/move",
+				"POST",
+				{ source: "source.txt", destination: "renamed.txt" },
+				{ ...KEY_HEADER, "Content-Type": "application/json" },
+			);
+			expect(response.status).toBe(429);
+			expect(response.headers.get("retry-after")).toBeTruthy();
+			await response.text();
+		});
+
+		it("is blocked in maintenance mode", async () => {
+			const app = publicApp();
+			await upload(app, "/pub/source.txt", "hello");
+
+			const readonlyApp = publicApp({ readonly: true });
+			const response = await call(
+				readonlyApp,
+				"/pub/move",
+				"POST",
+				{ source: "source.txt", destination: "renamed.txt" },
+				{ ...KEY_HEADER, "Content-Type": "application/json" },
+			);
+			expect(response.status).toBe(403);
+			await response.text();
+		});
+	});
+
+	describe("administration", () => {
+		it("clears the public area without touching its settings", async () => {
+			const app = adminApp();
+
+			await upload(app, "/pub/one.txt", "one");
+			await upload(app, "/pub/folder/two.txt", "two");
+
+			const saved = await call(
+				app,
+				"/api/public/settings",
+				"POST",
+				{ password: "s3cret" },
+				{ "Content-Type": "application/json" },
+			);
+			expect(saved.status).toBe(200);
+			await saved.text();
+
+			const cleared = await call(app, "/api/public/clear", "POST");
+			const body = (await cleared.json()) as {
+				deleted: number;
+				bytes: number;
+				more: boolean;
+			};
+			expect(cleared.status).toBe(200);
+			expect(body.deleted).toBe(2);
+			expect(body.more).toBe(false);
+			expect(body.bytes).toBe(6);
+
+			const listed = await call(app, "/pub?prefix=");
+			const listBody = (await listed.json()) as { objects: unknown[] };
+			expect(listBody.objects).toEqual([]);
+
+			// The upload key survives the sweep.
+			const settings = await call(app, "/api/public/settings");
+			const settingsBody = (await settings.json()) as {
+				settings: { hasCustomPassword: boolean };
+			};
+			expect(settingsBody.settings.hasCustomPassword).toBe(true);
+		});
+
+		it("copies files into the private space and keeps the source", async () => {
+			const app = adminApp();
+			await upload(app, "/pub/docs/report.txt", "hello");
+
+			const response = await call(
+				app,
+				"/api/public/copy-to-private",
+				"POST",
+				{ destinationBucket: PRIVATE_BINDING },
+				{ "Content-Type": "application/json" },
+			);
+			const body = (await response.json()) as {
+				copied: number;
+				skipped: number;
+				failed: unknown[];
+			};
+			expect(response.status).toBe(200);
+			expect(body).toMatchObject({ copied: 1, skipped: 0, failed: [] });
+
+			const target = env[PRIVATE_BINDING] as R2Bucket;
+			const copied = await target.get("docs/report.txt");
+			expect(copied).not.toBeNull();
+			if (!copied) throw new Error("copy was not created");
+			expect(await copied.text()).toBe("hello");
+			expect(copied.httpMetadata?.contentType).toBe("text/plain");
+
+			// A copy, not a move.
+			const source = await call(app, "/pub/docs/report.txt");
+			expect(source.status).toBe(200);
+			await source.text();
+		});
+
+		it("skips an existing file unless overwrite is set", async () => {
+			const app = adminApp();
+			await upload(app, "/pub/report.txt", "new");
+			const target = env[PRIVATE_BINDING] as R2Bucket;
+			await target.put("report.txt", "old");
+
+			const first = await call(
+				app,
+				"/api/public/copy-to-private",
+				"POST",
+				{ destinationBucket: PRIVATE_BINDING },
+				{ "Content-Type": "application/json" },
+			);
+			const firstBody = (await first.json()) as {
+				copied: number;
+				skipped: number;
+			};
+			expect(firstBody).toMatchObject({ copied: 0, skipped: 1 });
+			const untouched = await target.get("report.txt");
+			expect(untouched).not.toBeNull();
+			expect(await untouched?.text()).toBe("old");
+
+			const forced = await call(
+				app,
+				"/api/public/copy-to-private",
+				"POST",
+				{ overwrite: true, destinationBucket: PRIVATE_BINDING },
+				{ "Content-Type": "application/json" },
+			);
+			const forcedBody = (await forced.json()) as { copied: number };
+			expect(forcedBody.copied).toBe(1);
+			const replaced = await target.get("report.txt");
+			expect(replaced).not.toBeNull();
+			expect(await replaced?.text()).toBe("new");
+		});
+
+		it("copies only the requested keys", async () => {
+			const app = adminApp();
+			await upload(app, "/pub/one.txt", "one");
+			await upload(app, "/pub/two.txt", "two");
+
+			const response = await call(
+				app,
+				"/api/public/copy-to-private",
+				"POST",
+				{ keys: ["two.txt"], destinationBucket: PRIVATE_BINDING },
+				{ "Content-Type": "application/json" },
+			);
+			const body = (await response.json()) as {
+				copied: number;
+				missing: string[];
+			};
+			expect(body.copied).toBe(1);
+			expect(body.missing).toEqual([]);
+
+			const target = env[PRIVATE_BINDING] as R2Bucket;
+			const copiedTwo = await target.get("two.txt");
+			expect(copiedTwo).not.toBeNull();
+			// Consume the body: an open stream keeps a sqlite handle and makes the
+			// isolated-storage teardown fail on Windows.
+			expect(await copiedTwo?.text()).toBe("two");
+			expect(await target.get("one.txt")).toBeNull();
+		});
+
+		it("reports keys that do not exist instead of failing", async () => {
+			const app = adminApp();
+			const response = await call(
+				app,
+				"/api/public/copy-to-private",
+				"POST",
+				{ keys: ["ghost.txt"] },
+				{ "Content-Type": "application/json" },
+			);
+			const body = (await response.json()) as {
+				copied: number;
+				missing: string[];
+			};
+			expect(response.status).toBe(200);
+			expect(body).toMatchObject({ copied: 0, missing: ["ghost.txt"] });
+		});
+
+		it("refuses the public bucket as the copy destination", async () => {
+			const app = adminApp();
+			const response = await call(
+				app,
+				"/api/public/copy-to-private",
+				"POST",
+				{ destinationBucket: PUBLIC_BINDING },
+				{ "Content-Type": "application/json" },
+			);
+			expect(response.status).toBe(400);
+			await response.text();
+		});
+
+		it("requires the dashboard credentials", async () => {
+			const app = adminApp({
+				basicAuth: { username: "admin", password: "pass" },
+			});
+
+			for (const path of ["/api/public/clear", "/api/public/copy-to-private"]) {
+				const response = await call(app, path, "POST", {});
+				expect(response.status, path).toBe(401);
+				await response.text();
+			}
+		});
+
+		describe("cross-space move", () => {
+			it("moves a private file into the public space", async () => {
+				const app = adminApp();
+				const privateBucket = env[PRIVATE_BINDING] as R2Bucket;
+				await privateBucket.put("note.txt", "hello");
+
+				const response = await call(
+					app,
+					`/api/buckets/${PRIVATE_BINDING}/move`,
+					"POST",
+					{
+						oldKey: base64("note.txt"),
+						newKey: base64("share/note.txt"),
+						destinationBucket: PUBLIC_BINDING,
+					},
+					{ "Content-Type": "application/json" },
+				);
+				expect(response.status).toBe(200);
+				await response.text();
+
+				expect(await privateBucket.get("note.txt")).toBeNull();
+				const published = await call(app, "/pub/note.txt");
+				expect(published.status).toBe(200);
+				expect(await published.text()).toBe("hello");
+			});
+
+			it("moves a public file into the private space", async () => {
+				const app = adminApp();
+				await upload(app, "/pub/kept.txt", "kept");
+
+				const response = await call(
+					app,
+					`/api/buckets/${PUBLIC_BINDING}/move`,
+					"POST",
+					{
+						oldKey: base64("share/kept.txt"),
+						newKey: base64("kept.txt"),
+						destinationBucket: PRIVATE_BINDING,
+					},
+					{ "Content-Type": "application/json" },
+				);
+				expect(response.status).toBe(200);
+				await response.text();
+
+				const target = env[PRIVATE_BINDING] as R2Bucket;
+				const movedFile = await target.get("kept.txt");
+				expect(movedFile).not.toBeNull();
+				expect(await movedFile?.text()).toBe("kept");
+
+				const gone = await call(app, "/pub/kept.txt");
+				expect(gone.status).toBe(404);
+				await gone.text();
+			});
+
+			it("keeps the settings object out of reach", async () => {
+				const app = adminApp();
+				await upload(app, "/pub/source.txt", "hello");
+
+				// Out of the space entirely.
+				const outside = await call(
+					app,
+					`/api/buckets/${PUBLIC_BINDING}/move`,
+					"POST",
+					{
+						oldKey: base64("share/source.txt"),
+						newKey: base64(".r2-explorer/stolen.txt"),
+						destinationBucket: PUBLIC_BINDING,
+					},
+					{ "Content-Type": "application/json" },
+				);
+				expect(outside.status).toBe(400);
+				await outside.text();
+
+				// Hidden segments are rejected even under `share/`.
+				const hidden = await call(
+					app,
+					`/api/buckets/${PRIVATE_BINDING}/move`,
+					"POST",
+					{
+						oldKey: base64("note.txt"),
+						newKey: base64("share/.hidden"),
+						destinationBucket: PUBLIC_BINDING,
+					},
+					{ "Content-Type": "application/json" },
+				);
+				expect(hidden.status).toBe(400);
+				await hidden.text();
+			});
+
+			it("refuses to move the settings object out of the public bucket", async () => {
+				const app = adminApp();
+				const response = await call(
+					app,
+					`/api/buckets/${PUBLIC_BINDING}/move`,
+					"POST",
+					{
+						oldKey: base64(".r2-explorer/public-space.json"),
+						newKey: base64("stolen.json"),
+						destinationBucket: PRIVATE_BINDING,
+					},
+					{ "Content-Type": "application/json" },
+				);
+				expect(response.status).toBe(400);
+				await response.text();
+			});
 		});
 	});
 });
