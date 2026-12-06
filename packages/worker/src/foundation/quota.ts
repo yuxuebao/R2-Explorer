@@ -72,6 +72,14 @@ export async function assertStorageQuota(
 		});
 	}
 
+	// A zero-byte write cannot change the total, so summing the bucket to
+	// confirm it would only cost a Class A listing. Share creation and empty
+	// uploads pass 0 here; making them scan a large bucket on every cold cache
+	// would be a cheap amplification path.
+	if (extraBytes === 0) {
+		return;
+	}
+
 	const used = await totalBytes(bucket, bucketName);
 	if (used + extraBytes > MAX_TOTAL_BYTES) {
 		throw new HTTPException(413, {

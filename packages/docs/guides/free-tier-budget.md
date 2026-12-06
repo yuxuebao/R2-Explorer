@@ -26,8 +26,21 @@ Three details matter when sizing a budget:
 | Downloads per share | 100 default, 1000 maximum | Same endpoints |
 | Single upload | 1 GB | Dashboard and all worker upload endpoints (direct, multipart, copy, email) |
 | Total storage per bucket | 8 GB | Every write path; account-wide total needs dashboard alerts |
-| API/share requests | 1000 per client IP per hour | Worker middleware, before authentication |
+| API requests | 1000 per client IP per hour | Worker middleware, before authentication |
+| Requests to `/share/*` | 300 per client IP per hour | Worker middleware, before authentication |
+| Requests per share link | 30 per minute | Worker middleware, before the share metadata lookup |
+| Unknown share ids | 100 per client IP per 10 minutes | Worker middleware, before any bucket read |
 | Failed share passwords | 10 per share per 10 minutes | In-memory counter; no R2 reads or writes |
+
+The share cap is tighter because that path needs no credentials and every
+download writes its counter back (one Class A operation). At 1,000 per hour one
+address could spend 24,000 of the ~32,258 daily Class A operations, and four
+such addresses would exhaust the 100,000 daily Worker requests. At 300 per hour
+a full day from one address is 7,200 downloads and 7,200 counter writes — about
+22% of the Class A budget. The authenticated API keeps 1,000 per hour because
+bulk work legitimately comes from one address: an upload, a listing and a
+rename from an office NAT add up quickly, while a single share download does
+not.
 
 The 1 GB file limit is an **application policy**, not an R2 platform limit — R2 accepts objects up to 5 TiB. It exists so one upload cannot consume a large part of the account-wide storage allowance.
 
@@ -48,6 +61,40 @@ Application limits cannot see usage from other applications on the same account.
 3. Send notifications to an address that is monitored daily.
 
 Also watch the **Workers requests** metric: the Free plan's 100,000 requests/day is separate from R2 and is not covered by R2 alerts.
+
+## Edge rate limiting (WAF)
+
+The Worker caps are counted per isolate, so the effective limit grows with the
+number of isolates serving the instance, and nothing inside the Worker sees the
+aggregate across them. Cloudflare's edge is the only place that sees every
+request, and the Free plan includes one rate limiting rule with a 10-second
+counting period — enough for the one unauthenticated path.
+
+1. Open **Cloudflare dashboard → your zone → Security → WAF → Rate limiting rules**.
+2. Create a rule named `share flood`.
+3. **If incoming requests match**: Field `URI Path`, operator `wildcard`, value `/share/*`.
+4. **Rate**: 30 requests per 10 seconds, counting by `IP`.
+5. **Action**: `Block`, with a 60-second mitigation timeout.
+6. Deploy.
+
+On a paid plan, add a second rule for the authenticated API — for example 100
+requests per 10 seconds per IP on `/api/*`.
+
+Three details matter:
+
+- The rule counts by IP only, and the Free plan allows exactly one rule, so
+  spend it on `/share/*`: `/api/*` already sits behind credentials.
+- A blocked request never reaches the Worker, so it does not consume the
+  100,000 daily request allowance either. The rule is a superset of the Worker
+  cap, not a replacement: the Worker refuses before any R2 work, the edge
+  refuses before the Worker runs.
+- Enable **Security → Bots → Bot Fight Mode** when `/share/*` is public. It is
+  free and makes scripted rotation between addresses more expensive, which is
+  the one pattern a per-IP limit cannot stop on its own.
+
+If CORS is enabled, restrict it to your own origin. `cors: true` uses `*`, which
+does not leak Basic Auth credentials by itself but gives up the browser's
+cross-origin restriction for the API.
 
 ## Lifecycle rules for stale objects
 

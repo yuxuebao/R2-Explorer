@@ -18,6 +18,26 @@ export const shareAttemptsKey = (shareId: string) =>
 	`.r2-explorer/share-attempts/${shareId}.json`;
 
 /**
+ * Prefix of every object the application owns rather than the user.
+ *
+ * Share metadata and the email inbox live here. Those objects carry data the
+ * public API must never hand out — a share metadata body contains the PBKDF2
+ * hash of its password, and the inbox contains raw messages — so no share link
+ * may point at one, and every public read refuses a key under this prefix.
+ */
+export const INTERNAL_PREFIX = ".r2-explorer/";
+
+/**
+ * Whether a key names an application-internal object.
+ *
+ * Both shapes are covered: the prefix itself (a folder marker some clients
+ * create) and anything below it.
+ */
+export function isInternalKey(key: string): boolean {
+	return key === ".r2-explorer" || key.startsWith(INTERNAL_PREFIX);
+}
+
+/**
  * The listable view of a share.
  *
  * Listing shares used to read every metadata object one by one, which burns one

@@ -10,6 +10,7 @@ import {
 	recordRateLimitHit,
 } from "../../foundation/rateLimit";
 import {
+	isInternalKey,
 	shareMetadataKey,
 	shareSummaryMetadata,
 } from "../../foundation/shares";
@@ -35,6 +36,20 @@ const SHARE_MISS_WINDOW_MS = 10 * 60 * 1000;
 
 /** Prefix for the in-memory per-share failed-password counter. */
 const SHARE_ATTEMPT_LIMIT_PREFIX = "share-attempt";
+
+// Hotlinking is the cheapest way to burn the Class A budget: every download
+// writes its counter back, and a page that embeds the URL drives requests from
+// many addresses, which no per-client cap can see. Count requests per share id
+// as well, before the metadata lookup, so a hammered link costs no R2
+// operation. The trade-off mirrors the password lockout: a third party who
+// knows the URL can keep the rightful recipient out for up to a minute. That
+// is the better failure mode for a public link — the alternative is an
+// unbounded read-and-write amplifier. Thirty per minute is far above what a
+// person downloading a file produces, and a share is capped at 1,000 downloads
+// over its lifetime anyway.
+const SHARE_REQUEST_LIMIT_PREFIX = "share-request";
+const MAX_SHARE_REQUESTS = 30;
+const SHARE_REQUEST_WINDOW_MS = 60 * 1000;
 
 /**
  * Build the download response for a shared object.
@@ -122,6 +137,29 @@ export class GetShareLink extends OpenAPIRoute {
 		// and the failed-attempt record both live in it.
 		const readonly = c.get("config").readonly === true;
 
+		// Per-link cap, checked before any lookup: a hotlinked or hammered URL
+		// costs zero R2 operations once its minute is spent.
+		const shareRequestKey = `${SHARE_REQUEST_LIMIT_PREFIX}:${shareId}`;
+		const shareRequestLimit = isRateLimited(
+			shareRequestKey,
+			MAX_SHARE_REQUESTS,
+			SHARE_REQUEST_WINDOW_MS,
+		);
+		if (shareRequestLimit.limited) {
+			throw new HTTPException(429, {
+				message: "Too many requests for this link. Try again later.",
+				res: new Response("Too many requests for this link. Try again later.", {
+					status: 429,
+					headers: { "retry-after": String(shareRequestLimit.retryAfter) },
+				}),
+			});
+		}
+		recordRateLimitHit(
+			shareRequestKey,
+			MAX_SHARE_REQUESTS,
+			SHARE_REQUEST_WINDOW_MS,
+		);
+
 		// A miss means one read per bucket before the endpoint can answer
 		// "not found". Check the limit first, so a scanner that has burnt
 		// through its window costs no R2 operations at all. The counter is per
@@ -158,7 +196,17 @@ export class GetShareLink extends OpenAPIRoute {
 		}
 
 		if (!shareMetadata || !bucket) {
-			recordRateLimitHit(missKey, SHARE_MISS_WINDOW_MS);
+			recordRateLimitHit(missKey, MAX_SHARE_MISSES, SHARE_MISS_WINDOW_MS);
+			throw new HTTPException(404, {
+				message: "Share link not found",
+			});
+		}
+
+		// A share created before the prefix guard may still point at an
+		// application-internal object (share metadata with a password hash, or
+		// the email inbox). Answer as if the link is gone rather than serving
+		// it, so an old record cannot leak what the API refuses to store.
+		if (isInternalKey(shareMetadata.key)) {
 			throw new HTTPException(404, {
 				message: "Share link not found",
 			});
@@ -228,7 +276,7 @@ export class GetShareLink extends OpenAPIRoute {
 			if (!passwordMatches) {
 				// A failed guess must not cost an R2 read and write on top of the
 				// PBKDF2 work the attacker already imposed.
-				recordRateLimitHit(attemptKey, ATTEMPT_WINDOW_MS);
+				recordRateLimitHit(attemptKey, MAX_FAILED_ATTEMPTS, ATTEMPT_WINDOW_MS);
 				throw new HTTPException(401, {
 					message: "Incorrect password",
 				});

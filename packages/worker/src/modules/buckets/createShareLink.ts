@@ -6,6 +6,7 @@ import { decodeKey } from "../../foundation/encoding";
 import { hashPassword } from "../../foundation/passwords";
 import { assertStorageQuota } from "../../foundation/quota";
 import {
+	isInternalKey,
 	shareMetadataKey,
 	shareSummaryMetadata,
 } from "../../foundation/shares";
@@ -89,8 +90,21 @@ export class CreateShareLink extends OpenAPIRoute {
 
 		const key = decodeKey(data.params.key);
 
-		// The metadata object lives in the same bucket. A bucket already over
-		// its storage budget must not gain another object, even a small one.
+		// A share is the only unauthenticated read path, so it must never point
+		// at an object the application owns: a share metadata body carries the
+		// password hash, and the email inbox carries raw messages. Refusing the
+		// prefix here keeps such an object from ever becoming public.
+		if (isInternalKey(key)) {
+			throw new HTTPException(400, {
+				message: "Internal objects cannot be shared",
+			});
+		}
+
+		// The metadata object lives in the same bucket. A zero-byte addition
+		// cannot move the bucket total, so the storage check returns without
+		// listing the bucket; the few hundred bytes of metadata are not worth a
+		// full scan on every cold cache. The bucket budget is still enforced by
+		// every path that adds payload bytes.
 		await assertStorageQuota(bucket, bucketName, 0);
 
 		// Verify the file exists

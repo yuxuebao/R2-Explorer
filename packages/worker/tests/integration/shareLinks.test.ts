@@ -79,6 +79,27 @@ describe("Share Links Endpoints", () => {
 			expect(metadata.currentDownloads).toBe(0);
 		});
 
+		it("refuses to share an application-internal object", async () => {
+			// Share metadata and the email inbox live under this prefix, and a
+			// public link to them would hand out a password hash or a raw
+			// message. The guard runs before the existence check, so the object
+			// does not even have to exist for the request to be rejected.
+			const internalKey = ".r2-explorer/sharable-links/leaked.json";
+			await MY_TEST_BUCKET_1.put(
+				internalKey,
+				JSON.stringify({ passwordHash: "pbkdf2-hash" }),
+			);
+
+			const request = createTestRequest(
+				`/api/buckets/MY_TEST_BUCKET_1/${btoa(internalKey)}/share`,
+				"POST",
+				{},
+			);
+			const response = await app.fetch(request, env, createExecutionContext());
+
+			expect(response.status).toBe(400);
+		});
+
 		it("treats zero as the default rather than an unlimited share", async () => {
 			const encodedKey = btoa(testFileName);
 			const request = createTestRequest(
@@ -306,6 +327,83 @@ describe("Share Links Endpoints", () => {
 
 			const response = await app.fetch(request, env, createExecutionContext());
 			expect(response.status).toBe(404);
+		});
+
+		it("does not serve a share that points at an application-internal object", async () => {
+			// Records written before the prefix guard existed can still name an
+			// internal key. Serving one would expose a password hash or inbox
+			// message through a URL that needs no credentials.
+			const shareId = "legacyinternal";
+			const targetKey = ".r2-explorer/sharable-links/victim.json";
+			await MY_TEST_BUCKET_1.put(
+				targetKey,
+				JSON.stringify({ passwordHash: "pbkdf2-hash" }),
+			);
+			await MY_TEST_BUCKET_1.put(
+				`.r2-explorer/sharable-links/${shareId}.json`,
+				JSON.stringify({
+					bucket: "MY_TEST_BUCKET_1",
+					key: targetKey,
+					maxDownloads: 100,
+					currentDownloads: 0,
+					createdBy: "test",
+					createdAt: Date.now(),
+				}),
+			);
+
+			const response = await app.fetch(
+				new Request(`http://localhost/share/${shareId}`, { method: "GET" }),
+				env,
+				createExecutionContext(),
+			);
+
+			expect(response.status).toBe(404);
+		});
+
+		it("caps requests per share id, not only per client address", async () => {
+			// A hotlinked URL is fetched from many addresses, so a per-client
+			// cap never sees the aggregate. The per-share cap is what stops one
+			// link from being used as a read-and-write amplifier.
+			const encodedKey = btoa(testFileName);
+			const createResponse = await app.fetch(
+				createTestRequest(
+					`/api/buckets/MY_TEST_BUCKET_1/${encodedKey}/share`,
+					"POST",
+					{ maxDownloads: 100 },
+				),
+				env,
+				createExecutionContext(),
+			);
+			const { shareId } = (await createResponse.json()) as {
+				shareId: string;
+			};
+
+			for (let attempt = 0; attempt < 30; attempt++) {
+				const response = await app.fetch(
+					new Request(`http://localhost/share/${shareId}`, {
+						method: "GET",
+						headers: { "cf-connecting-ip": `192.0.2.${attempt + 1}` },
+					}),
+					env,
+					createExecutionContext(),
+				);
+				expect(response.status).toBe(200);
+				await response.text();
+			}
+
+			// A thirty-first request from yet another address is refused, and it
+			// costs no R2 operation.
+			const throttled = await app.fetch(
+				new Request(`http://localhost/share/${shareId}`, {
+					method: "GET",
+					headers: { "cf-connecting-ip": "198.51.100.1" },
+				}),
+				env,
+				createExecutionContext(),
+			);
+			expect(throttled.status).toBe(429);
+			expect(throttled.headers.get("retry-after")).toMatch(/^\d+$/);
+			await throttled.text();
 		});
 
 		it("limits misses per client without blocking other clients", async () => {

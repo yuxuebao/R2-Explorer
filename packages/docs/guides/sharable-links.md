@@ -88,17 +88,25 @@ Control how long the share link remains valid:
 
 - **Format**: Time in seconds (relative to creation time)
 - **Example**: `3600` = 1 hour, `86400` = 24 hours
-- **Default**: No expiration (link works indefinitely)
+- **Default**: 10 days (`864000` seconds, or omitted)
+- **Maximum**: 30 days (`2592000` seconds). Larger values are rejected.
+- **Zero**: `0` or omitted means "use the default", not "never expires".
 
-When a link expires, anyone attempting to access it receives a `410 Gone` response.
+A negative value creates a link that is already expired, which is useful for
+revocation tests. When a link expires, anyone attempting to access it receives
+a `410 Gone` response.
 
 ### Password Protection
 
 Add an extra layer of security:
 
-- **Format**: Plain text string (automatically hashed with SHA-256)
-- **Access**: Users must provide `?password=yourpassword` in the URL
-- **Security**: Passwords are never stored in plain text
+- **Format**: Plain text string, hashed with PBKDF2 (100,000 iterations) before storage
+- **Preferred**: Send the password in an `X-Share-Password` request header
+- **Fallback**: `?password=yourpassword` in the URL still works
+
+The header is preferred because a query string ends up in proxy logs, browser
+history and `Referer` headers. The query parameter exists for links opened
+directly in a browser, where a header cannot be set.
 
 **Example usage:**
 ```
@@ -110,7 +118,8 @@ https://your-domain.com/share/abc123xyz9?password=secret123
 Restrict how many times a file can be downloaded:
 
 - **Format**: Integer number
-- **Example**: `5` = file can be downloaded 5 times
+- **Default**: 100 (`0` or omitted uses the default)
+- **Maximum**: 1000. Larger values are rejected.
 - **Behavior**: After limit is reached, the link returns `403 Forbidden`
 - **Tracking**: Download counter increments on each successful access
 
@@ -131,6 +140,57 @@ https://your-domain.com/share/abc123xyz9?password=secret123
 ```
 
 The browser will download the file directly with the original filename and content type preserved.
+
+## Abuse Protection
+
+A share URL is the only endpoint that needs no credentials, so it is the one an
+abusive client will use. Four limits apply, all in front of any R2 operation:
+
+| Limit | Value | Scope |
+| --- | --- | --- |
+| Requests per share | 30 per minute | Per share id, before the metadata lookup |
+| Requests to `/share/*` | 300 per hour | Per IP; the authenticated API keeps 1,000 |
+| Unknown share ids | 100 per 10 minutes | Per IP |
+| Failed passwords | 10 per 10 minutes | Per share |
+
+All four counters live in the Worker isolate's memory: a rejected request costs
+no R2 read or write, and they keep working on a read-only instance. Two
+consequences follow, and both are worth knowing when you publish a link:
+
+- **The counts are per isolate.** With several isolates serving the instance,
+  the effective limit is the per-isolate limit times the isolate count. Add a
+  Cloudflare WAF rate limiting rule for an authoritative edge-side cap; see
+  [Free-tier usage budget](./free-tier-budget.md#edge-rate-limiting-waf).
+- **A hammered link is unavailable to everyone for up to a minute.** The
+  per-share cap is deliberately not per client: a hotlinked URL is fetched from
+  many addresses at once, so a per-client cap would never see the aggregate.
+  The trade-off is that whoever floods the link also blocks the intended
+  recipient until the minute refills. This is the same trade-off as the
+  password lockout, and it is the cheaper failure mode compared with letting
+  the link burn the day's Class A operations.
+
+### Hotlinking
+
+Nothing stops another site from embedding the URL. Browsers ignore
+`Content-Disposition` for subresource loads, so an `<img src="…/share/…">` will
+render the file and consume one download as well as the per-share budget.
+
+There is no `Referer` check: direct opens, `curl` and privacy-focused browsers
+send no `Referer` at all, so an allowlist would break legitimate use while a
+determined hotlinker can suppress the header anyway. Instead, keep the exposure
+small:
+
+- Keep `maxDownloads` low for links posted in public places.
+- Publish through a medium that does not auto-embed URLs.
+- Prefer password-protected links when the audience is known.
+- Put the WAF rule from the budget guide in front of `/share/*`.
+
+### Internal objects are not shareable
+
+Objects under `.r2-explorer/` hold the application's own data — share metadata
+(including password hashes) and the email inbox. Creating a share for one is
+rejected with `400`, and a record written before that guard existed answers
+`404` instead of serving the object.
 
 ## Managing Share Links
 
@@ -250,9 +310,11 @@ When a link is revoked:
 
 ### Password Security
 
-- Passwords are hashed with SHA-256 before storage
+- Passwords are hashed with PBKDF2 (100,000 iterations) before storage
 - Never stored in plain text in your R2 bucket
-- Use strong passwords for sensitive files
+- Ten wrong guesses per ten minutes are allowed per share; further guesses are
+  refused before the hash is even computed
+- Prefer the `X-Share-Password` header over the query parameter
 
 ### Storage Location
 
@@ -261,7 +323,8 @@ Share metadata is stored at:
 .r2-explorer/sharable-links/{shareId}.json
 ```
 
-This prefix is hidden from the dashboard UI by default.
+This prefix is hidden from the dashboard UI by default, cannot be shared as a
+public link, and is not served by any `/share/` URL.
 
 ### Best Practices
 

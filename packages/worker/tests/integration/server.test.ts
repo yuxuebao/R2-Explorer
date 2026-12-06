@@ -1,6 +1,7 @@
 import { createExecutionContext, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { resetRateLimits } from "../../src/foundation/rateLimit";
+import { MAX_API_REQUESTS_PER_WINDOW } from "../../src/foundation/requestLimit";
 import { settings } from "../../src/foundation/settings"; // To check version
 import { createTestApp, createTestRequest } from "./setup"; // Assuming setup.ts is in the same directory
 
@@ -152,7 +153,10 @@ describe("Server Endpoints", () => {
 			});
 
 		try {
-			for (let i = 0; i < 1000; i++) {
+			// The cap is sized so one address cannot flood the Worker, so the
+			// loop follows the exported constant rather than a literal that
+			// could drift from it.
+			for (let i = 0; i < MAX_API_REQUESTS_PER_WINDOW; i++) {
 				const response = await app.fetch(
 					requestFor("203.0.113.10"),
 					env,
