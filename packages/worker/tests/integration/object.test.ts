@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer"; // For btoa
 import { createExecutionContext, env } from "cloudflare:test";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestApp, createTestRequest } from "./setup";
 
 // Helper function to convert ArrayBuffer to string
@@ -658,6 +658,52 @@ describe("Object Specific Endpoints", () => {
 			);
 			const response = await app.fetch(request, env, createExecutionContext());
 			expect(response.status).toBe(200);
+			await response.text();
+		});
+
+		it("should refuse to edit metadata of an object above the size limit", async () => {
+			// Editing metadata means reading the object and writing it back, so
+			// there is a ceiling above which the request is refused. Writing a
+			// real object that big would cost the test run 50 MiB of storage and
+			// transfer for one branch, so the binding is stubbed with an object
+			// that only reports a size and a cancellable body — the only two
+			// members the handler reads before rejecting.
+			const cancelBody = vi.fn(async () => {});
+			const put = vi.fn();
+
+			const stubBucket = {
+				head: async () => null,
+				put,
+				createMultipartUpload: async () => {
+					throw new Error("not used by this route");
+				},
+				get: async (key: string) => ({
+					key,
+					size: 50 * 1024 * 1024 + 1,
+					body: { cancel: cancelBody } as unknown as ReadableStream,
+				}),
+			};
+
+			const request = createTestRequest(
+				METADATA_URL,
+				"POST",
+				{ customMetadata: { data: "test" }, httpMetadata: {} },
+				{ "Content-Type": "application/json" },
+			);
+			const response = await app.fetch(
+				request,
+				// Only the bucket this route resolves is replaced; the rest of the
+				// bindings stay real so auth and routing behave as in production.
+				{ ...env, MY_TEST_BUCKET_1: stubBucket } as unknown as typeof env,
+				createExecutionContext(),
+			);
+
+			expect(response.status).toBe(413);
+			// Refusing must not write: the whole point is to avoid the second
+			// write operation and the round trip of the body.
+			expect(put).not.toHaveBeenCalled();
+			// An unread body would keep a handle on the object store.
+			expect(cancelBody).toHaveBeenCalledTimes(1);
 			await response.text();
 		});
 	});
