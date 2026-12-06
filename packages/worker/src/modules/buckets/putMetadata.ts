@@ -12,7 +12,7 @@ import type { AppContext } from "../../types";
  * operation for a one-line metadata change. Objects above this size are
  * refused after a `get` (whose size is already known), before the body is read.
  */
-const MAX_METADATA_EDIT_BYTES = 50 * 1024 * 1024;
+export const MAX_METADATA_EDIT_BYTES = 50 * 1024 * 1024;
 
 /**
  * The fields R2 accepts as HTTP metadata. Anything else is dropped rather than

@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer"; // For btoa
 import { createExecutionContext, env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { MAX_METADATA_EDIT_BYTES } from "../../src/modules/buckets/putMetadata";
 import { createTestApp, createTestRequest } from "./setup";
 
 // Helper function to convert ArrayBuffer to string
@@ -679,7 +680,7 @@ describe("Object Specific Endpoints", () => {
 				},
 				get: async (key: string) => ({
 					key,
-					size: 50 * 1024 * 1024 + 1,
+					size: MAX_METADATA_EDIT_BYTES + 1,
 					body: { cancel: cancelBody } as unknown as ReadableStream,
 				}),
 			};
