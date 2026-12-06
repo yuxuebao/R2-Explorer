@@ -10,7 +10,7 @@ import type { AppContext } from "../../types";
  * body is to read it first: the Workers binding has no "metadata only" write.
  * A 100 MB object would therefore cost 200 MB of traffic and a second write
  * operation for a one-line metadata change. Objects above this size are
- * refused instead.
+ * refused after a `get` (whose size is already known), before the body is read.
  */
 const MAX_METADATA_EDIT_BYTES = 50 * 1024 * 1024;
 
@@ -72,20 +72,6 @@ export class PutMetadata extends OpenAPIRoute {
 
 		const filePath = decodeKeyLenient(data.params.key);
 
-		// Check the size before reading the body: the read is what makes this
-		// expensive in the first place.
-		const head = await bucket.head(filePath);
-
-		if (head === null) {
-			throw new HTTPException(404, { message: "Object not found" });
-		}
-
-		if (head.size > MAX_METADATA_EDIT_BYTES) {
-			throw new HTTPException(413, {
-				message: `Object is too large to edit metadata (${head.size} bytes, limit ${MAX_METADATA_EDIT_BYTES} bytes)`,
-			});
-		}
-
 		// Validate the expiry before the body is read: a rejected request must
 		// not leave an unread object body behind.
 		const cacheExpiry = data.body.httpMetadata?.cacheExpiry;
@@ -99,6 +85,16 @@ export class PutMetadata extends OpenAPIRoute {
 
 		if (object === null) {
 			throw new HTTPException(404, { message: "Object not found" });
+		}
+
+		// `get` already returns the size, so a separate `head` would be a second
+		// R2 operation for the same object. Cancel the body when the object is
+		// too large — leaving it unread holds a handle on the object store.
+		if (object.size > MAX_METADATA_EDIT_BYTES) {
+			await object.body.cancel().catch(() => {});
+			throw new HTTPException(413, {
+				message: `Object is too large to edit metadata (${object.size} bytes, limit ${MAX_METADATA_EDIT_BYTES} bytes)`,
+			});
 		}
 
 		const httpMetadata = data.body.httpMetadata

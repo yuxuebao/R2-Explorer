@@ -3,7 +3,11 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { listR2Buckets } from "../../foundation/buckets";
 import { verifyPassword } from "../../foundation/passwords";
-import { isRateLimited, recordRateLimitHit } from "../../foundation/rateLimit";
+import {
+	clearRateLimit,
+	isRateLimited,
+	recordRateLimitHit,
+} from "../../foundation/rateLimit";
 import {
 	shareAttemptsKey,
 	shareMetadataKey,
@@ -20,10 +24,31 @@ const ATTEMPT_WINDOW_MS = 10 * 60 * 1000;
 const MAX_FAILED_ATTEMPTS = 10;
 
 // Guessing share ids is an unauthenticated way to make the worker read one
-// object per bucket. A global window caps how many misses are answered.
-const SHARE_MISS_LIMIT_KEY = "share-miss";
+// object per bucket. A per-client window caps how many misses one address can
+// cause. Keying by client rather than globally matters: a single scanner must
+// not be able to lock every other user out of valid links, which would turn a
+// read amplifier into a denial of service.
+const SHARE_MISS_LIMIT_PREFIX = "share-miss";
 const MAX_SHARE_MISSES = 100;
 const SHARE_MISS_WINDOW_MS = 10 * 60 * 1000;
+
+/** Prefix for the per-share failed-password counter on read-only instances. */
+const SHARE_ATTEMPT_LIMIT_PREFIX = "share-attempt";
+
+/**
+ * Client identity for the miss limit.
+ *
+ * `CF-Connecting-IP` is set by Cloudflare and cannot be forged by the caller;
+ * the forwarded header is a fallback for local development where that header
+ * is absent. Both are trusted only because the worker sits behind Cloudflare.
+ */
+function clientKey(c: AppContext): string {
+	return (
+		c.req.header("cf-connecting-ip") ??
+		c.req.header("x-forwarded-for") ??
+		"unknown"
+	);
+}
 
 type AttemptRecord = { count: number; windowStart: number };
 
@@ -140,9 +165,12 @@ export class GetShareLink extends OpenAPIRoute {
 
 		// A miss means one read per bucket before the endpoint can answer
 		// "not found". Check the limit first, so a scanner that has burnt
-		// through its window costs no R2 operations at all.
+		// through its window costs no R2 operations at all. The counter is per
+		// client: exceeding it denies service to that address only, never to
+		// holders of valid links from elsewhere.
+		const missKey = `${SHARE_MISS_LIMIT_PREFIX}:${clientKey(c)}`;
 		const missLimit = isRateLimited(
-			SHARE_MISS_LIMIT_KEY,
+			missKey,
 			MAX_SHARE_MISSES,
 			SHARE_MISS_WINDOW_MS,
 		);
@@ -171,7 +199,7 @@ export class GetShareLink extends OpenAPIRoute {
 		}
 
 		if (!shareMetadata || !bucket) {
-			recordRateLimitHit(SHARE_MISS_LIMIT_KEY, SHARE_MISS_WINDOW_MS);
+			recordRateLimitHit(missKey, SHARE_MISS_WINDOW_MS);
 			throw new HTTPException(404, {
 				message: "Share link not found",
 			});
@@ -211,23 +239,43 @@ export class GetShareLink extends OpenAPIRoute {
 				});
 			}
 
-			const attempts = await readAttempts(bucket, shareId);
+			// The lockout is per share, not per client, so a third party who knows
+			// the URL can keep the rightful recipient out for as long as they keep
+			// guessing; the alternative (verifying anyway) hands that third party
+			// the PBKDF2 CPU cost they are trying to inflict, which is the whole
+			// point of the limit. Tell the caller when the window reopens.
+			const attemptKey = `${SHARE_ATTEMPT_LIMIT_PREFIX}:${shareId}`;
 			const now = Date.now();
-			const windowOpen =
-				attempts !== null && now - attempts.windowStart < ATTEMPT_WINDOW_MS;
+			let retryAfter = 0;
+			let failures = 0;
+			let windowStart = now;
 
-			if (attempts && windowOpen && attempts.count >= MAX_FAILED_ATTEMPTS) {
-				// Tell the caller when the window reopens. The lockout is per share,
-				// not per client, so a third party who knows the URL can keep the
-				// rightful recipient out for as long as they keep guessing; the
-				// alternative (verifying anyway) hands that third party the PBKDF2
-				// CPU cost they are trying to inflict, which is the whole point of
-				// the limit.
-				const retryAfter = Math.max(
-					1,
-					Math.ceil((attempts.windowStart + ATTEMPT_WINDOW_MS - now) / 1000),
+			if (readonly) {
+				// A read-only instance must not write to the bucket, so the failure
+				// count lives in the isolate instead of R2. It is best-effort: an
+				// isolate restart clears it, which only loosens the limit.
+				const limited = isRateLimited(
+					attemptKey,
+					MAX_FAILED_ATTEMPTS,
+					ATTEMPT_WINDOW_MS,
 				);
+				if (limited.limited) retryAfter = limited.retryAfter;
+			} else {
+				const attempts = await readAttempts(bucket, shareId);
+				const windowOpen =
+					attempts !== null && now - attempts.windowStart < ATTEMPT_WINDOW_MS;
 
+				if (attempts && windowOpen && attempts.count >= MAX_FAILED_ATTEMPTS) {
+					retryAfter = Math.max(
+						1,
+						Math.ceil((attempts.windowStart + ATTEMPT_WINDOW_MS - now) / 1000),
+					);
+				}
+				failures = windowOpen && attempts ? attempts.count : 0;
+				windowStart = windowOpen && attempts ? attempts.windowStart : now;
+			}
+
+			if (retryAfter > 0) {
 				throw new HTTPException(429, {
 					message: "Too many failed attempts. Try again later.",
 					res: new Response("Too many failed attempts. Try again later.", {
@@ -243,17 +291,23 @@ export class GetShareLink extends OpenAPIRoute {
 			);
 
 			if (!passwordMatches) {
-				await writeAttempts(bucket, shareId, {
-					count: windowOpen && attempts ? attempts.count + 1 : 1,
-					windowStart: windowOpen && attempts ? attempts.windowStart : now,
-				});
+				if (readonly) {
+					recordRateLimitHit(attemptKey, ATTEMPT_WINDOW_MS);
+				} else {
+					await writeAttempts(bucket, shareId, {
+						count: failures + 1,
+						windowStart,
+					});
+				}
 				throw new HTTPException(401, {
 					message: "Incorrect password",
 				});
 			}
 
 			// A correct password clears the failure history for this share.
-			if (!readonly) {
+			if (readonly) {
+				clearRateLimit(attemptKey);
+			} else {
 				await bucket.delete(shareAttemptsKey(shareId));
 			}
 		}
