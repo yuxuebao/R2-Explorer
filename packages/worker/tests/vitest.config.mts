@@ -15,10 +15,12 @@ export default defineWorkersConfig({
 					compatibilityFlags: ["nodejs_compat"], // Add any necessary flags
 					r2Persist: false,
 					isolatedStorage: true,
+					// Object form on purpose: `dev/wrangler.toml` (configPath above)
+					// contributes `files: { id: 'teste' }`, and miniflare rejects a
+					// mix of `{ name: "id" }` shorthand and `{ name: { id } }`.
 					r2Buckets: {
-						MY_TEST_BUCKET_1: "MY_TEST_BUCKET_1",
-						MY_TEST_BUCKET_2: "MY_TEST_BUCKET_2",
-						teste: "teste",
+						MY_TEST_BUCKET_1: { id: "MY_TEST_BUCKET_1" },
+						MY_TEST_BUCKET_2: { id: "MY_TEST_BUCKET_2" },
 					},
 					bindings: {
 						NON_R2_BINDING: { type: "var", value: "some_value" }, // For testing non-bucket bindings

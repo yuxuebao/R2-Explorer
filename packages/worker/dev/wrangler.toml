@@ -5,7 +5,16 @@ workers_dev = true
 assets = { directory = "../../dashboard/dist/spa", binding = "ASSETS", html_handling = "auto-trailing-slash", not_found_handling = "single-page-application", run_worker_first = ["/api/*", "/share/*"] }
 
 [[r2_buckets]]
-binding = 'teste'
+# `binding` is the environment variable name, the name the dashboard shows and
+# the first path segment of URLs (`/files/...`). It must match what production
+# actually serves; otherwise the next deploy renames the bucket in the UI and
+# every existing bookmark 404s with "Bucket binding not found".
+#
+# `bucket_name` is the real R2 bucket and is deliberately left untouched:
+# renaming a binding does not move data, but changing `bucket_name` switches
+# which bucket is read — a deploy would silently show a different (possibly
+# empty) bucket.
+binding = 'files'
 bucket_name = 'teste'
 preview_bucket_name = 'teste'
 
