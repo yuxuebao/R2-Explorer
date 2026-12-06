@@ -74,6 +74,32 @@ export async function listPublicObjects(folder, cursor = null) {
 	return response.data;
 }
 
+/** Editing is limited to the formats the space can show as text. */
+export const MAX_PUBLIC_EDIT_BYTES = 2 * 1024 * 1024;
+
+export function isEditablePublicFile(name) {
+	return /\.(txt|md|markdown)$/i.test(name);
+}
+
+export async function readPublicText(path) {
+	const response = await publicApi.get(`/pub/${encodePublicPath(path)}`, {
+		responseType: "text",
+		transformResponse: [(data) => data],
+	});
+	return typeof response.data === "string"
+		? response.data
+		: String(response.data);
+}
+
+export function savePublicText(path, text, key) {
+	return publicApi.put(`/pub/${encodePublicPath(path)}`, text, {
+		headers: {
+			"X-Upload-Key": key,
+			"Content-Type": "application/octet-stream",
+		},
+	});
+}
+
 export function uploadPublicFile(file, path, key, onProgress) {
 	return publicApi.put(`/pub/${encodePublicPath(path)}`, file, {
 		headers: {

@@ -213,6 +213,17 @@ Two consequences worth knowing:
 - A folder marker is a zero-byte object under the same prefix, so empty folders
   disappear after 30 days. Files inside them are unaffected.
 
+## Notes and editing
+
+**New note** creates a `.md` file in the current folder and opens it in an
+editor; the **Edit** action does the same for an existing `.txt` or `.md` file.
+Saving is an ordinary upload, so it needs the upload key and counts against the
+write allowance.
+
+The editor only opens for files up to 2 MB. A larger text file is still
+downloadable, but the space has no streaming editor and loading a bigger file
+into a browser textarea costs more than it is worth.
+
 ## Managing it from the dashboard
 
 The public bucket is no longer listed as a regular bucket: it is a separate
@@ -239,7 +250,7 @@ the space's size limit.
   served as-is.
 - No soft delete: a deleted file is gone.
 - No automatic eviction when the space is full.
-- No online editing here; the editor is limited to text and Markdown files of
-  2 MB or less.
+- Editing is limited to `.txt` and `.md` files of 2 MB or less; everything else
+  is download-only.
 - The complete list of files is visible to anyone. A single listing returns all
   of them, so the write allowance limits polling, not enumeration.

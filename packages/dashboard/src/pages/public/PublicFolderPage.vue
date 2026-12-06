@@ -8,6 +8,7 @@
         </q-breadcrumbs>
 
         <q-btn v-if="config.enabled" flat dense icon="create_new_folder" label="New folder" class="q-mr-sm" @click="newFolderDialog = true" />
+        <q-btn v-if="config.enabled" flat dense icon="note_add" label="New note" class="q-mr-sm" @click="newNoteDialog = true" />
         <q-btn v-if="config.enabled" color="primary" icon="upload" label="Upload" :loading="uploading" @click="$refs.filePicker.pickFiles()" />
       </div>
 
@@ -57,6 +58,7 @@
         <template v-slot:body-cell-options="prop">
           <td class="text-right" @click.stop>
             <template v-if="prop.row.type === 'file'">
+              <q-btn v-if="prop.row.editable" flat dense round icon="edit" aria-label="Edit" @click="openEditor(prop.row)" />
               <q-btn flat dense round icon="download" aria-label="Download" @click="download(prop.row)" />
               <q-btn flat dense round icon="drive_file_move" aria-label="Move" @click="openMove(prop.row)" />
               <q-btn flat dense round icon="delete" aria-label="Delete" @click="confirmDelete(prop.row)" />
@@ -112,6 +114,32 @@
       </q-card>
     </q-dialog>
 
+    <q-dialog v-model="newNoteDialog">
+      <q-card style="min-width: 320px">
+        <q-card-section class="text-h6">New note</q-card-section>
+        <q-card-section class="q-pt-none">
+          <q-input v-model="newNoteName" label="Name" dense outlined autofocus hint=".md is added when missing" @keyup.enter="createNote" />
+        </q-card-section>
+        <q-card-actions align="right">
+          <q-btn flat label="Cancel" v-close-popup />
+          <q-btn color="primary" label="Create" :disable="!newNoteName" @click="createNote" />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
+
+    <q-dialog v-model="editorDialog" maximized>
+      <q-card class="column">
+        <q-card-section class="row items-center q-pb-none">
+          <div class="text-h6 col ellipsis">{{ editorPath }}</div>
+          <q-btn flat dense label="Cancel" v-close-popup />
+          <q-btn color="primary" label="Save" :loading="savingNote" @click="saveEditor" />
+        </q-card-section>
+        <q-card-section class="col q-pt-sm">
+          <q-input v-model="editorText" type="textarea" outlined class="editor-input" />
+        </q-card-section>
+      </q-card>
+    </q-dialog>
+
     <q-dialog v-model="moveDialog">
       <q-card style="min-width: 380px">
         <q-card-section class="text-h6">Move file</q-card-section>
@@ -131,15 +159,19 @@
 <script>
 import { bytesToSize, timeSince } from "src/appUtils";
 import {
+	MAX_PUBLIC_EDIT_BYTES,
 	createPublicFolder,
 	deletePublicFile,
 	fetchPublicConfig,
+	isEditablePublicFile,
 	listPublicObjects,
 	movePublicFile,
 	publicDownloadUrl,
 	publicErrorMessage,
 	publicStatus,
+	readPublicText,
 	rememberPublicKey,
+	savePublicText,
 	storedPublicKey,
 	uploadPublicFile,
 } from "src/publicUtils";
@@ -167,6 +199,12 @@ export default defineComponent({
 		newFolderDialog: false,
 		newFolderName: "",
 
+		newNoteDialog: false,
+		newNoteName: "",
+		editorDialog: false,
+		editorPath: "",
+		editorText: "",
+		savingNote: false,
 		moveDialog: false,
 		moveSource: "",
 		moveDestination: "",
@@ -238,6 +276,9 @@ export default defineComponent({
 						uploaded: Number.isNaN(date.getTime()) ? "--" : timeSince(date),
 						size: bytesToSize(object.size),
 						sizeRaw: object.size,
+						editable:
+							isEditablePublicFile(object.key) &&
+							object.size <= MAX_PUBLIC_EDIT_BYTES,
 					};
 				});
 
@@ -443,6 +484,49 @@ export default defineComponent({
 				await this.refresh();
 			});
 		},
+		createNote() {
+			const typed = this.newNoteName.trim().replace(/^\/+/, "");
+			if (!typed || typed.includes("/")) {
+				this.$q.notify({
+					type: "warning",
+					message: "Enter a file name without /",
+				});
+				return;
+			}
+			const name = /\.(txt|md|markdown)$/i.test(typed) ? typed : `${typed}.md`;
+			const path = `${this.folder}${name}`;
+			this.newNoteDialog = false;
+			this.newNoteName = "";
+			this.runWrite(async () => {
+				await savePublicText(path, "", this.key);
+				await this.refresh();
+				this.editorPath = path;
+				this.editorText = "";
+				this.editorDialog = true;
+			});
+		},
+		async openEditor(row) {
+			try {
+				this.editorText = await readPublicText(row.key);
+				this.editorPath = row.key;
+				this.editorDialog = true;
+			} catch (error) {
+				this.notifyError(error);
+			}
+		},
+		async saveEditor() {
+			await this.runWrite(async () => {
+				this.savingNote = true;
+				try {
+					await savePublicText(this.editorPath, this.editorText, this.key);
+					this.$q.notify({ type: "positive", message: "Saved" });
+					this.editorDialog = false;
+					await this.refresh();
+				} finally {
+					this.savingNote = false;
+				}
+			});
+		},
 		openMove(row) {
 			this.moveSource = row.key;
 			const withoutFolder = row.key.slice(this.folder.length);
@@ -511,6 +595,11 @@ export default defineComponent({
   display: flex;
   width: 100%;
   justify-content: center;
+}
+
+:deep(.editor-input textarea) {
+  font-family: monospace;
+  min-height: 60vh;
 }
 
 .ellipsis {

@@ -119,6 +119,36 @@ test.describe("public space", () => {
 		await expect(page.getByText("after.txt")).toHaveCount(0);
 	});
 
+	test("creates and edits a note in the space", async ({ page }) => {
+		await page.addInitScript((key) => {
+			window.localStorage.setItem("r2-explorer-public-key", key);
+		}, KEY);
+		await page.goto("/public");
+
+		await page.getByRole("button", { name: "New note" }).click();
+		const createDialog = page.locator(".q-dialog");
+		await createDialog.locator("input").fill("meeting");
+		await createDialog.getByRole("button", { name: "Create" }).click();
+
+		const editor = page.locator(".q-dialog").locator("textarea");
+		await expect(editor).toBeVisible();
+		await editor.fill("# Meeting notes\nhello");
+		await page.getByRole("button", { name: "Save" }).click();
+
+		// Closed dialogs stay in the DOM, so scope the check to the table.
+		await expect(
+			page.locator("tbody tr", { hasText: "meeting.md" }),
+		).toBeVisible({ timeout: 10000 });
+
+		await page
+			.locator("tbody tr", { hasText: "meeting.md" })
+			.locator('button[aria-label="Edit"]')
+			.click();
+		await expect(page.locator(".q-dialog textarea")).toHaveValue(
+			"# Meeting notes\nhello",
+		);
+	});
+
 	test("settings page edits the four limits", async ({ page }) => {
 		await page.goto("/settings");
 		await expect(page.getByText("Public space", { exact: true })).toBeVisible();
