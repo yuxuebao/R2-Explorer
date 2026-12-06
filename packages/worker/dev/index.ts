@@ -3,7 +3,11 @@ import { R2Explorer } from "../src";
 const baseConfig = {
 	readonly: false,
 	cors: true,
-	showHiddenFiles: true,
+	// `.r2-explorer/` holds share-link password hashes, the failed-attempt
+	// counters behind the 429 throttle and the notes store. Listing it in the
+	// dashboard exposed all of that in the file browser; keep it hidden unless
+	// someone deliberately flips this back on for debugging.
+	showHiddenFiles: false,
 };
 
 export default {

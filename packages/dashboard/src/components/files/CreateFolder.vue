@@ -42,15 +42,41 @@ export default defineComponent({
 			this.loading = false;
 		},
 		onSubmit: async function () {
+			const name = this.newFolderName.trim();
+			// Same path-injection issue as CreateFile: `../x` escaped the current
+			// folder. A folder name is a single path segment by definition.
+			if (
+				!name ||
+				name.includes("/") ||
+				name.includes("\\") ||
+				name === "." ||
+				name === ".."
+			) {
+				this.$q.notify({
+					type: "negative",
+					message:
+						'Folder names cannot be empty or contain slashes or "."/"..".',
+				});
+				return;
+			}
+
 			this.loading = true;
-			await apiHandler.createFolder(
-				`${this.selectedFolder + this.newFolderName}/`,
-				this.selectedBucket,
-			);
-			this.$bus.emit("fetchFiles");
-			this.loading = false;
-			this.modal = false;
-			this.newFolderName = "";
+			try {
+				await apiHandler.createFolder(
+					`${this.selectedFolder + name}/`,
+					this.selectedBucket,
+				);
+				this.$bus.emit("fetchFiles");
+				this.modal = false;
+				this.newFolderName = "";
+			} catch (e) {
+				this.$q.notify({
+					type: "negative",
+					message: `Unable to create folder: ${e.message}`,
+				});
+			} finally {
+				this.loading = false;
+			}
 		},
 		open: function () {
 			this.modal = true;

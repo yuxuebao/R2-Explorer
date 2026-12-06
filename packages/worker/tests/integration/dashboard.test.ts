@@ -40,7 +40,7 @@ describe("Dashboard Endpoints", () => {
 			);
 		});
 
-		it("should call ASSETS.fetch and return its response if ASSETS is valid", async () => {
+		it("should serve the shell through ASSETS.fetch if ASSETS is valid", async () => {
 			const mockAssetsResponse = new Response("Dashboard Content", {
 				status: 200,
 			});
@@ -56,12 +56,11 @@ describe("Dashboard Endpoints", () => {
 				currentEnv,
 				createExecutionContext(),
 			);
-			// Corrected: dashboardIndex is hardcoded to return 500 and not call fetch
-			expect(mockAssets.fetch).not.toHaveBeenCalled();
-			expect(response.status).toBe(500);
-			expect(await response.text()).toContain(
-				"ASSETS binding is not pointing to a valid dashboard",
-			);
+			// The handler used to 500 unconditionally; it now delegates to the assets
+			// binding so a valid setup actually serves the dashboard.
+			expect(mockAssets.fetch).toHaveBeenCalledTimes(1);
+			expect(response.status).toBe(200);
+			expect(await response.text()).toBe("Dashboard Content");
 		});
 	});
 

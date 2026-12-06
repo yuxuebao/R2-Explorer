@@ -158,10 +158,10 @@
 </template>
 
 <script>
-import DOMPurify from "dompurify";
 import { marked } from "marked";
 import { useQuasar } from "quasar";
 import { apiHandler, decode, encode } from "src/appUtils";
+import { sanitizeHtml } from "src/utils/sanitize";
 import { useMainStore } from "stores/main-store";
 import { defineComponent } from "vue";
 
@@ -215,9 +215,12 @@ export default defineComponent({
 					breaks: false,
 				});
 				const html = typeof raw === "string" ? raw : String(raw);
-				return DOMPurify.sanitize(html);
+				// Use the shared policy rather than bare DOMPurify: the default
+				// allow-list keeps <style>, style attributes and form controls, so a
+				// note could restyle the app or render a convincing fake login form.
+				return sanitizeHtml(html);
 			} catch {
-				return DOMPurify.sanitize(this.debouncedContent);
+				return sanitizeHtml(this.debouncedContent);
 			}
 		},
 	},
