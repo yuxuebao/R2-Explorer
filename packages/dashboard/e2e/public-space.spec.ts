@@ -119,6 +119,30 @@ test.describe("public space", () => {
 		await expect(page.getByText("after.txt")).toHaveCount(0);
 	});
 
+	test("settings page edits the four limits", async ({ page }) => {
+		await page.goto("/settings");
+		await expect(page.getByText("Public space", { exact: true })).toBeVisible();
+
+		const writes = page
+			.locator(".q-field", { hasText: "Writes per address per day" })
+			.locator("input");
+		await writes.fill("7");
+		await page.getByRole("button", { name: "Save" }).click();
+		await expect(page.getByText("Settings saved")).toBeVisible();
+
+		await page.reload();
+		await expect(
+			page
+				.locator(".q-field", { hasText: "Writes per address per day" })
+				.locator("input"),
+		).toHaveValue("7");
+
+		// Leave the deployment as it was for the rest of the suite.
+		await writes.fill("200");
+		await page.getByRole("button", { name: "Save" }).click();
+		await expect(page.getByText("Settings saved")).toBeVisible();
+	});
+
 	test("downloads a file with the space path", async ({ request }) => {
 		await seedFile(request, "download.txt", "downloaded");
 

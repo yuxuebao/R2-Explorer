@@ -213,6 +213,26 @@ Two consequences worth knowing:
 - A folder marker is a zero-byte object under the same prefix, so empty folders
   disappear after 30 days. Files inside them are unaffected.
 
+## Managing it from the dashboard
+
+The public bucket is no longer listed as a regular bucket: it is a separate
+view, and its settings object sits beside the files it governs. The dashboard
+shows a **Public** button in the sidebar (it opens `/public`) and a **Settings**
+page with the four editable values, the remaining room, and two maintenance
+actions:
+
+- **Copy to private space** keeps the originals and copies the batch into the
+  private bucket, root-relative (`share/docs/q1.pdf` becomes `docs/q1.pdf`).
+  Existing files are skipped unless "overwrite" is requested; the dashboard
+  repeats the call while `hasMore` is true.
+- **Clear public space** deletes every file under `share/` in batches. The
+  upload key and the limits are kept.
+
+A file's context menu offers **Move to…**, which can move it to another folder
+in the same bucket or publish it in the public space. Files refuse to move into
+the space when their extension is blocked there, and publishing is subject to
+the space's size limit.
+
 ## What this feature does not do
 
 - No virus scanning, content moderation or abuse reporting. Anything uploaded is

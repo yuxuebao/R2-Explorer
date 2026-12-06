@@ -12,6 +12,7 @@ export const useMainStore = defineStore("main", {
 
 		// Frontend data
 		buckets: [],
+		publicSpace: { enabled: false, binding: null },
 	}),
 	getters: {
 		serverUrl() {
@@ -36,6 +37,10 @@ export const useMainStore = defineStore("main", {
 				this.version = response.data.version;
 				this.showHiddenFiles = response.data.config.showHiddenFiles;
 				this.buckets = response.data.buckets;
+				this.publicSpace = response.data.publicSpace ?? {
+					enabled: false,
+					binding: null,
+				};
 
 				const url = new URL(window.location.href);
 				const next = url.searchParams.get("next");

@@ -9,7 +9,13 @@
     <q-item clickable v-close-popup @click="renameObject" v-if="prop.row.type === 'file'">
       <q-item-section>Rename</q-item-section>
     </q-item>
-    <q-item clickable v-close-popup @click="duplicateObject">
+    <q-item clickable v-close-popup @click="moveObject" v-if="prop.row.type === 'file'">
+      <q-item-section>
+        <q-item-label>Move to…</q-item-label>
+        <q-item-label caption>Another folder, or the public space</q-item-label>
+      </q-item-section>
+    </q-item>
+    <q-item clickable v-close-popup @click="duplicateObject" v-if="prop.row.type !== 'file'">
       <q-item-section>Duplicate</q-item-section>
     </q-item>
     <q-item clickable v-close-popup @click="updateMetadataObject" v-if="prop.row.type === 'file'">
@@ -76,6 +82,9 @@ export default {
 		},
 		duplicateObject: function () {
 			this.$emit("duplicateObject", this.prop.row);
+		},
+		moveObject: function () {
+			this.$emit("moveObject", this.prop.row);
 		},
 		updateMetadataObject: function () {
 			this.$emit("updateMetadataObject", this.prop.row);

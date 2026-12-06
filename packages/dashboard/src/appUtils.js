@@ -210,11 +210,29 @@ export const apiHandler = {
 			return mapFile(resp.data, prefix);
 		}
 	},
-	renameObject: (bucket, oldKey, newKey) => {
-		return api.post(`/buckets/${bucket}/move`, {
+	renameObject: (bucket, oldKey, newKey, destinationBucket) => {
+		const body = {
 			oldKey: encode(oldKey),
 			newKey: encode(newKey),
-		});
+		};
+		// Only sent when the file crosses buckets: the worker treats a missing
+		// field as "same bucket", which is the common rename.
+		if (destinationBucket && destinationBucket !== bucket) {
+			body.destinationBucket = destinationBucket;
+		}
+		return api.post(`/buckets/${bucket}/move`, body);
+	},
+	publicSpaceSettings: () => {
+		return api.get("/public/settings");
+	},
+	savePublicSpaceSettings: (settings) => {
+		return api.post("/public/settings", settings);
+	},
+	clearPublicSpace: () => {
+		return api.post("/public/clear");
+	},
+	copyPublicSpaceToPrivate: (options) => {
+		return api.post("/public/copy-to-private", options);
 	},
 	copyObject: (bucket, sourceKey, destinationKey) => {
 		return api.post(`/buckets/${bucket}/copy`, {

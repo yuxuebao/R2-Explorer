@@ -1,5 +1,5 @@
-import { test, expect } from "@playwright/test";
-import { uploadFile, createFolder, deleteObject, BUCKET } from "./helpers";
+import { expect, test } from "@playwright/test";
+import { BUCKET, createFolder, deleteObject, uploadFile } from "./helpers";
 
 test.describe("File operations", () => {
 	test.describe("Create folder", () => {
@@ -64,10 +64,15 @@ test.describe("File operations", () => {
 			await page.locator(".q-menu").getByText("Delete").click();
 
 			// Confirm deletion in dialog
-			await page.locator(".q-dialog").getByRole("button", { name: "Delete" }).click();
+			await page
+				.locator(".q-dialog")
+				.getByRole("button", { name: "Delete" })
+				.click();
 
 			// Wait for dialog to close
-			await expect(page.locator(".q-dialog")).not.toBeVisible({ timeout: 5_000 });
+			await expect(page.locator(".q-dialog")).not.toBeVisible({
+				timeout: 5_000,
+			});
 
 			// File should disappear from the table
 			await expect(
@@ -109,30 +114,74 @@ test.describe("File operations", () => {
 		});
 	});
 
-	test.describe("Duplicate file", () => {
+	test.describe("Move file", () => {
 		test.beforeEach(async ({ request }) => {
-			await uploadFile(request, "e2e-copy-source.txt", "duplicate me");
+			await uploadFile(request, "e2e-move-source.txt", "move me");
 		});
 
 		test.afterEach(async ({ request }) => {
-			await deleteObject(request, "e2e-copy-source.txt");
-			await deleteObject(request, "e2e-copy-source (copy).txt");
+			await deleteObject(request, "e2e-move-source.txt");
+			await deleteObject(request, "e2e-move-target.txt");
 		});
 
-		test("duplicates a file via context menu", async ({ page }) => {
+		test("moves a file to another path via the context menu", async ({
+			page,
+		}) => {
 			await page.goto(`/${BUCKET}/files`);
-			await expect(page.locator("text=e2e-copy-source.txt")).toBeVisible({
+			await expect(page.locator("text=e2e-move-source.txt")).toBeVisible({
 				timeout: 10_000,
 			});
 
-			await page.locator("text=e2e-copy-source.txt").click({ button: "right" });
-			await page.locator(".q-menu").getByText("Duplicate").click();
+			await page.locator("text=e2e-move-source.txt").click({ button: "right" });
+			await page.locator(".q-menu").getByText("Move to").click();
 
-			// Copy should appear in listing, original should still be there
-			await expect(page.locator("text=e2e-copy-source (copy).txt")).toBeVisible({
+			const dialog = page.locator(".q-dialog");
+			await dialog.locator("input").first().fill("e2e-move-target.txt");
+			await dialog.getByRole("button", { name: "Move" }).click();
+
+			// The file moved rather than copied: the old name must be gone.
+			await expect(page.locator("text=e2e-move-target.txt")).toBeVisible({
 				timeout: 5_000,
 			});
-			await expect(page.locator("text=e2e-copy-source.txt").first()).toBeVisible();
+			await expect(page.locator("text=e2e-move-source.txt")).toHaveCount(0);
+		});
+	});
+
+	test.describe("Move into the public space", () => {
+		test.beforeEach(async ({ request }) => {
+			await uploadFile(request, "e2e-publish-me.txt", "published");
+		});
+
+		test.afterEach(async ({ request }) => {
+			await deleteObject(request, "e2e-publish-me.txt");
+			await request.delete("http://127.0.0.1:8787/pub/e2e-publish-me.txt", {
+				headers: { "X-Upload-Key": "share" },
+			});
+		});
+
+		test("publishes a file through the move dialog", async ({
+			page,
+			request,
+		}) => {
+			await page.goto(`/${BUCKET}/files`);
+			await expect(page.locator("text=e2e-publish-me.txt")).toBeVisible({
+				timeout: 10_000,
+			});
+
+			await page.locator("text=e2e-publish-me.txt").click({ button: "right" });
+			await page.locator(".q-menu").getByText("Move to").click();
+
+			const dialog = page.locator(".q-dialog");
+			await dialog.getByText("Move into the public space").click();
+			await dialog.getByRole("button", { name: "Move" }).click();
+
+			await expect(page.locator("text=e2e-publish-me.txt")).toHaveCount(0);
+
+			const published = await request.get(
+				"http://127.0.0.1:8787/pub/e2e-publish-me.txt",
+			);
+			expect(published.status()).toBe(200);
+			expect(await published.text()).toBe("published");
 		});
 	});
 
@@ -149,10 +198,15 @@ test.describe("File operations", () => {
 
 			await page.locator("text=e2e-delete-folder/").click({ button: "right" });
 			await page.locator(".q-menu").getByText("Delete").click();
-			await page.locator(".q-dialog").getByRole("button", { name: "Delete" }).click();
+			await page
+				.locator(".q-dialog")
+				.getByRole("button", { name: "Delete" })
+				.click();
 
 			// Wait for dialog to close
-			await expect(page.locator(".q-dialog")).not.toBeVisible({ timeout: 5_000 });
+			await expect(page.locator(".q-dialog")).not.toBeVisible({
+				timeout: 5_000,
+			});
 
 			// Folder should disappear from the table
 			await expect(

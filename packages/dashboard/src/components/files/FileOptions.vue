@@ -68,6 +68,24 @@
       </q-card-actions>
     </q-card>
   </q-dialog>
+  <q-dialog v-model="moveModal" @hide="reset">
+    <q-card style="min-width: 360px;">
+      <q-card-section class="row column" v-if="row">
+        <q-avatar class="q-mb-md" icon="drive_file_move" color="teal" text-color="white" />
+        <div class="q-mb-sm">Move <code>{{row.name}}</code> to</div>
+        <q-input v-model="moveDestination" label="Path" dense outlined hint="e.g. reports/q1.pdf" />
+        <q-toggle v-if="mainStore.publicSpace?.enabled" v-model="moveToPublic" label="Move into the public space" />
+        <div class="text-caption text-grey">
+          Files moved there are published at /public and subject to that space's limits.
+        </div>
+      </q-card-section>
+
+      <q-card-actions align="right">
+        <q-btn flat label="Cancel" color="primary" v-close-popup />
+        <q-btn flat label="Move" color="teal" :loading="loading" :disable="!moveDestination" @click="moveConfirm" />
+      </q-card-actions>
+    </q-card>
+  </q-dialog>
 </template>
 
 <script>
@@ -84,6 +102,9 @@ export default defineComponent({
 		deleteModal: false,
 		renameModal: false,
 		updateMetadataModal: false,
+		moveModal: false,
+		moveDestination: "",
+		moveToPublic: false,
 		deleteFolderInnerFilesCount: null,
 		newFolderName: "",
 		renameInput: "",
@@ -102,6 +123,59 @@ export default defineComponent({
 					"",
 				);
 				this.deleteFolderInnerFilesCount = this.deleteFolderContents.length;
+			}
+		},
+		openMove: function (row) {
+			if (!row || row.type !== "file") return;
+			this.row = row;
+			this.moveDestination = row.key;
+			this.moveToPublic = false;
+			this.moveModal = true;
+		},
+		moveConfirm: async function () {
+			const destination = this.moveDestination.trim().replace(/^\/+/, "");
+			if (!destination || destination.endsWith("/")) {
+				this.q.notify({
+					type: "warning",
+					message: "Enter a file path, not a folder",
+				});
+				return;
+			}
+
+			const intoPublic = this.moveToPublic;
+			const destinationBucket = intoPublic
+				? this.mainStore.publicSpace.binding
+				: this.selectedBucket;
+			// The public space is one prefix of its bucket, so the destination
+			// key has to say so; the worker refuses anything else.
+			const newKey = intoPublic ? `share/${destination}` : destination;
+
+			this.loading = true;
+			try {
+				await apiHandler.renameObject(
+					this.selectedBucket,
+					this.row.key,
+					newKey,
+					destinationBucket,
+				);
+				this.moveModal = false;
+				this.q.notify({
+					icon: "done",
+					message: intoPublic ? "Moved to the public space" : "File moved",
+					timeout: 2500,
+				});
+				this.$bus.emit("fetchFiles");
+			} catch (error) {
+				this.q.notify({
+					type: "negative",
+					message:
+						error?.response?.data?.msg ??
+						error?.response?.data?.message ??
+						error.message,
+					timeout: 6000,
+				});
+			} finally {
+				this.loading = false;
 			}
 		},
 		renameObject: async function (row) {

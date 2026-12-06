@@ -38,6 +38,11 @@ const routes = [
 				component: HomePage,
 			},
 			{
+				path: "/settings",
+				name: "settings",
+				component: () => import("pages/settings/SettingsPage.vue"),
+			},
+			{
 				path: "/:bucket/files",
 				name: "files-home",
 				component: FilesFolderPage,
