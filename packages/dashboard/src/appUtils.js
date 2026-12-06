@@ -255,18 +255,34 @@ export const apiHandler = {
 			},
 		});
 	},
-	uploadObjects: async (file, key, bucket, callback) => {
+	/**
+	 * Upload a blob under `key`.
+	 *
+	 * `metadata` lets a caller preserve the object's existing R2 metadata when it
+	 * overwrites a file. A put replaces metadata wholesale, so omitting it (the
+	 * old behaviour) silently dropped customMetadata and every httpMetadata field
+	 * except the content type.
+	 */
+	uploadObjects: async (file, key, bucket, callback, metadata) => {
+		const httpMetadata = { ...(metadata?.httpMetadata ?? {}) };
+		if (!httpMetadata.contentType && file.type) {
+			httpMetadata.contentType = file.type;
+		}
+
+		const params = {
+			key: encode(key),
+			httpMetadata: encode(JSON.stringify(httpMetadata)),
+		};
+		// Only send customMetadata when there is some: an empty object would still
+		// overwrite whatever the object already had.
+		if (metadata?.customMetadata) {
+			params.customMetadata = encode(JSON.stringify(metadata.customMetadata));
+		}
+
 		return await retryWithBackoff(
 			async () => {
 				return await api.post(`/buckets/${bucket}/upload`, file, {
-					params: {
-						key: encode(key),
-						httpMetadata: encode(
-							JSON.stringify({
-								contentType: file.type,
-							}),
-						),
-					},
+					params: params,
 					headers: {
 						"Content-Type": "application/octet-stream",
 					},

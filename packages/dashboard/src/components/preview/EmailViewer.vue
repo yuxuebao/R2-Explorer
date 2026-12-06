@@ -69,7 +69,10 @@ export default {
 		textToHtml,
 		async parseEmail() {
 			try {
-				const parser = new PostalMime.default();
+				// `postal-mime` is plain ESM: the default export *is* the class, so
+				// `PostalMime.default` is undefined and `new PostalMime.default()`
+				// throws on every message. Which is why this preview never rendered.
+				const parser = new PostalMime();
 				const parsedEmail = await parser.parse(this.filedata);
 
 				this.emailData = parsedEmail;

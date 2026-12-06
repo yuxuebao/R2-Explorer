@@ -420,6 +420,24 @@ export default {
 			if (this.file.httpMetadata?.contentType) {
 				blobProperties["type"] = this.file.httpMetadata?.contentType;
 			}
+			// Editing a file overwrites it. Re-send the metadata this object already
+			// had, otherwise R2 replaces it wholesale: customMetadata (email read
+			// state, notes flags, user tags) and cacheControl/contentDisposition
+			// vanished after every save. `cacheExpiry` is left out on purpose — it is
+			// a Date, and re-sending a re-parsed string would reset it to today.
+			const preservedHttpMetadata = {};
+			for (const field of [
+				"contentType",
+				"contentLanguage",
+				"contentDisposition",
+				"contentEncoding",
+				"cacheControl",
+			]) {
+				const value = this.file.httpMetadata?.[field];
+				if (typeof value === "string") {
+					preservedHttpMetadata[field] = value;
+				}
+			}
 			const newFile = new Blob([this.fileDataEdited], blobProperties);
 
 			await apiHandler.uploadObjects(
@@ -430,6 +448,10 @@ export default {
 					notif({
 						caption: `${Number.parseInt((progressEvent.loaded * 100) / newFile.size)}%`,
 					});
+				},
+				{
+					httpMetadata: preservedHttpMetadata,
+					customMetadata: this.file.customMetadata,
 				},
 			);
 

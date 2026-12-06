@@ -77,7 +77,15 @@ export const useMainStore = defineStore("main", {
 				}
 
 				if (handleError) {
-					const respText = await error.response.data;
+					// Network failures have no `response` at all. Reading it unguarded
+					// threw a TypeError that propagated out of this catch block and
+					// aborted the Quasar boot, so a flaky connection surfaced as
+					// "app will not start" instead of the login page.
+					const rawBody = error.response?.data;
+					const respText =
+						typeof rawBody === "string"
+							? rawBody
+							: (rawBody?.message ?? error.message);
 					if (respText === "Authentication error: Basic Auth required") {
 						await router.push({
 							name: "login",
