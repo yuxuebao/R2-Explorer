@@ -156,5 +156,42 @@ describe("Read-only mode (readOnlyMiddleware)", () => {
 			};
 			expect(body.config.readonly).toBe(true);
 		});
+
+		it("GET share link does not write to the bucket", async () => {
+			// The share endpoint lives outside /api, so the read-only
+			// middleware never sees it. It must still leave the bucket alone:
+			// no download counter, no failed-attempt record.
+			const shareId = "readonly01";
+			const metadataKey = `.r2-explorer/sharable-links/${shareId}.json`;
+			await bucket.put(
+				metadataKey,
+				JSON.stringify({
+					bucket: BUCKET,
+					key: EXISTING_KEY,
+					currentDownloads: 0,
+					createdBy: "admin",
+					createdAt: Date.now(),
+				}),
+			);
+
+			try {
+				const request = new Request(`http://localhost/share/${shareId}`);
+				const response = await app.fetch(
+					request,
+					env,
+					createExecutionContext(),
+				);
+				expect(response.status).toBe(200);
+				expect(await response.text()).toBe("keep me");
+
+				const stored = await bucket.get(metadataKey);
+				const body = JSON.parse(await stored?.text()) as {
+					currentDownloads: number;
+				};
+				expect(body.currentDownloads).toBe(0);
+			} finally {
+				await bucket.delete(metadataKey);
+			}
+		});
 	});
 });

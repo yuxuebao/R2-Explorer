@@ -5,6 +5,31 @@ import { getR2Bucket } from "../../foundation/buckets";
 import { decodeKeyLenient } from "../../foundation/encoding";
 import type { AppContext } from "../../types";
 
+/**
+ * Editing metadata means writing the object again, and the only way to keep the
+ * body is to read it first: the Workers binding has no "metadata only" write.
+ * A 100 MB object would therefore cost 200 MB of traffic and a second write
+ * operation for a one-line metadata change. Objects above this size are
+ * refused instead.
+ */
+const MAX_METADATA_EDIT_BYTES = 50 * 1024 * 1024;
+
+/**
+ * The fields R2 accepts as HTTP metadata. Anything else is dropped rather than
+ * forwarded, because the binding rejects values of the wrong type with a 500.
+ */
+const httpMetadataSchema = z.object({
+	contentType: z.string().optional(),
+	contentLanguage: z.string().optional(),
+	contentDisposition: z.string().optional(),
+	contentEncoding: z.string().optional(),
+	cacheControl: z.string().optional(),
+	// R2 wants a Date here; it travels as an ISO string. The value is checked in
+	// the handler rather than with `refine`, because a ZodEffects breaks the
+	// request-body schema the OpenAPI layer derives from it.
+	cacheExpiry: z.string().optional(),
+});
+
 export class PutMetadata extends OpenAPIRoute {
 	schema = {
 		operationId: "post-bucket-put-object-metadata",
@@ -20,8 +45,11 @@ export class PutMetadata extends OpenAPIRoute {
 					"application/json": {
 						schema: z
 							.object({
-								customMetadata: z.record(z.string(), z.any()),
-								httpMetadata: z.record(z.string(), z.any()),
+								// R2 stores custom metadata as string headers, so a
+								// number or a nested object is a client mistake, not a
+								// server error.
+								customMetadata: z.record(z.string(), z.string()),
+								httpMetadata: httpMetadataSchema,
 							})
 							.openapi("Object metadata"),
 					},
@@ -44,17 +72,51 @@ export class PutMetadata extends OpenAPIRoute {
 
 		const filePath = decodeKeyLenient(data.params.key);
 
-		const object = await bucket.get(filePath);
+		// Check the size before reading the body: the read is what makes this
+		// expensive in the first place.
+		const head = await bucket.head(filePath);
 
-		if (object === null) {
-			// Add this check
+		if (head === null) {
 			throw new HTTPException(404, { message: "Object not found" });
 		}
 
-		// object.body is now safe to access
-		return await bucket.put(filePath, object.body, {
-			customMetadata: data.body.customMetadata,
-			httpMetadata: data.body.httpMetadata,
-		});
+		if (head.size > MAX_METADATA_EDIT_BYTES) {
+			throw new HTTPException(413, {
+				message: `Object is too large to edit metadata (${head.size} bytes, limit ${MAX_METADATA_EDIT_BYTES} bytes)`,
+			});
+		}
+
+		// Validate the expiry before the body is read: a rejected request must
+		// not leave an unread object body behind.
+		const cacheExpiry = data.body.httpMetadata?.cacheExpiry;
+		if (cacheExpiry !== undefined && Number.isNaN(Date.parse(cacheExpiry))) {
+			throw new HTTPException(400, {
+				message: "cacheExpiry must be an ISO date string",
+			});
+		}
+
+		const object = await bucket.get(filePath);
+
+		if (object === null) {
+			throw new HTTPException(404, { message: "Object not found" });
+		}
+
+		const httpMetadata = data.body.httpMetadata
+			? {
+					...data.body.httpMetadata,
+					cacheExpiry: cacheExpiry ? new Date(cacheExpiry) : undefined,
+				}
+			: undefined;
+
+		try {
+			return await bucket.put(filePath, object.body, {
+				customMetadata: data.body.customMetadata,
+				httpMetadata: httpMetadata,
+			});
+		} catch (error) {
+			// Release the body if the write failed before it was consumed.
+			await object.body.cancel().catch(() => {});
+			throw error;
+		}
 	}
 }

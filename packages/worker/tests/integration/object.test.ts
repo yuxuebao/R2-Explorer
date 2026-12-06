@@ -604,5 +604,61 @@ describe("Object Specific Endpoints", () => {
 			const response = await app.fetch(request, env, createExecutionContext());
 			expect(response.status).toBe(400); // Chanfana/Hono should return 400 on Zod validation error
 		});
+
+		it("should reject custom metadata that is not made of strings", async () => {
+			// R2 stores custom metadata as string headers; a number would have
+			// failed inside the binding with a 500.
+			const request = createTestRequest(
+				METADATA_URL,
+				"POST",
+				{ customMetadata: { count: 42 } },
+				{ "Content-Type": "application/json" },
+			);
+			const response = await app.fetch(request, env, createExecutionContext());
+			expect(response.status).toBe(400);
+		});
+
+		it("should reject an http metadata field of the wrong type", async () => {
+			const request = createTestRequest(
+				METADATA_URL,
+				"POST",
+				{
+					customMetadata: {},
+					httpMetadata: { cacheControl: { maxAge: 60 } },
+				},
+				{ "Content-Type": "application/json" },
+			);
+			const response = await app.fetch(request, env, createExecutionContext());
+			expect(response.status).toBe(400);
+		});
+
+		it("should reject a cache expiry that is not a date", async () => {
+			const request = createTestRequest(
+				METADATA_URL,
+				"POST",
+				{
+					customMetadata: {},
+					httpMetadata: { cacheExpiry: "not-a-date" },
+				},
+				{ "Content-Type": "application/json" },
+			);
+			const response = await app.fetch(request, env, createExecutionContext());
+			expect(response.status).toBe(400);
+		});
+
+		it("should accept an ISO cache expiry", async () => {
+			const request = createTestRequest(
+				METADATA_URL,
+				"POST",
+				{
+					customMetadata: {},
+					httpMetadata: { cacheExpiry: "2030-01-01T00:00:00.000Z" },
+				},
+				{ "Content-Type": "application/json" },
+			);
+			const response = await app.fetch(request, env, createExecutionContext());
+			expect(response.status).toBe(200);
+			await response.text();
+		});
 	});
 });

@@ -81,6 +81,39 @@ describe("auth-store", () => {
 			expect(localStorage.getItem("r2_explorer_session_token")).toBeNull();
 		});
 
+		it("encodes credentials that are not Latin-1 as UTF-8", async () => {
+			const serverConfig = mockServerConfig();
+			vi.mocked(api.get).mockResolvedValue({ data: serverConfig });
+
+			const mockRouter = {
+				push: vi.fn(),
+				replace: vi.fn(),
+				currentRoute: { value: { fullPath: "/" } },
+			};
+
+			Object.defineProperty(window, "location", {
+				value: { href: "http://localhost/auth/login", origin: "http://localhost" },
+				writable: true,
+			});
+
+			await authStore.LogIn(mockRouter as any, {
+				username: "管理员",
+				password: "密码🔒",
+				remind: false,
+			});
+
+			// `btoa` alone would have thrown on these characters. The token is
+			// the UTF-8 bytes of "user:password" in base64.
+			const expectedToken = btoa(
+				String.fromCharCode(
+					...new TextEncoder().encode("管理员:密码🔒"),
+				),
+			);
+			expect(api.defaults.headers.common.Authorization).toBe(
+				`Basic ${expectedToken}`,
+			);
+		});
+
 		it("throws and clears header on auth failure", async () => {
 			vi.mocked(api.get).mockRejectedValue({
 				response: { status: 401, data: "Unauthorized" },

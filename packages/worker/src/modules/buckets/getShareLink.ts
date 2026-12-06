@@ -3,7 +3,12 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { listR2Buckets } from "../../foundation/buckets";
 import { verifyPassword } from "../../foundation/passwords";
-import { shareAttemptsKey, shareMetadataKey } from "../../foundation/shares";
+import { isRateLimited, recordRateLimitHit } from "../../foundation/rateLimit";
+import {
+	shareAttemptsKey,
+	shareMetadataKey,
+	shareSummaryMetadata,
+} from "../../foundation/shares";
 import type { AppContext, ShareMetadata } from "../../types";
 
 // A public share URL with a password is an unauthenticated brute-force target,
@@ -14,7 +19,53 @@ import type { AppContext, ShareMetadata } from "../../types";
 const ATTEMPT_WINDOW_MS = 10 * 60 * 1000;
 const MAX_FAILED_ATTEMPTS = 10;
 
+// Guessing share ids is an unauthenticated way to make the worker read one
+// object per bucket. A global window caps how many misses are answered.
+const SHARE_MISS_LIMIT_KEY = "share-miss";
+const MAX_SHARE_MISSES = 100;
+const SHARE_MISS_WINDOW_MS = 10 * 60 * 1000;
+
 type AttemptRecord = { count: number; windowStart: number };
+
+/**
+ * Build the download response for a shared object.
+ *
+ * Shared content must not be cached by intermediaries, and the share URL must
+ * not travel as a Referer to wherever the file is opened from.
+ */
+function buildShareResponse(
+	file: R2ObjectBody,
+	shareMetadata: ShareMetadata,
+): Response {
+	const headers = new Headers();
+	file.writeHttpMetadata(headers);
+	headers.set("etag", file.httpEtag);
+	headers.set("Cache-Control", "no-store");
+	headers.set("Referrer-Policy", "no-referrer");
+	headers.set("X-Content-Type-Options", "nosniff");
+	// Keep a download from running scripts inside this origin if the file is
+	// opened inline instead of downloaded. No `sandbox` directive: it would
+	// also block the download itself (no allow-downloads).
+	headers.set(
+		"Content-Security-Policy",
+		"default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+	);
+
+	// Add content disposition for download. `filename*` (RFC 5987) is used so
+	// non-ASCII names survive, while encodeURIComponent keeps the value free of
+	// quotes and control characters.
+	const fileName = shareMetadata.key.split("/").pop() || "download";
+	const encodedName = encodeURIComponent(fileName).replace(
+		/['()*]/g,
+		(char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+	);
+	headers.set(
+		"Content-Disposition",
+		`attachment; filename*=UTF-8''${encodedName}`,
+	);
+
+	return new Response(file.body, { headers });
+}
 
 async function readAttempts(
 	bucket: R2Bucket,
@@ -83,6 +134,27 @@ export class GetShareLink extends OpenAPIRoute {
 	async handle(c: AppContext) {
 		const data = await this.getValidatedData<typeof this.schema>();
 		const shareId = data.params.shareId;
+		// A read-only instance must not change the bucket, and the share counter
+		// and the failed-attempt record both live in it.
+		const readonly = c.get("config").readonly === true;
+
+		// A miss means one read per bucket before the endpoint can answer
+		// "not found". Check the limit first, so a scanner that has burnt
+		// through its window costs no R2 operations at all.
+		const missLimit = isRateLimited(
+			SHARE_MISS_LIMIT_KEY,
+			MAX_SHARE_MISSES,
+			SHARE_MISS_WINDOW_MS,
+		);
+		if (missLimit.limited) {
+			throw new HTTPException(429, {
+				message: "Too many requests. Try again later.",
+				res: new Response("Too many requests. Try again later.", {
+					status: 429,
+					headers: { "retry-after": String(missLimit.retryAfter) },
+				}),
+			});
+		}
 
 		// Search all buckets for the share metadata
 		let shareMetadata: ShareMetadata | null = null;
@@ -99,6 +171,7 @@ export class GetShareLink extends OpenAPIRoute {
 		}
 
 		if (!shareMetadata || !bucket) {
+			recordRateLimitHit(SHARE_MISS_LIMIT_KEY, SHARE_MISS_WINDOW_MS);
 			throw new HTTPException(404, {
 				message: "Share link not found",
 			});
@@ -180,7 +253,9 @@ export class GetShareLink extends OpenAPIRoute {
 			}
 
 			// A correct password clears the failure history for this share.
-			await bucket.delete(shareAttemptsKey(shareId));
+			if (!readonly) {
+				await bucket.delete(shareAttemptsKey(shareId));
+			}
 		}
 
 		// Get the actual file before incrementing counter
@@ -198,46 +273,33 @@ export class GetShareLink extends OpenAPIRoute {
 		// exceeded by a download or two. R2 has no compare-and-swap; accepting the
 		// drift is cheaper than a Durable Object for a best-effort counter.
 		shareMetadata.currentDownloads++;
-		await bucket.put(shareMetadataKey(shareId), JSON.stringify(shareMetadata), {
-			httpMetadata: { contentType: "application/json" },
-			customMetadata: {
-				targetBucket: shareMetadata.bucket,
-				targetKey: shareMetadata.key,
-			},
-		});
+		if (!readonly) {
+			// Nothing may be written on a read-only instance; the download still
+			// works, only the counter stays where it was.
+			await bucket.put(
+				shareMetadataKey(shareId),
+				JSON.stringify(shareMetadata),
+				{
+					httpMetadata: { contentType: "application/json" },
+					customMetadata: {
+						targetBucket: shareMetadata.bucket,
+						targetKey: shareMetadata.key,
+						// Keep the listable summary in step with the counter, otherwise
+						// the share list shows the count from when the share was made.
+						...shareSummaryMetadata({
+							key: shareMetadata.key,
+							expiresAt: shareMetadata.expiresAt,
+							maxDownloads: shareMetadata.maxDownloads,
+							currentDownloads: shareMetadata.currentDownloads,
+							createdBy: shareMetadata.createdBy,
+							createdAt: shareMetadata.createdAt,
+							hasPassword: !!shareMetadata.passwordHash,
+						}),
+					},
+				},
+			);
+		}
 
-		// Return the file with proper headers
-		const headers = new Headers();
-		file.writeHttpMetadata(headers);
-		headers.set("etag", file.httpEtag);
-		// Shared content must not be cached by intermediaries, and the share URL
-		// must not travel as a Referer to wherever the file is opened from.
-		headers.set("Cache-Control", "no-store");
-		headers.set("Referrer-Policy", "no-referrer");
-		headers.set("X-Content-Type-Options", "nosniff");
-		// Keep a download from running scripts inside this origin if the file is
-		// opened inline instead of downloaded. No `sandbox` directive: it would
-		// also block the download itself (no allow-downloads).
-		headers.set(
-			"Content-Security-Policy",
-			"default-src 'none'; style-src 'unsafe-inline'; img-src data:",
-		);
-
-		// Add content disposition for download. `filename*` (RFC 5987) is used so
-		// non-ASCII names survive, while encodeURIComponent keeps the value free of
-		// quotes and control characters.
-		const fileName = shareMetadata.key.split("/").pop() || "download";
-		const encodedName = encodeURIComponent(fileName).replace(
-			/['()*]/g,
-			(char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
-		);
-		headers.set(
-			"Content-Disposition",
-			`attachment; filename*=UTF-8''${encodedName}`,
-		);
-
-		return new Response(file.body, {
-			headers,
-		});
+		return buildShareResponse(file, shareMetadata);
 	}
 }

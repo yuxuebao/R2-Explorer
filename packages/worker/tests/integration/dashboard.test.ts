@@ -173,5 +173,37 @@ describe("Dashboard Endpoints", () => {
 			expect(mockAssets.fetch).toHaveBeenCalledTimes(1);
 			expect(await response.text()).toBe("SPA shell");
 		});
+
+		it("keeps the query string when serving the SPA shell", async () => {
+			const mockAssets = {
+				fetch: vi.fn().mockResolvedValue(new Response("SPA shell")),
+			};
+			const app = createTestApp();
+			const currentEnv = { ...testEnv, ASSETS: mockAssets as any };
+
+			await app.fetch(
+				createTestRequest("/files/files?next=/notes"),
+				currentEnv,
+				createExecutionContext(),
+			);
+
+			const requested = mockAssets.fetch.mock.calls[0][0] as Request;
+			expect(new URL(requested.url).search).toBe("?next=/notes");
+		});
+
+		it("does not serve the SPA shell for Cloudflare's own paths", async () => {
+			const mockAssets = { fetch: vi.fn() };
+			const app = createTestApp();
+			const currentEnv = { ...testEnv, ASSETS: mockAssets as any };
+
+			const response = await app.fetch(
+				createTestRequest("/_cf/something"),
+				currentEnv,
+				createExecutionContext(),
+			);
+
+			expect(mockAssets.fetch).not.toHaveBeenCalled();
+			expect(response.status).toBe(404);
+		});
 	});
 });

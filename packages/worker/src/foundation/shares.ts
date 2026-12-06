@@ -16,3 +16,82 @@ export const shareMetadataKey = (shareId: string) =>
 /** Key of the failed-password counter for a share. */
 export const shareAttemptsKey = (shareId: string) =>
 	`.r2-explorer/share-attempts/${shareId}.json`;
+
+/**
+ * The listable view of a share.
+ *
+ * Listing shares used to read every metadata object one by one, which burns one
+ * subrequest per share and dies at the Workers subrequest limit (50 on Free,
+ * 10,000 on Paid). The fields the listing shows are small and stable, so they
+ * are mirrored into the object's custom metadata: `list` returns that metadata
+ * directly, and only shares created before this change need a body read.
+ */
+export interface ShareSummary {
+	/** Key of the shared object inside its bucket. */
+	key: string;
+	expiresAt?: number;
+	maxDownloads?: number;
+	currentDownloads: number;
+	createdBy: string;
+	createdAt: number;
+	hasPassword: boolean;
+}
+
+/** Custom-metadata keys the summary is stored under. */
+const SUMMARY_CREATED_AT = "shareCreatedAt";
+
+/**
+ * Render a summary as custom metadata.
+ *
+ * R2 requires every custom-metadata value to be a string, and the total
+ * metadata size is capped, so numbers are stringified and absent values become
+ * an empty string rather than a key that is missing.
+ */
+export function shareSummaryMetadata(
+	summary: ShareSummary,
+): Record<string, string> {
+	return {
+		shareExpiresAt:
+			summary.expiresAt === undefined ? "" : String(summary.expiresAt),
+		shareMaxDownloads:
+			summary.maxDownloads === undefined ? "" : String(summary.maxDownloads),
+		shareCurrentDownloads: String(summary.currentDownloads),
+		shareHasPassword: summary.hasPassword ? "true" : "false",
+		shareCreatedAt: String(summary.createdAt),
+		shareCreatedBy: summary.createdBy,
+	};
+}
+
+/**
+ * Read a summary back from custom metadata.
+ *
+ * Returns null when the metadata carries no summary — that is the case for
+ * shares created before summaries existed, and for objects that are not share
+ * metadata at all. Callers fall back to reading the body for those.
+ */
+export function parseShareSummary(
+	metadata: Record<string, string> | undefined,
+): ShareSummary | null {
+	if (!metadata || metadata[SUMMARY_CREATED_AT] === undefined) {
+		return null;
+	}
+
+	const expiresAt = Number(metadata.shareExpiresAt);
+	const maxDownloads = Number(metadata.shareMaxDownloads);
+	const currentDownloads = Number(metadata.shareCurrentDownloads);
+	const createdAt = Number(metadata.shareCreatedAt);
+
+	return {
+		key: metadata.targetKey ?? "",
+		expiresAt:
+			Number.isFinite(expiresAt) && expiresAt > 0 ? expiresAt : undefined,
+		maxDownloads:
+			Number.isFinite(maxDownloads) && maxDownloads > 0
+				? maxDownloads
+				: undefined,
+		currentDownloads: Number.isFinite(currentDownloads) ? currentDownloads : 0,
+		createdBy: metadata.shareCreatedBy ?? "",
+		createdAt: Number.isFinite(createdAt) ? createdAt : 0,
+		hasPassword: metadata.shareHasPassword === "true",
+	};
+}
