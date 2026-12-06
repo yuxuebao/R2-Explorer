@@ -15,6 +15,14 @@ export const MAX_OBJECT_BYTES = 1024 * 1024 * 1024;
 export const MAX_TOTAL_BYTES = 8 * 1024 * 1024 * 1024;
 
 /**
+ * Abandoned multipart uploads (the client never completes or aborts) leave
+ * their part ledger in memory. Expire a ledger after a full day of inactivity
+ * so an isolate that serves many uploads cannot accumulate them without bound,
+ * while an upload that keeps making progress is never timed out mid-flight.
+ */
+export const MULTIPART_BUDGET_TTL_MS = 24 * 60 * 60 * 1000;
+
+/**
  * Listing the whole bucket on every upload would burn one Class A operation
  * per 1,000 objects. Cache the summed size briefly instead; writes invalidate
  * the cache in the isolate that made them, and a stale entry in another
@@ -82,17 +90,53 @@ export async function assertStorageQuota(
  */
 interface MultipartBudget {
 	parts: Map<number, number>;
+	/** Last part upload or total lookup; a live upload keeps pushing this out. */
+	lastActivity: number;
 }
 
 const multipartBudgets = new Map<string, MultipartBudget>();
 
-export function beginMultipartBudget(uploadId: string): void {
-	multipartBudgets.set(uploadId, { parts: new Map() });
+function isExpired(budget: MultipartBudget, now: number): boolean {
+	return now - budget.lastActivity > MULTIPART_BUDGET_TTL_MS;
 }
 
-/** Sum of accepted parts, or undefined when this isolate has no record. */
-export function multipartTotal(uploadId: string): number | undefined {
+/**
+ * Look up a ledger. Expired entries are dropped on access so an abandoned
+ * upload cannot keep its parts counted forever, and so a late part from a
+ * stale upload starts from a clean ledger rather than an unbounded total.
+ * A live entry refreshes its activity timestamp: the TTL is an idle timeout,
+ * not a cap on total upload duration.
+ */
+function liveBudget(
+	uploadId: string,
+	now: number,
+): MultipartBudget | undefined {
 	const budget = multipartBudgets.get(uploadId);
+	if (!budget) return undefined;
+	if (isExpired(budget, now)) {
+		multipartBudgets.delete(uploadId);
+		return undefined;
+	}
+	budget.lastActivity = now;
+	return budget;
+}
+
+export function beginMultipartBudget(uploadId: string, now = Date.now()): void {
+	// Sweep every expired ledger on each new upload. This is the only reliable
+	// cleanup point: complete/abort never arrive for an abandoned upload, and a
+	// timer would keep the isolate alive for no reason.
+	for (const [id, budget] of multipartBudgets) {
+		if (isExpired(budget, now)) multipartBudgets.delete(id);
+	}
+	multipartBudgets.set(uploadId, { parts: new Map(), lastActivity: now });
+}
+
+/** Sum of accepted parts, or undefined when this isolate has no live record. */
+export function multipartTotal(
+	uploadId: string,
+	now = Date.now(),
+): number | undefined {
+	const budget = liveBudget(uploadId, now);
 	if (!budget) return undefined;
 	let total = 0;
 	for (const bytes of budget.parts.values()) total += bytes;
@@ -103,8 +147,9 @@ export function recordMultipartPart(
 	uploadId: string,
 	partNumber: number,
 	bytes: number,
+	now = Date.now(),
 ): void {
-	multipartBudgets.get(uploadId)?.parts.set(partNumber, bytes);
+	liveBudget(uploadId, now)?.parts.set(partNumber, bytes);
 }
 
 export function endMultipartBudget(uploadId: string): void {

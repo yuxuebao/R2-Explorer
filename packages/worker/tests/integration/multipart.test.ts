@@ -3,6 +3,7 @@ import { createExecutionContext, env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	MAX_OBJECT_BYTES,
+	MULTIPART_BUDGET_TTL_MS,
 	beginMultipartBudget,
 	endMultipartBudget,
 	multipartTotal,
@@ -212,6 +213,22 @@ describe("Multipart Upload Endpoints", () => {
 			expect(body.etag).toBeTypeOf("string");
 			expect(body.etag).not.toBe("");
 			expect(body.partNumber).toBe(partNumber);
+		});
+
+		it("should return 411 when the part size is not declared", async () => {
+			const partData = await createPart("data");
+			// A Blob body does not get an automatic Content-Length in Workers.
+			// The header schema is nullish so chanfana must not pre-empt the
+			// handler's own 411 with a zod 400.
+			const request = createTestRequest(
+				`/api/buckets/${BUCKET_NAME}/multipart/upload?key=${encodeURIComponent(base64ObjectKey)}&uploadId=${uploadId}&partNumber=1`,
+				"POST",
+				partData,
+				{ "Content-Type": "application/octet-stream" },
+			);
+			const response = await app.fetch(request, env, createExecutionContext());
+			expect(response.status).toBe(411);
+			await response.text();
 		});
 
 		it("should return 400 for a non-existent uploadId", async () => {
@@ -436,6 +453,56 @@ describe("Multipart part budget", () => {
 
 		endMultipartBudget("budget-upload");
 		expect(multipartTotal("budget-upload")).toBeUndefined();
+		resetMultipartBudgets();
+	});
+
+	it("drops an abandoned ledger once it has been idle for the TTL", () => {
+		resetMultipartBudgets();
+		const startedAt = Date.now();
+		beginMultipartBudget("abandoned", startedAt);
+		recordMultipartPart("abandoned", 1, MAX_OBJECT_BYTES / 2, startedAt);
+		expect(multipartTotal("abandoned", startedAt)).toBe(MAX_OBJECT_BYTES / 2);
+
+		const expiredAt = startedAt + MULTIPART_BUDGET_TTL_MS + 1;
+		// Access drops the expired entry rather than reviving it with a stale total.
+		expect(multipartTotal("abandoned", expiredAt)).toBeUndefined();
+		recordMultipartPart("abandoned", 2, MAX_OBJECT_BYTES / 2, expiredAt);
+		expect(multipartTotal("abandoned", expiredAt)).toBeUndefined();
+		resetMultipartBudgets();
+	});
+
+	it("keeps a live ledger across any number of TTL-length gaps", () => {
+		resetMultipartBudgets();
+		let now = Date.now();
+		beginMultipartBudget("slow-upload", now);
+		recordMultipartPart("slow-upload", 1, MAX_OBJECT_BYTES / 3, now);
+
+		// Each part pushes the idle timer out, so even a multi-day upload keeps
+		// its accumulated total and the per-object check still applies.
+		for (let part = 2; part <= 4; part++) {
+			now += MULTIPART_BUDGET_TTL_MS - 1000;
+			recordMultipartPart("slow-upload", part, MAX_OBJECT_BYTES / 3, now);
+			expect(multipartTotal("slow-upload", now)).toBeCloseTo(
+				(MAX_OBJECT_BYTES / 3) * part,
+			);
+		}
+
+		resetMultipartBudgets();
+	});
+
+	it("sweeps expired ledgers when a new upload begins", () => {
+		resetMultipartBudgets();
+		const startedAt = Date.now();
+		beginMultipartBudget("old-upload", startedAt);
+		recordMultipartPart("old-upload", 1, 1024, startedAt);
+
+		// Starting a fresh upload sweeps every expired entry even if nobody
+		// reads the old one again.
+		const later = startedAt + MULTIPART_BUDGET_TTL_MS + 1;
+		beginMultipartBudget("new-upload", later);
+		expect(multipartTotal("new-upload", later)).toBe(0);
+		expect(multipartTotal("old-upload", startedAt)).toBeUndefined();
+
 		resetMultipartBudgets();
 	});
 });

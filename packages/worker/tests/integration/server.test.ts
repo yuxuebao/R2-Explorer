@@ -99,6 +99,50 @@ describe("Server Endpoints", () => {
 		expect(response.status).toBe(401);
 	});
 
+	it("documents Content-Length as required on both upload endpoints", async () => {
+		const app = createTestApp();
+		const response = await app.fetch(
+			createTestRequest("/openapi.json"),
+			env,
+			createExecutionContext(),
+		);
+		expect(response.status).toBe(200);
+		const spec = (await response.json()) as {
+			paths: Record<
+				string,
+				Record<
+					string,
+					{
+						parameters?: {
+							name: string;
+							in: string;
+							required?: boolean;
+							schema?: { type?: string | string[] };
+						}[];
+					}
+				>
+			>;
+		};
+
+		for (const path of [
+			"/api/buckets/{bucket}/upload",
+			"/api/buckets/{bucket}/multipart/upload",
+		]) {
+			const params = spec.paths[path]?.post?.parameters ?? [];
+			const header = params.find(
+				(p) => p.in === "header" && p.name === "content-length",
+			);
+			expect(
+				header,
+				`${path} must document the content-length header`,
+			).toBeDefined();
+			expect(header?.required).toBe(true);
+			// The runtime schema is nullish so chanfana does not pre-empt the
+			// handler's 411; the document must not expose string|null.
+			expect(header?.schema?.type).toBe("string");
+		}
+	});
+
 	it("caps API requests per client IP before any R2 work", async () => {
 		resetRateLimits();
 		const app = createTestApp();

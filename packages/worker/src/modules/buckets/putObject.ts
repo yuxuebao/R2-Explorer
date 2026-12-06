@@ -28,6 +28,22 @@ export class PutObject extends OpenAPIRoute {
 			params: z.object({
 				bucket: z.string(),
 			}),
+			headers: z.object({
+				"content-length": z
+					.string()
+					.nullish()
+					.openapi({
+						// nullish keeps chanfana's null for a missing header from
+						// turning into a 400; the handler raises 411 itself. The
+						// document still advertises a plain required string.
+						type: "string",
+						param: {
+							required: true,
+							description:
+								"Size of the request body in bytes. Required for uploads; a missing value returns 411 Length Required.",
+						},
+					}),
+			}),
 			query: z.object({
 				key: z.string().describe("base64 encoded file key"),
 				customMetadata: z
