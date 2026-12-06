@@ -42,8 +42,6 @@
 
       <q-btn class="q-mb-sm" color="blue" icon="folder_copy" label="Files" stack @click="gotoFiles" />
       <q-btn class="q-mb-sm" color="blue" icon="sticky_note_2" label="Notes" stack @click="gotoNotes" />
-
-      <q-btn class="q-mb-sm q-mt-auto q-mb-0" color="secondary" icon="home" label="Dashboard" stack @click="gotoDashboard" />
     </div>
   </div>
 </template>
@@ -73,9 +71,6 @@ export default defineComponent({
 			const folder = this.$route.query.folder;
 			if (typeof folder === "string" && folder) query.folder = folder;
 			return query;
-		},
-		gotoDashboard() {
-			this.$router.push("/");
 		},
 	},
 });
