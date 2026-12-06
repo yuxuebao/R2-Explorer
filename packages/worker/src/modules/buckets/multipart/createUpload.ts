@@ -6,7 +6,6 @@ import { decodeJson, decodeKey } from "../../../foundation/encoding";
 import {
 	assertStorageQuota,
 	beginMultipartBudget,
-	invalidateStorageQuota,
 } from "../../../foundation/quota";
 import type { AppContext } from "../../../types";
 
@@ -78,7 +77,9 @@ export class CreateUpload extends OpenAPIRoute {
 			httpMetadata: httpMetadata,
 		});
 		beginMultipartBudget(result.uploadId);
-		invalidateStorageQuota(data.params.bucket);
+		// Creating an upload writes no bytes: until it is completed the bucket
+		// total is unchanged, so there is nothing to adjust. Parts are accounted
+		// for by the multipart budget, and the completed object by completeUpload.
 		return result;
 	}
 }

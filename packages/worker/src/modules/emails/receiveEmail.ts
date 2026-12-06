@@ -2,10 +2,7 @@ import type { ExecutionContext } from "hono";
 import PostalMime from "postal-mime";
 import { getR2Bucket, listR2Buckets } from "../../foundation/buckets";
 import { getCurrentTimestampMilliseconds } from "../../foundation/dates";
-import {
-	assertStorageQuota,
-	invalidateStorageQuota,
-} from "../../foundation/quota";
+import { adjustStorageUsage, assertStorageQuota } from "../../foundation/quota";
 import type { AppEnv, R2ExplorerConfig } from "../../types";
 
 async function streamToArrayBuffer(stream, streamSize) {
@@ -92,33 +89,34 @@ export async function receiveEmail(
 	const emailPath = `${getCurrentTimestampMilliseconds()}-${crypto.randomUUID()}`;
 	const firstRecipient = parsedEmail.to?.[0];
 
-	try {
-		await bucket.put(
-			`.r2-explorer/emails/inbox/${emailPath}.json`,
-			JSON.stringify(parsedEmail),
-			{
-				customMetadata: {
-					subject: metadataValue(parsedEmail.subject),
-					from_address: metadataValue(parsedEmail.from?.address),
-					from_name: metadataValue(parsedEmail.from?.name),
-					to_address: metadataValue(firstRecipient?.address),
-					to_name: metadataValue(firstRecipient?.name),
-					has_attachments: String(parsedEmail.attachments.length > 0),
-					read: "false",
-					timestamp: String(Date.now()),
-				},
+	// Every message path carries a timestamp and a random UUID, so these puts
+	// always create new objects and never replace an existing one. That makes
+	// the adjustment exact: charge each object as it is stored. A failure part
+	// way through leaves the bytes already written counted and the rest not,
+	// which is the true state — no cache invalidation needed.
+	const emailObject = await bucket.put(
+		`.r2-explorer/emails/inbox/${emailPath}.json`,
+		JSON.stringify(parsedEmail),
+		{
+			customMetadata: {
+				subject: metadataValue(parsedEmail.subject),
+				from_address: metadataValue(parsedEmail.from?.address),
+				from_name: metadataValue(parsedEmail.from?.name),
+				to_address: metadataValue(firstRecipient?.address),
+				to_name: metadataValue(firstRecipient?.name),
+				has_attachments: String(parsedEmail.attachments.length > 0),
+				read: "false",
+				timestamp: String(Date.now()),
 			},
-		);
+		},
+	);
+	adjustStorageUsage(quotaKey, emailObject.size);
 
-		for (const att of parsedEmail.attachments) {
-			await bucket.put(
-				`.r2-explorer/emails/inbox/${emailPath}/${safeAttachmentName(att.filename)}`,
-				att.content,
-			);
-		}
-	} finally {
-		// A partial failure must not leave this isolate believing the old total
-		// is still current for the next five minutes.
-		invalidateStorageQuota(quotaKey);
+	for (const att of parsedEmail.attachments) {
+		const attachmentObject = await bucket.put(
+			`.r2-explorer/emails/inbox/${emailPath}/${safeAttachmentName(att.filename)}`,
+			att.content,
+		);
+		adjustStorageUsage(quotaKey, attachmentObject.size);
 	}
 }

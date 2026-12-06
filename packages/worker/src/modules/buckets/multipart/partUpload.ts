@@ -6,7 +6,6 @@ import { decodeKey } from "../../../foundation/encoding";
 import {
 	MAX_OBJECT_BYTES,
 	assertStorageQuota,
-	invalidateStorageQuota,
 	multipartTotal,
 	recordMultipartPart,
 } from "../../../foundation/quota";
@@ -110,7 +109,9 @@ export class PartUpload extends OpenAPIRoute {
 				data.query.partNumber,
 				declaredSize,
 			);
-			invalidateStorageQuota(data.params.bucket);
+			// A part is not an object: the bucket total only grows when the upload
+			// is completed, where completeUpload adjusts the cached total by the
+			// size of the object it creates.
 			return result;
 		} catch (error: any) {
 			// Keep R2's internals out of the response; log them for debugging.

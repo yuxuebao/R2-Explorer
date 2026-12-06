@@ -6,7 +6,6 @@ import {
 	MAX_TOTAL_BYTES,
 	resetStorageQuotaCache,
 } from "../../src/foundation/quota";
-import { MAX_METADATA_EDIT_BYTES } from "../../src/modules/buckets/putMetadata";
 import { createTestApp, createTestRequest } from "./setup";
 
 // Helper function to convert ArrayBuffer to string
@@ -670,7 +669,7 @@ describe("Object Specific Endpoints", () => {
 		it("should refuse to edit metadata of an object above the size limit", async () => {
 			// Editing metadata means reading the object and writing it back, so
 			// there is a ceiling above which the request is refused. Writing a
-			// real object that big would cost the test run 50 MiB of storage and
+			// real object that big would cost the test run 1 GiB of storage and
 			// transfer for one branch, so the binding is stubbed with an object
 			// that only reports a size and a cancellable body — the only two
 			// members the handler reads before rejecting.
@@ -685,7 +684,7 @@ describe("Object Specific Endpoints", () => {
 				},
 				get: async (key: string) => ({
 					key,
-					size: MAX_METADATA_EDIT_BYTES + 1,
+					size: MAX_OBJECT_BYTES + 1,
 					body: { cancel: cancelBody } as unknown as ReadableStream,
 				}),
 			};
@@ -711,6 +710,51 @@ describe("Object Specific Endpoints", () => {
 			// An unread body would keep a handle on the object store.
 			expect(cancelBody).toHaveBeenCalledTimes(1);
 			await response.text();
+		});
+
+		it("should edit metadata of an object above the former 50 MiB ceiling", async () => {
+			// A separate 50 MiB limit meant a large file with a wrong Content-Type
+			// could only be fixed by uploading it again. Editing is now bounded by
+			// the same per-object budget as an upload, so 60 MiB must go through.
+			// The binding is stubbed: moving 60 MiB for one assertion would cost
+			// the test run the storage and transfer the limit exists to protect.
+			const size = 60 * 1024 * 1024;
+			const put = vi.fn(async () => ({ key: "big.bin", size }));
+
+			const stubBucket = {
+				head: async () => ({ key: "big.bin", size }),
+				put,
+				// Required by the duck-type check that decides whether a binding
+				// is an R2 bucket; this route never reaches it.
+				createMultipartUpload: async () => {
+					throw new Error("not used by this route");
+				},
+				get: async (key: string) => ({
+					key,
+					size,
+					body: new ReadableStream({
+						start(controller) {
+							controller.close();
+						},
+					}),
+				}),
+			};
+
+			const request = createTestRequest(
+				METADATA_URL,
+				"POST",
+				{ customMetadata: { data: "test" }, httpMetadata: {} },
+				{ "Content-Type": "application/json" },
+			);
+			const response = await app.fetch(
+				request,
+				{ ...env, MY_TEST_BUCKET_1: stubBucket } as unknown as typeof env,
+				createExecutionContext(),
+			);
+
+			const bodyText = await response.text();
+			expect(response.status, bodyText).toBe(200);
+			expect(put).toHaveBeenCalledTimes(1);
 		});
 	});
 

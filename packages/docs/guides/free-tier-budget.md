@@ -24,7 +24,7 @@ Three details matter when sizing a budget:
 | --- | --- | --- |
 | Share lifetime | 10 days default, 30 days maximum | Create share dialog and `POST /api/buckets/:bucket/:key/share` |
 | Downloads per share | 100 default, 1000 maximum | Same endpoints |
-| Single upload | 1 GB | Dashboard and all worker upload endpoints (direct, multipart, copy, email) |
+| Single object | 1 GB | Every write path: direct upload, multipart, copy, email, and metadata edit |
 | Total storage per bucket | 8 GB | Every write path; account-wide total needs dashboard alerts |
 | API requests | 1000 per client IP per hour | Worker middleware, before authentication |
 | Requests to `/share/*` | 300 per client IP per hour | Worker middleware, before authentication |
@@ -42,11 +42,11 @@ bulk work legitimately comes from one address: an upload, a listing and a
 rename from an office NAT add up quickly, while a single share download does
 not.
 
-The 1 GB file limit is an **application policy**, not an R2 platform limit — R2 accepts objects up to 5 TiB. It exists so one upload cannot consume a large part of the account-wide storage allowance.
+The 1 GB file limit is an **application policy**, not an R2 platform limit — R2 accepts objects up to 5 TiB. It exists so one upload cannot consume a large part of the account-wide storage allowance. The same ceiling applies to editing an object's metadata, which R2 implements as a full read and rewrite: one Class B read plus one Class A write, with the transfer staying inside Cloudflare and costing no egress. A separate, lower metadata limit would leave a large file whose `Content-Type` is wrong with no remedy but re-uploading it.
 
 The storage check is **per bucket**. A Worker only sees the buckets bound to it and cannot read another application's usage, so the account-level alert below is mandatory rather than optional.
 
-Storage usage is computed by summing object sizes from `bucket.list()`, cached for five minutes per bucket and invalidated on writes in the same isolate. After its own write an isolate re-lists on the next request, so a given isolate can act on a stale total at most once per cache window. With N concurrently active isolates the worst-case overshoot is roughly N × 1 GB; the 2 GB margin covers only about two concurrent large uploads, so the account-level dashboard alert is the effective safeguard beyond that.
+Storage usage is computed by summing object sizes from `bucket.list()`, cached for five minutes per bucket. A write **adjusts** the cached total by the size it added or removed instead of dropping it: dropping it made the next check re-list the whole bucket, so a burst of N uploads cost N full scans — in a bucket with 100,000 objects that is 100 Class A operations per upload, far more than the upload itself. Each write path supplies its own delta (direct upload and copy use the replaced object's size, delete negates it, multipart completion uses the completed size, email charges each stored object, metadata editing charges the difference, which is normally zero). The cache timestamp is deliberately not refreshed, so the five-minute re-list still happens on schedule and picks up writes made by other isolates. An isolate with no cached total records nothing and simply lists once on its next check. With N concurrently active isolates the worst-case overshoot is roughly N × 1 GB; the 2 GB margin covers only about two concurrent large uploads, so the account-level dashboard alert is the effective safeguard beyond that.
 
 A password guess no longer writes a counter object to R2. The counter lives in isolate memory, so ten wrong passwords cost ten PBKDF2 verifications and zero object operations. An isolate restart clears the counter, which only makes the limit looser.
 

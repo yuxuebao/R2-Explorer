@@ -4,8 +4,9 @@ import { z } from "zod";
 import { getR2Bucket } from "../../foundation/buckets";
 import { decodeJson, decodeKey } from "../../foundation/encoding";
 import {
+	adjustStorageUsage,
 	assertStorageQuota,
-	invalidateStorageQuota,
+	cachedStorageUsage,
 } from "../../foundation/quota";
 import type { AppContext } from "../../types";
 
@@ -102,11 +103,20 @@ export class PutObject extends OpenAPIRoute {
 			? decodeJson<R2HTTPMetadata>(data.query.httpMetadata, "httpMetadata")
 			: undefined;
 
+		// An overwrite replaces the previous object rather than adding to it, so
+		// the cached total moves by the difference. The head is only worth doing
+		// when this isolate holds a cached total to adjust; with no cache the
+		// next quota check lists the bucket anyway and starts from the truth.
+		const previous =
+			cachedStorageUsage(bucketName) === undefined
+				? undefined
+				: await bucket.head(key);
+
 		const result = await bucket.put(key, c.req.raw.body, {
 			customMetadata: customMetadata,
 			httpMetadata: httpMetadata,
 		});
-		invalidateStorageQuota(bucketName);
+		adjustStorageUsage(bucketName, result.size - (previous?.size ?? 0));
 		return result;
 	}
 }

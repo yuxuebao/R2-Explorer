@@ -4,8 +4,9 @@ import { getR2Bucket } from "../../../foundation/buckets";
 import { decodeKey } from "../../../foundation/encoding";
 import {
 	MAX_OBJECT_BYTES,
+	adjustStorageUsage,
+	cachedStorageUsage,
 	endMultipartBudget,
-	invalidateStorageQuota,
 	multipartTotal,
 } from "../../../foundation/quota";
 import type { AppContext } from "../../../types";
@@ -68,10 +69,22 @@ export class CompleteUpload extends OpenAPIRoute {
 		}
 
 		try {
+			// Completing may overwrite an object that already exists, so the
+			// cached total has to move by the difference. The head is skipped when
+			// this isolate holds no cached total: the next quota check lists the
+			// bucket anyway and would discard an adjustment made to nothing.
+			const previous =
+				cachedStorageUsage(data.params.bucket) === undefined
+					? undefined
+					: await bucket.head(key);
+
 			// R2Object itself, not an envelope: nothing consumed the old
 			// { success, str } shape and "str" carried no meaning.
 			const result = await multipartUpload.complete(parts);
-			invalidateStorageQuota(data.params.bucket);
+			adjustStorageUsage(
+				data.params.bucket,
+				result.size - (previous?.size ?? 0),
+			);
 			return result;
 		} catch (error: any) {
 			console.error(`Completing upload ${uploadId} for ${key} failed:`, error);

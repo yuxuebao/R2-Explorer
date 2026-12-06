@@ -3,10 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { getR2Bucket } from "../../foundation/buckets";
 import { decodeKey } from "../../foundation/encoding";
-import {
-	assertStorageQuota,
-	invalidateStorageQuota,
-} from "../../foundation/quota";
+import { adjustStorageUsage, assertStorageQuota } from "../../foundation/quota";
 import type { AppContext } from "../../types";
 
 export class CopyObject extends OpenAPIRoute {
@@ -81,7 +78,10 @@ export class CopyObject extends OpenAPIRoute {
 			customMetadata: object.customMetadata,
 			httpMetadata: object.httpMetadata,
 		});
-		invalidateStorageQuota(bucketName);
+		// The replacement may have been smaller than what it replaced, so the
+		// cached total takes the signed difference, not the quota check's
+		// clamped net increase.
+		adjustStorageUsage(bucketName, object.size - (existing?.size ?? 0));
 
 		return resp;
 	}

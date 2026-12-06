@@ -24,9 +24,15 @@ export const MULTIPART_BUDGET_TTL_MS = 24 * 60 * 60 * 1000;
 
 /**
  * Listing the whole bucket on every upload would burn one Class A operation
- * per 1,000 objects. Cache the summed size briefly instead; writes invalidate
- * the cache in the isolate that made them, and a stale entry in another
- * isolate expires within this window.
+ * per 1,000 objects, and a bucket with 100,000 objects would spend 100 of them
+ * per check. Cache the summed size briefly instead.
+ *
+ * The cache is *adjusted* by each write this isolate makes rather than
+ * invalidated: dropping it made the next check re-list the whole bucket, so a
+ * burst of N uploads cost N full scans — worse than the uploads themselves in
+ * a large bucket. The caller always knows how many bytes it added or removed.
+ * The timestamp is left alone, so the total is still re-listed from scratch
+ * every `CACHE_TTL_MS` and picks up writes made by other isolates.
  */
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const usageCache = new Map<string, { bytes: number; at: number }>();
@@ -169,9 +175,30 @@ export function resetMultipartBudgets(): void {
 	multipartBudgets.clear();
 }
 
-/** Forget the cached total after a write or delete. */
-export function invalidateStorageQuota(bucketName: string): void {
-	usageCache.delete(bucketName);
+/** Cached total for a bucket, or undefined when this isolate has none. */
+export function cachedStorageUsage(bucketName: string): number | undefined {
+	return usageCache.get(bucketName)?.bytes;
+}
+
+/**
+ * Move the cached total by the size of a completed write or delete.
+ *
+ * A bucket with no cached total records nothing: the next check lists once and
+ * starts from the real value, so a cold isolate pays the scan exactly once.
+ * The timestamp is not refreshed, which keeps the five-minute re-list — the
+ * only thing that can see writes made by other isolates — on schedule.
+ */
+export function adjustStorageUsage(
+	bucketName: string,
+	deltaBytes: number,
+): void {
+	const cached = usageCache.get(bucketName);
+	if (!cached || !Number.isFinite(deltaBytes)) return;
+
+	usageCache.set(bucketName, {
+		bytes: Math.max(0, cached.bytes + deltaBytes),
+		at: cached.at,
+	});
 }
 
 /** Drop all cached totals. Used by tests. */

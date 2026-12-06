@@ -3,16 +3,22 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { getR2Bucket } from "../../foundation/buckets";
 import { decodeKeyLenient } from "../../foundation/encoding";
+import { MAX_OBJECT_BYTES, adjustStorageUsage } from "../../foundation/quota";
 import type { AppContext } from "../../types";
 
 /**
  * Editing metadata means writing the object again, and the only way to keep the
- * body is to read it first: the Workers binding has no "metadata only" write.
- * A 1 GB object would therefore cost 2 GB of traffic and a second write
- * operation for a one-line metadata change. Objects above this size are
- * refused after a `get` (whose size is already known), before the body is read.
+ * body is to read it first: the binding has no "metadata only" write. That is
+ * one Class B read plus one Class A write, and the transfer stays inside
+ * Cloudflare, so it costs no egress. The body is streamed rather than buffered,
+ * which is how copyObject already moves objects of any size.
+ *
+ * The limit is therefore the same per-object budget an upload is held to, not a
+ * separate, smaller one: a file that can be stored must also be editable, or a
+ * wrong Content-Type on a large file could only be fixed by sending the whole
+ * thing again. Allocation and memory limits are enforced by the platform per
+ * request body; this only refuses objects no upload path could have created.
  */
-export const MAX_METADATA_EDIT_BYTES = 50 * 1024 * 1024;
 
 /**
  * The fields R2 accepts as HTTP metadata. Anything else is dropped rather than
@@ -90,10 +96,10 @@ export class PutMetadata extends OpenAPIRoute {
 		// `get` already returns the size, so a separate `head` would be a second
 		// R2 operation for the same object. Cancel the body when the object is
 		// too large — leaving it unread holds a handle on the object store.
-		if (object.size > MAX_METADATA_EDIT_BYTES) {
+		if (object.size > MAX_OBJECT_BYTES) {
 			await object.body.cancel().catch(() => {});
 			throw new HTTPException(413, {
-				message: `Object is too large to edit metadata (${object.size} bytes, limit ${MAX_METADATA_EDIT_BYTES} bytes)`,
+				message: `Object is too large to edit metadata (${object.size} bytes, limit ${MAX_OBJECT_BYTES} bytes)`,
 			});
 		}
 
@@ -105,10 +111,16 @@ export class PutMetadata extends OpenAPIRoute {
 			: undefined;
 
 		try {
-			return await bucket.put(filePath, object.body, {
+			const result = await bucket.put(filePath, object.body, {
 				customMetadata: data.body.customMetadata,
 				httpMetadata: httpMetadata,
 			});
+			// The body is stored back byte for byte, so the difference is normally
+			// zero. It is computed from the real sizes anyway: this is the only
+			// full-object write that does not pass through putObject, and it must
+			// not become the one path where a size change goes unrecorded.
+			adjustStorageUsage(bucketName, result.size - object.size);
+			return result;
 		} catch (error) {
 			// Release the body if the write failed before it was consumed.
 			await object.body.cancel().catch(() => {});

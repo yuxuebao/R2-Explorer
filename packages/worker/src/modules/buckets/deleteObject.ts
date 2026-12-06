@@ -3,7 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { getR2Bucket } from "../../foundation/buckets";
 import { decodeKey } from "../../foundation/encoding";
-import { invalidateStorageQuota } from "../../foundation/quota";
+import { adjustStorageUsage, cachedStorageUsage } from "../../foundation/quota";
 import type { AppContext } from "../../types";
 
 export class DeleteObject extends OpenAPIRoute {
@@ -42,8 +42,17 @@ export class DeleteObject extends OpenAPIRoute {
 
 		const key = decodeKey(data.body.key);
 
+		// Deleting frees storage, so the cached total must go down by the size
+		// of what was removed; without it a delete would leave the total too
+		// high until the next five-minute re-list and could refuse a legitimate
+		// upload. The head is skipped when there is no cached total to adjust.
+		const previous =
+			cachedStorageUsage(bucketName) === undefined
+				? undefined
+				: await bucket.head(key);
+
 		await bucket.delete(key);
-		invalidateStorageQuota(bucketName);
+		adjustStorageUsage(bucketName, -(previous?.size ?? 0));
 
 		return { success: true };
 	}
