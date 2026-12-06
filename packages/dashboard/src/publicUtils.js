@@ -61,14 +61,17 @@ export async function fetchPublicConfig() {
 	return response.data;
 }
 
-export async function listPublicObjects(folder, cursor = null) {
+export async function listPublicObjects(folder, cursor = null, options = {}) {
+	const { delimiter = "/", limit = 100 } = options;
 	const response = await publicApi.get("/pub", {
 		params: {
 			// The worker wants a path fragment; an empty one lists the root.
 			prefix: folder || undefined,
-			delimiter: "/",
+			// An empty delimiter lists the whole space flat, which is what the
+			// notes view wants.
+			delimiter,
 			cursor: cursor || undefined,
-			limit: 100,
+			limit,
 		},
 	});
 	return response.data;

@@ -2,14 +2,13 @@
   <q-page class="public-page">
     <div class="q-pa-md" :class="{ 'drag-over': dragging }" @dragenter.prevent="dragging = true" @dragover.prevent @dragleave.prevent="dragging = false" @drop.prevent="onDrop">
       <div class="flex items-center q-mb-md">
-        <q-breadcrumbs class="col">
+        <div v-if="view === 'notes'" class="col text-subtitle1">Notes</div>
+        <q-breadcrumbs v-else class="col">
           <q-breadcrumbs-el label="Public" style="cursor: pointer" @click="openFolder('')" />
           <q-breadcrumbs-el v-for="crumb in breadcrumbs" :key="crumb.path" :label="crumb.name" style="cursor: pointer" @click="openFolder(crumb.path)" />
         </q-breadcrumbs>
 
-        <q-btn v-if="config.enabled" flat dense icon="create_new_folder" label="New folder" class="q-mr-sm" @click="newFolderDialog = true" />
-        <q-btn v-if="config.enabled" flat dense icon="note_add" label="New note" class="q-mr-sm" @click="newNoteDialog = true" />
-        <q-btn v-if="config.enabled" color="primary" icon="upload" label="Upload" :loading="uploading" @click="$refs.filePicker.pickFiles()" />
+        <q-btn flat dense icon="refresh" aria-label="Refresh" @click="refresh" />
       </div>
 
       <div v-if="config.enabled && usageLabel" class="text-caption text-grey q-mb-sm">{{ usageLabel }}</div>
@@ -44,7 +43,7 @@
 
         <template v-slot:no-data>
           <div v-if="!loading" class="full-width q-my-lg text-center text-grey">
-            This folder is empty. Drop files here or use Upload.
+            {{ view === "notes" ? "No notes yet. Use New → New Note." : "This folder is empty. Drop files here or use New → Upload Files." }}
           </div>
         </template>
 
@@ -70,7 +69,7 @@
       <div v-if="loadingMore" class="q-pa-md text-center">
         <q-spinner color="primary" size="md" />
       </div>
-      <div v-else-if="truncated" class="q-pa-md text-center">
+      <div v-else-if="truncated && view === 'files'" class="q-pa-md text-center">
         <q-btn flat label="Load more" @click="loadMore" />
       </div>
 
@@ -127,6 +126,19 @@
       </q-card>
     </q-dialog>
 
+    <q-dialog v-model="newFileDialog">
+      <q-card style="min-width: 320px">
+        <q-card-section class="text-h6">New file</q-card-section>
+        <q-card-section class="q-pt-none">
+          <q-input v-model="newFileName" label="File name" dense outlined autofocus hint="e.g. readme.txt" @keyup.enter="createEmptyFile" />
+        </q-card-section>
+        <q-card-actions align="right">
+          <q-btn flat label="Cancel" v-close-popup />
+          <q-btn color="primary" label="Create" :disable="!newFileName" @click="createEmptyFile" />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
+
     <q-dialog v-model="editorDialog" maximized>
       <q-card class="column">
         <q-card-section class="row items-center q-pb-none">
@@ -158,6 +170,7 @@
 
 <script>
 import { bytesToSize, timeSince } from "src/appUtils";
+import { setPublicConfig } from "src/publicState";
 import {
 	MAX_PUBLIC_EDIT_BYTES,
 	createPublicFolder,
@@ -187,6 +200,7 @@ export default defineComponent({
 		cursor: null,
 		objects: [],
 		prefixes: [],
+		notes: [],
 		usedBytes: null,
 		loadError: "",
 
@@ -201,6 +215,8 @@ export default defineComponent({
 
 		newNoteDialog: false,
 		newNoteName: "",
+		newFileDialog: false,
+		newFileName: "",
 		editorDialog: false,
 		editorPath: "",
 		editorText: "",
@@ -238,6 +254,10 @@ export default defineComponent({
 		],
 	}),
 	computed: {
+		/** Files browse one folder; notes span the whole space. */
+		view() {
+			return this.$route.query.view === "notes" ? "notes" : "files";
+		},
 		folder() {
 			const value = this.$route.query.folder;
 			return typeof value === "string" ? value.replace(/^\/+/, "") : "";
@@ -250,6 +270,24 @@ export default defineComponent({
 			}));
 		},
 		rows() {
+			if (this.view === "notes") {
+				return this.notes.map((object) => {
+					const date = new Date(object.uploaded);
+					return {
+						key: object.key,
+						// The whole path is the name here: the view spans folders.
+						name: object.key,
+						type: "file",
+						icon: "sticky_note_2",
+						color: "orange",
+						uploaded: Number.isNaN(date.getTime()) ? "--" : timeSince(date),
+						size: bytesToSize(object.size),
+						sizeRaw: object.size,
+						editable: true,
+					};
+				});
+			}
+
 			const folders = this.prefixes
 				.filter((prefix) => !this.folder || prefix !== this.folder)
 				.map((prefix) => ({
@@ -296,10 +334,25 @@ export default defineComponent({
 		folder() {
 			this.refresh();
 		},
+		view() {
+			this.refresh();
+		},
 	},
 	async created() {
+		// New opens a menu in the sidebar; the dialogs and the file picker live
+		// here, next to the state they read.
+		this.$bus.on("public:upload", this.pickUpload);
+		this.$bus.on("public:new-note", this.openNewNote);
+		this.$bus.on("public:new-file", this.openNewFile);
+		this.$bus.on("public:new-folder", this.openNewFolder);
 		await this.loadConfig();
 		await this.refresh();
+	},
+	beforeUnmount() {
+		this.$bus.off("public:upload", this.pickUpload);
+		this.$bus.off("public:new-note", this.openNewNote);
+		this.$bus.off("public:new-file", this.openNewFile);
+		this.$bus.off("public:new-folder", this.openNewFolder);
 	},
 	methods: {
 		async loadConfig() {
@@ -309,8 +362,15 @@ export default defineComponent({
 				this.loadError = publicErrorMessage(error);
 				this.config = { enabled: false };
 			}
+			// The sidebar renders New from this, and it may mount first.
+			setPublicConfig(this.config);
 		},
 		async refresh() {
+			if (this.view === "notes") {
+				await this.loadNotes();
+				return;
+			}
+
 			this.loading = true;
 			this.objects = [];
 			this.prefixes = [];
@@ -319,6 +379,29 @@ export default defineComponent({
 			this.loadError = "";
 			try {
 				await this.fetchPage();
+			} catch (error) {
+				this.loadError = publicErrorMessage(error);
+			} finally {
+				this.loading = false;
+			}
+		},
+		async loadNotes() {
+			this.loading = true;
+			this.notes = [];
+			this.loadError = "";
+			try {
+				// One flat listing of the whole space: notes live wherever the
+				// visitor put them, so the folder plays no part in this view.
+				const page = await listPublicObjects("", null, {
+					delimiter: "",
+					limit: 1000,
+				});
+				this.notes = page.objects.filter((object) =>
+					isEditablePublicFile(object.key),
+				);
+				this.truncated = Boolean(page.truncated);
+				this.usedBytes = page.usage?.used ?? null;
+				if (page.usage?.limit) this.config.limitBytes = page.usage.limit;
 			} catch (error) {
 				this.loadError = publicErrorMessage(error);
 			} finally {
@@ -354,6 +437,10 @@ export default defineComponent({
 			});
 		},
 		onRowClick(evt, row) {
+			if (this.view === "notes" && row.type === "file") {
+				this.openEditor(row);
+				return;
+			}
 			if (row.type === "folder") this.openFolder(row.key);
 		},
 		download(row) {
@@ -365,6 +452,23 @@ export default defineComponent({
 				message: publicErrorMessage(error),
 				timeout: 8000,
 			});
+		},
+		pickUpload() {
+			// The ref is a plain input element, which has no `pickFiles`; calling
+			// one of those was why the Upload button did nothing at all.
+			this.$refs.filePicker?.click();
+		},
+		openNewNote() {
+			this.newNoteName = "";
+			this.newNoteDialog = true;
+		},
+		openNewFile() {
+			this.newFileName = "";
+			this.newFileDialog = true;
+		},
+		openNewFolder() {
+			this.newFolderName = "";
+			this.newFolderDialog = true;
 		},
 		/** Run a write, asking for the upload key first when there is none. */
 		async runWrite(action) {
@@ -503,6 +607,28 @@ export default defineComponent({
 				this.editorPath = path;
 				this.editorText = "";
 				this.editorDialog = true;
+			});
+		},
+		createEmptyFile() {
+			const name = this.newFileName.trim().replace(/^\/+/, "");
+			if (!name || name.includes("/")) {
+				this.$q.notify({
+					type: "warning",
+					message: "Enter a file name without /",
+				});
+				return;
+			}
+			const path = `${this.folder}${name}`;
+			this.newFileDialog = false;
+			this.newFileName = "";
+			this.runWrite(async () => {
+				await savePublicText(path, "", this.key);
+				await this.refresh();
+				if (isEditablePublicFile(name)) {
+					this.editorPath = path;
+					this.editorText = "";
+					this.editorDialog = true;
+				}
 			});
 		},
 		async openEditor(row) {

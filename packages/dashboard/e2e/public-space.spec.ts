@@ -7,7 +7,8 @@ const BASE = "http://127.0.0.1:8787";
 const KEY = "share";
 
 async function clearSpace(request: APIRequestContext) {
-	const listing = await request.get(`${BASE}/pub`);
+	// A flat listing: the space is cleaned across folders, not just the root.
+	const listing = await request.get(`${BASE}/pub?delimiter=`);
 	if (!listing.ok()) return;
 	const body = (await listing.json()) as { objects: Array<{ key: string }> };
 	for (const object of body.objects) {
@@ -50,13 +51,29 @@ test.describe("public space", () => {
 
 		await expect(page.getByText("Public files")).toBeVisible();
 		await expect(page).not.toHaveURL(/\/auth\/login/);
-		await expect(page.getByRole("button", { name: "Upload" })).toBeVisible();
+		// The sidebar mirrors the private space: New, Files, Notes.
+		await expect(
+			page.getByRole("button", { name: "New", exact: true }),
+		).toBeVisible();
+		await expect(
+			page.getByRole("button", { name: "Files", exact: true }),
+		).toBeVisible();
+		await expect(
+			page.getByRole("button", { name: "Notes", exact: true }),
+		).toBeVisible();
 	});
 
 	test("uploads a file after the upload key is entered", async ({ page }) => {
 		await page.goto("/public");
 
-		await page.locator("input[type=file]").setInputFiles({
+		// Through the real control: the button used to call a method the native
+		// input does not have, so the picker never opened.
+		await page.getByRole("button", { name: "New", exact: true }).click();
+		const [chooser] = await Promise.all([
+			page.waitForEvent("filechooser"),
+			page.locator(".q-menu").getByText("Upload Files").click(),
+		]);
+		await chooser.setFiles({
 			name: "hello.txt",
 			mimeType: "text/plain",
 			buffer: Buffer.from("hello"),
@@ -75,7 +92,12 @@ test.describe("public space", () => {
 	}) => {
 		await page.goto("/public");
 
-		await page.locator("input[type=file]").setInputFiles({
+		await page.getByRole("button", { name: "New", exact: true }).click();
+		const [chooser] = await Promise.all([
+			page.waitForEvent("filechooser"),
+			page.locator(".q-menu").getByText("Upload Files").click(),
+		]);
+		await chooser.setFiles({
 			name: "rejected.txt",
 			mimeType: "text/plain",
 			buffer: Buffer.from("nope"),
@@ -125,7 +147,8 @@ test.describe("public space", () => {
 		}, KEY);
 		await page.goto("/public");
 
-		await page.getByRole("button", { name: "New note" }).click();
+		await page.getByRole("button", { name: "New", exact: true }).click();
+		await page.locator(".q-menu").getByText("New Note").click();
 		const createDialog = page.locator(".q-dialog");
 		await createDialog.locator("input").fill("meeting");
 		await createDialog.getByRole("button", { name: "Create" }).click();
@@ -147,6 +170,37 @@ test.describe("public space", () => {
 		await expect(page.locator(".q-dialog textarea")).toHaveValue(
 			"# Meeting notes\nhello",
 		);
+	});
+
+	test("lists notes from every folder in the notes view", async ({
+		page,
+		request,
+	}) => {
+		await seedFile(request, "readme.md", "# one");
+		await seedFile(request, "reports/q1.md", "# two");
+		await seedFile(request, "photo.txt", "plain");
+		await seedFile(request, "image.png", "not a note");
+
+		await page.goto("/public");
+		await page.getByRole("button", { name: "Notes", exact: true }).click();
+
+		await expect(page).toHaveURL(/view=notes/);
+		// Notes span folders, so the nested one is listed by its full path.
+		await expect(
+			page.locator("tbody tr", { hasText: "readme.md" }),
+		).toBeVisible();
+		await expect(
+			page.locator("tbody tr", { hasText: "reports/q1.md" }),
+		).toBeVisible();
+		await expect(
+			page.locator("tbody tr", { hasText: "photo.txt" }),
+		).toBeVisible();
+		await expect(
+			page.locator("tbody tr", { hasText: "image.png" }),
+		).toHaveCount(0);
+
+		await page.locator("tbody tr", { hasText: "reports/q1.md" }).click();
+		await expect(page.locator(".q-dialog textarea")).toHaveValue("# two");
 	});
 
 	test("settings page edits the four limits", async ({ page }) => {

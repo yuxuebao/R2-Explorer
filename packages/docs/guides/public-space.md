@@ -13,9 +13,11 @@ The feature is **off until you bind a bucket**. Without the binding every
 `/pub` request answers `503` and `/public/config` reports `{"enabled": false}`,
 so single-bucket deployments are unaffected.
 
-Visitors use it at `/public`, a page with no login: browse folders, download,
-upload with the key, create a folder, rename and delete. The dashboard itself
-is unchanged and still requires its own credentials.
+Visitors use it at `/public`, a page with no login. Its sidebar mirrors the
+private space: **New** (New Note, New File, New Folder, Upload Files), **Files**
+and **Notes**. Files browses one folder at a time; Notes lists every `.txt`
+and `.md` file in the space, wherever it sits. The dashboard itself is
+unchanged and still requires its own credentials.
 
 ## Setup
 
@@ -254,8 +256,9 @@ Two consequences worth knowing:
 
 ## Notes and editing
 
-**New note** creates a `.md` file in the current folder and opens it in an
-editor; the **Edit** action does the same for an existing `.txt` or `.md` file.
+**New → New Note** creates a `.md` file in the current folder and opens it in
+an editor; the **Edit** action does the same for an existing `.txt` or `.md`
+file, and clicking a row in the Notes view opens it directly.
 Saving is an ordinary upload, so it needs the upload key and counts against the
 write allowance.
 
