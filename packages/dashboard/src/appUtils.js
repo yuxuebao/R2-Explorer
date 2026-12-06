@@ -3,6 +3,9 @@ import { useMainStore } from "stores/main-store";
 
 export const ROOT_FOLDER = "IA=="; // IA== is a space
 
+/** Application-side upload ceiling, matched by the worker's storage budget. */
+export const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
+
 function mapFile(obj, prefix) {
 	const date = new Date(obj.uploaded);
 
@@ -38,6 +41,20 @@ export async function retryWithBackoff(
 		try {
 			return await operation();
 		} catch (error) {
+			// A deterministic 4xx will not change on retry. Retrying a rejected
+			// 100 MB upload five times would spend five times the bandwidth and
+			// request budget for the same guaranteed rejection. Transport errors
+			// and retryable 408/429 still use the backoff below.
+			const status = error?.response?.status;
+			if (
+				typeof status === "number" &&
+				status >= 400 &&
+				status < 500 &&
+				status !== 408 &&
+				status !== 429
+			) {
+				throw error;
+			}
 			lastError = error instanceof Error ? error : new Error(String(error));
 
 			if (attempt === maxAttempts) {
@@ -227,6 +244,7 @@ export const apiHandler = {
 		return api.post(`/buckets/${bucket}/multipart/create`, null, {
 			params: {
 				key: encode(key),
+				totalSize: file.size,
 				httpMetadata: encode(
 					JSON.stringify({
 						contentType: file.type,

@@ -1,0 +1,62 @@
+# Free-tier usage budget
+
+R2's free allowance is **per Cloudflare account, per month**, not per bucket and not per application. Every bucket and every Worker in the same account draws from the same allowance, so R2-Explorer enforces its own budget below the cap and leaves room for everything else on the account.
+
+Figures below were checked against the [R2 pricing](https://developers.cloudflare.com/r2/pricing/) and [limits](https://developers.cloudflare.com/r2/platform/limits/) documentation on 2026-12-06.
+
+| Resource | Free allowance | Daily budget used here |
+| --- | --- | --- |
+| Standard storage | 10 GB-month / month | 8 GB hard cap in the app |
+| Class A operations | 1,000,000 / month | ~32,258 / day (1/31) |
+| Class B operations | 10,000,000 / month | ~322,580 / day (1/31) |
+| Egress | Free | No cap, but 100 Gbps account bandwidth limit |
+
+Three details matter when sizing a budget:
+
+- Storage is billed as **GB-month**: the daily peak averaged over a 30-day period. Briefly exceeding 10 GB does not necessarily incur a charge, but a full month above it does.
+- Usage is **rounded up to the next billing unit**. 1,000,001 operations are billed as 2 million; 1.1 GB-month as 2 GB-month. Staying slightly under the cap is not enough — leave a margin.
+- The free tier applies **only to Standard storage**. Infrequent Access is billed, including a 30-day minimum storage duration. R2-Explorer does not set a storage class, so objects use the bucket default.
+- Workers Free is limited to **100,000 requests per day**. Every API call passes through the Worker, so this is usually the first ceiling an abusive client reaches, even before R2 operations.
+
+## Enforced limits
+
+| Limit | Value | Where |
+| --- | --- | --- |
+| Share lifetime | 10 days default, 30 days maximum | Create share dialog and `POST /api/buckets/:bucket/:key/share` |
+| Downloads per share | 100 default, 1000 maximum | Same endpoints |
+| Single upload | 100 MB | Dashboard and all worker upload endpoints (direct, multipart, copy, email) |
+| Total storage per bucket | 8 GB | Every write path; account-wide total needs dashboard alerts |
+| API/share requests | 1000 per client IP per hour | Worker middleware, before authentication |
+| Failed share passwords | 10 per share per 10 minutes | In-memory counter; no R2 reads or writes |
+
+The 100 MB file limit is an **application policy**, not an R2 platform limit — R2 accepts objects up to 5 TiB. It exists so one upload cannot consume a large part of the account-wide storage allowance.
+
+The storage check is **per bucket**. A Worker only sees the buckets bound to it and cannot read another application's usage, so the account-level alert below is mandatory rather than optional.
+
+Storage usage is computed by summing object sizes from `bucket.list()`, cached for five minutes per bucket and invalidated on writes in the same isolate. After its own write an isolate re-lists on the next request, so a given isolate can act on a stale total at most once per cache window. With N concurrently active isolates the worst-case overshoot is roughly N × 100 MB; the 2 GB margin covers about twenty isolates, and the dashboard alert is the final safeguard beyond that.
+
+A password guess no longer writes a counter object to R2. The counter lives in isolate memory, so ten wrong passwords cost ten PBKDF2 verifications and zero object operations. An isolate restart clears the counter, which only makes the limit looser.
+
+## Dashboard alerts
+
+Application limits cannot see usage from other applications on the same account. Set an account-level alert as the final safeguard:
+
+1. Open the Cloudflare dashboard and go to **Billing & Accounts → Usage alerts** (or **Billing → Budget alerts**).
+2. Create an alert for R2 usage and set thresholds at **80%** and **100%** of the monthly allowance for storage, Class A operations and Class B operations.
+3. Send notifications to an address that is monitored daily.
+
+Also watch the **Workers requests** metric: the Free plan's 100,000 requests/day is separate from R2 and is not covered by R2 alerts.
+
+## Lifecycle rules for stale objects
+
+Expired share metadata is tiny, but leaving it forever means a share listing keeps growing and every scan of the prefix costs a Class A `ListObjects` call. Configure a lifecycle rule on each bucket that holds shares:
+
+| Rule | Prefix | Expiration |
+| --- | --- | --- |
+| Share metadata | `.r2-explorer/sharable-links/` | 30 days after creation |
+| Legacy attempt counters | `.r2-explorer/share-attempts/` | 7 days after creation |
+| Email inbox (optional) | `.r2-explorer/emails/inbox/` | 90 days after creation |
+
+In the Cloudflare dashboard, open **R2 Object Storage → your bucket → Settings → Object Lifecycle**, add a rule for each prefix and set the expiration above. A 30-day expiration matches the maximum share lifetime, so a metadata object is removed at about the same time the link stops working. It never touches the shared file itself, which lives outside these prefixes.
+
+Lifecycle deletion is free; doing the same cleanup from a Worker would require a `ListObjects` call plus one `DeleteObject` per stale share.

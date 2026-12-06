@@ -1,6 +1,12 @@
 import { createExecutionContext, env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { resetRateLimits } from "../../src/foundation/rateLimit";
+import {
+	DEFAULT_EXPIRY_SECONDS,
+	DEFAULT_MAX_DOWNLOADS,
+	MAX_EXPIRY_SECONDS,
+	MAX_MAX_DOWNLOADS,
+} from "../../src/modules/buckets/createShareLink";
 import { createTestApp, createTestRequest } from "./setup";
 
 describe("Share Links Endpoints", () => {
@@ -38,7 +44,7 @@ describe("Share Links Endpoints", () => {
 	});
 
 	describe("Create Share Link (POST /api/buckets/:bucket/:key/share)", () => {
-		it.skip("should create a basic share link without options", async () => {
+		it("defaults to a 10-day, 100-download share when no options are sent", async () => {
 			const encodedKey = btoa(testFileName);
 			const request = createTestRequest(
 				`/api/buckets/MY_TEST_BUCKET_1/${encodedKey}/share`,
@@ -58,13 +64,65 @@ describe("Share Links Endpoints", () => {
 			expect(body.shareId).toBeDefined();
 			expect(body.shareId).toHaveLength(10);
 			expect(body.shareUrl).toContain(`/share/${body.shareId}`);
-			expect(body.expiresAt).toBeUndefined();
+			expect(body.expiresAt).toBeGreaterThan(
+				Date.now() + DEFAULT_EXPIRY_SECONDS * 1000 - 5000,
+			);
+			expect(body.expiresAt).toBeLessThanOrEqual(
+				Date.now() + DEFAULT_EXPIRY_SECONDS * 1000,
+			);
 
-			// Verify share metadata was stored
 			const shareMetadata = await MY_TEST_BUCKET_1.get(
 				`.r2-explorer/sharable-links/${body.shareId}.json`,
 			);
-			expect(shareMetadata).toBeDefined();
+			const metadata = JSON.parse((await shareMetadata?.text()) || "{}");
+			expect(metadata.maxDownloads).toBe(DEFAULT_MAX_DOWNLOADS);
+			expect(metadata.currentDownloads).toBe(0);
+		});
+
+		it("treats zero as the default rather than an unlimited share", async () => {
+			const encodedKey = btoa(testFileName);
+			const request = createTestRequest(
+				`/api/buckets/MY_TEST_BUCKET_1/${encodedKey}/share`,
+				"POST",
+				{ expiresIn: 0, maxDownloads: 0 },
+			);
+
+			const response = await app.fetch(request, env, createExecutionContext());
+			expect(response.status).toBe(200);
+			const { shareId, expiresAt } = (await response.json()) as {
+				shareId: string;
+				expiresAt?: number;
+			};
+			expect(expiresAt).toBeGreaterThan(
+				Date.now() + DEFAULT_EXPIRY_SECONDS * 1000 - 5000,
+			);
+
+			const shareMetadata = await MY_TEST_BUCKET_1.get(
+				`.r2-explorer/sharable-links/${shareId}.json`,
+			);
+			const metadata = JSON.parse((await shareMetadata?.text()) || "{}");
+			expect(metadata.maxDownloads).toBe(DEFAULT_MAX_DOWNLOADS);
+		});
+
+		it("rejects a share above the 30-day or 1000-download ceiling", async () => {
+			const encodedKey = btoa(testFileName);
+			for (const body of [
+				{ expiresIn: MAX_EXPIRY_SECONDS + 1 },
+				{ maxDownloads: MAX_MAX_DOWNLOADS + 1 },
+			]) {
+				const request = createTestRequest(
+					`/api/buckets/MY_TEST_BUCKET_1/${encodedKey}/share`,
+					"POST",
+					body,
+				);
+				const response = await app.fetch(
+					request,
+					env,
+					createExecutionContext(),
+				);
+				expect(response.status).toBe(400);
+				await response.text();
+			}
 		});
 
 		it("should create share link with expiration", async () => {
@@ -479,8 +537,6 @@ describe("Share Links Endpoints", () => {
 			// per share, so "retry immediately" would just prolong it.
 			expect(throttledResponse.headers.get("retry-after")).toMatch(/^\d+$/);
 
-			// Deleting the share must take the counter with it: R2 has no TTL, so
-			// a leftover counter would live in the bucket forever.
 			const deleteRequest = createTestRequest(
 				`/api/buckets/MY_TEST_BUCKET_1/share/${shareId}`,
 				"DELETE",
@@ -492,6 +548,9 @@ describe("Share Links Endpoints", () => {
 			);
 			expect(deleteResponse.status).toBe(200);
 
+			// The counter lives in isolate memory: ten failed guesses must not
+			// leave an R2 object behind (that used to cost one read and one write
+			// per guess).
 			const attemptsObject = await MY_TEST_BUCKET_1.get(
 				`.r2-explorer/share-attempts/${shareId}.json`,
 			);
@@ -560,12 +619,13 @@ describe("Share Links Endpoints", () => {
 				expect(wrongResponse.status).toBe(401);
 			}
 
+			// History is in memory and was cleared by the correct password: that
+			// is why all ten failures above returned 401 instead of hitting 429.
+			// No attempt object should ever be written to R2.
 			const attemptsObject = await MY_TEST_BUCKET_1.get(
 				`.r2-explorer/share-attempts/${shareId}.json`,
 			);
-			expect(attemptsObject).not.toBeNull();
-			const record = JSON.parse((await attemptsObject?.text()) || "{}");
-			expect(record.count).toBe(10);
+			expect(attemptsObject).toBeNull();
 		});
 	});
 

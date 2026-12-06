@@ -1,6 +1,14 @@
 import { Buffer } from "node:buffer"; // For btoa
 import { createExecutionContext, env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+	MAX_OBJECT_BYTES,
+	beginMultipartBudget,
+	endMultipartBudget,
+	multipartTotal,
+	recordMultipartPart,
+	resetMultipartBudgets,
+} from "../../src/foundation/quota";
 import { createTestApp, createTestRequest } from "./setup";
 
 // Helper to create a part for upload
@@ -189,7 +197,10 @@ describe("Multipart Upload Endpoints", () => {
 				`/api/buckets/${BUCKET_NAME}/multipart/upload?key=${encodeURIComponent(base64ObjectKey)}&uploadId=${uploadId}&partNumber=${partNumber}`,
 				"POST",
 				partData,
-				{ "Content-Type": "application/octet-stream" },
+				{
+					"Content-Type": "application/octet-stream",
+					"Content-Length": String(partData.size),
+				},
 			);
 
 			const response = await app.fetch(request, env, createExecutionContext());
@@ -212,7 +223,10 @@ describe("Multipart Upload Endpoints", () => {
 				`/api/buckets/${BUCKET_NAME}/multipart/upload?key=${encodeURIComponent(base64ObjectKey)}&uploadId=${fakeUploadId}&partNumber=${partNumber}`,
 				"POST",
 				partData,
-				{ "Content-Type": "application/octet-stream" },
+				{
+					"Content-Type": "application/octet-stream",
+					"Content-Length": String(partData.size),
+				},
 			);
 			const response = await app.fetch(request, env, createExecutionContext());
 			expect(response.status).toBe(400); // R2 typically errors if uploadId is not found
@@ -230,7 +244,10 @@ describe("Multipart Upload Endpoints", () => {
 				`/api/buckets/${BUCKET_NAME}/multipart/upload?key=${encodeURIComponent(base64ObjectKey)}&uploadId=${uploadId}`, // Missing partNumber
 				"POST",
 				partData,
-				{ "Content-Type": "application/octet-stream" },
+				{
+					"Content-Type": "application/octet-stream",
+					"Content-Length": String(partData.size),
+				},
 			);
 			const response = await app.fetch(request, env, createExecutionContext());
 			expect(response.status).toBe(400); // Zod validation
@@ -243,7 +260,10 @@ describe("Multipart Upload Endpoints", () => {
 				`/api/buckets/NON_EXISTENT_BUCKET/multipart/upload?key=${encodeURIComponent(base64ObjectKey)}&uploadId=${uploadId}&partNumber=${partNumber}`,
 				"POST",
 				partData,
-				{ "Content-Type": "application/octet-stream" },
+				{
+					"Content-Type": "application/octet-stream",
+					"Content-Length": String(partData.size),
+				},
 			);
 			const response = await app.fetch(request, env, createExecutionContext());
 			expect(response.status).toBe(500);
@@ -291,7 +311,10 @@ describe("Multipart Upload Endpoints", () => {
 				`/api/buckets/${BUCKET_NAME}/multipart/upload?key=${encodeURIComponent(base64ObjectKey)}&uploadId=${uploadId}&partNumber=${part1Number}`,
 				"POST",
 				partData,
-				{ "Content-Type": "application/octet-stream" },
+				{
+					"Content-Type": "application/octet-stream",
+					"Content-Length": String(partData.size),
+				},
 			);
 			const partUploadResponse = await app.fetch(
 				partUploadRequest,
@@ -393,5 +416,26 @@ describe("Multipart Upload Endpoints", () => {
 			const errorText = await response.text();
 			expect(errorText).toContain("Bucket binding not found");
 		});
+	});
+});
+
+describe("Multipart part budget", () => {
+	it("accumulates accepted parts so a client cannot understate the total", () => {
+		resetMultipartBudgets();
+		beginMultipartBudget("budget-upload");
+
+		recordMultipartPart("budget-upload", 1, MAX_OBJECT_BYTES);
+		expect(multipartTotal("budget-upload")).toBe(MAX_OBJECT_BYTES);
+
+		// Re-uploading a part replaces its entry, matching R2's part semantics.
+		recordMultipartPart("budget-upload", 1, MAX_OBJECT_BYTES / 2);
+		expect(multipartTotal("budget-upload")).toBe(MAX_OBJECT_BYTES / 2);
+
+		recordMultipartPart("budget-upload", 2, MAX_OBJECT_BYTES / 2 + 1);
+		expect(multipartTotal("budget-upload")).toBe(MAX_OBJECT_BYTES + 1);
+
+		endMultipartBudget("budget-upload");
+		expect(multipartTotal("budget-upload")).toBeUndefined();
+		resetMultipartBudgets();
 	});
 });

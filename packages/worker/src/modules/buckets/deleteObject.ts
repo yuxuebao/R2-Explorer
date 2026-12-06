@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { getR2Bucket } from "../../foundation/buckets";
 import { decodeKey } from "../../foundation/encoding";
+import { invalidateStorageQuota } from "../../foundation/quota";
 import type { AppContext } from "../../types";
 
 export class DeleteObject extends OpenAPIRoute {
@@ -42,6 +43,7 @@ export class DeleteObject extends OpenAPIRoute {
 		const key = decodeKey(data.body.key);
 
 		await bucket.delete(key);
+		invalidateStorageQuota(bucketName);
 
 		return { success: true };
 	}

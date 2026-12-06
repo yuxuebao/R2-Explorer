@@ -1,5 +1,6 @@
 import { createExecutionContext, env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import { resetRateLimits } from "../../src/foundation/rateLimit";
 import { settings } from "../../src/foundation/settings"; // To check version
 import { createTestApp, createTestRequest } from "./setup"; // Assuming setup.ts is in the same directory
 
@@ -96,5 +97,46 @@ describe("Server Endpoints", () => {
 
 		const response = await app.fetch(request, env, createExecutionContext());
 		expect(response.status).toBe(401);
+	});
+
+	it("caps API requests per client IP before any R2 work", async () => {
+		resetRateLimits();
+		const app = createTestApp();
+		const requestFor = (address: string) =>
+			createTestRequest("/api/server/config", "GET", undefined, {
+				"x-forwarded-for": address,
+			});
+
+		try {
+			for (let i = 0; i < 1000; i++) {
+				const response = await app.fetch(
+					requestFor("203.0.113.10"),
+					env,
+					createExecutionContext(),
+				);
+				expect(response.status).toBe(200);
+				await response.arrayBuffer();
+			}
+
+			const limited = await app.fetch(
+				requestFor("203.0.113.10"),
+				env,
+				createExecutionContext(),
+			);
+			expect(limited.status).toBe(429);
+			expect(limited.headers.get("retry-after")).toMatch(/^\d+$/);
+			await limited.text();
+
+			// Limits are per client: another address still gets through.
+			const other = await app.fetch(
+				requestFor("203.0.113.11"),
+				env,
+				createExecutionContext(),
+			);
+			expect(other.status).toBe(200);
+			await other.arrayBuffer();
+		} finally {
+			resetRateLimits();
+		}
 	});
 });

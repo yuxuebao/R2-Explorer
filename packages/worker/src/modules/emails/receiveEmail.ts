@@ -2,6 +2,10 @@ import type { ExecutionContext } from "hono";
 import PostalMime from "postal-mime";
 import { getR2Bucket, listR2Buckets } from "../../foundation/buckets";
 import { getCurrentTimestampMilliseconds } from "../../foundation/dates";
+import {
+	assertStorageQuota,
+	invalidateStorageQuota,
+} from "../../foundation/quota";
 import type { AppEnv, R2ExplorerConfig } from "../../types";
 
 async function streamToArrayBuffer(stream, streamSize) {
@@ -48,13 +52,15 @@ export async function receiveEmail(
 	config: R2ExplorerConfig,
 ) {
 	let bucket: R2Bucket | undefined;
+	let bucketName: string | undefined;
 
 	if (
 		config?.emailRouting &&
 		typeof config.emailRouting === "object" &&
 		config.emailRouting.targetBucket
 	) {
-		bucket = getR2Bucket(env, config.emailRouting.targetBucket);
+		bucketName = config.emailRouting.targetBucket;
+		bucket = getR2Bucket(env, bucketName);
 	}
 
 	if (!bucket) {
@@ -63,6 +69,7 @@ export async function receiveEmail(
 		// assets stub is an RPC proxy that reports every property as callable, so
 		// incoming mail was written into the assets binding instead of a bucket.
 		const [firstBucket] = listR2Buckets(env);
+		bucketName = firstBucket?.[0];
 		bucket = firstBucket?.[1];
 	}
 
@@ -76,30 +83,42 @@ export async function receiveEmail(
 	const parser = new PostalMime();
 	const parsedEmail = await parser.parse(rawEmail);
 
+	// Incoming mail is the one write path with no request to reject: cap the
+	// message at the same per-object budget and check the bucket total before
+	// storing the parsed JSON and its attachments.
+	const quotaKey = bucketName ?? "email";
+	await assertStorageQuota(bucket, quotaKey, rawEmail.byteLength);
+
 	const emailPath = `${getCurrentTimestampMilliseconds()}-${crypto.randomUUID()}`;
 	const firstRecipient = parsedEmail.to?.[0];
 
-	await bucket.put(
-		`.r2-explorer/emails/inbox/${emailPath}.json`,
-		JSON.stringify(parsedEmail),
-		{
-			customMetadata: {
-				subject: metadataValue(parsedEmail.subject),
-				from_address: metadataValue(parsedEmail.from?.address),
-				from_name: metadataValue(parsedEmail.from?.name),
-				to_address: metadataValue(firstRecipient?.address),
-				to_name: metadataValue(firstRecipient?.name),
-				has_attachments: String(parsedEmail.attachments.length > 0),
-				read: "false",
-				timestamp: String(Date.now()),
-			},
-		},
-	);
-
-	for (const att of parsedEmail.attachments) {
+	try {
 		await bucket.put(
-			`.r2-explorer/emails/inbox/${emailPath}/${safeAttachmentName(att.filename)}`,
-			att.content,
+			`.r2-explorer/emails/inbox/${emailPath}.json`,
+			JSON.stringify(parsedEmail),
+			{
+				customMetadata: {
+					subject: metadataValue(parsedEmail.subject),
+					from_address: metadataValue(parsedEmail.from?.address),
+					from_name: metadataValue(parsedEmail.from?.name),
+					to_address: metadataValue(firstRecipient?.address),
+					to_name: metadataValue(firstRecipient?.name),
+					has_attachments: String(parsedEmail.attachments.length > 0),
+					read: "false",
+					timestamp: String(Date.now()),
+				},
+			},
 		);
+
+		for (const att of parsedEmail.attachments) {
+			await bucket.put(
+				`.r2-explorer/emails/inbox/${emailPath}/${safeAttachmentName(att.filename)}`,
+				att.content,
+			);
+		}
+	} finally {
+		// A partial failure must not leave this isolate believing the old total
+		// is still current for the next five minutes.
+		invalidateStorageQuota(quotaKey);
 	}
 }

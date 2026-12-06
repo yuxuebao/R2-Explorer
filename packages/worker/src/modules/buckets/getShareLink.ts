@@ -2,6 +2,7 @@ import { OpenAPIRoute } from "chanfana";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { listR2Buckets } from "../../foundation/buckets";
+import { clientKey } from "../../foundation/clientKey";
 import { verifyPassword } from "../../foundation/passwords";
 import {
 	clearRateLimit,
@@ -9,7 +10,6 @@ import {
 	recordRateLimitHit,
 } from "../../foundation/rateLimit";
 import {
-	shareAttemptsKey,
 	shareMetadataKey,
 	shareSummaryMetadata,
 } from "../../foundation/shares";
@@ -17,9 +17,10 @@ import type { AppContext, ShareMetadata } from "../../types";
 
 // A public share URL with a password is an unauthenticated brute-force target,
 // and every guess costs a 100k-iteration PBKDF2 on Workers CPU time. Failed
-// attempts are counted per share in R2; once a window fills up, the endpoint
-// answers 429 until it slides past. Counters are best-effort: concurrent
-// failures can lose an increment, which only makes the limit slightly looser.
+// attempts are counted per share in isolate memory, not in R2: a guess should
+// not also cost a Class B read and a Class A write. An isolate restart clears
+// the counter, which only loosens the limit; concurrent failures can lose an
+// increment for the same reason.
 const ATTEMPT_WINDOW_MS = 10 * 60 * 1000;
 const MAX_FAILED_ATTEMPTS = 10;
 
@@ -32,25 +33,8 @@ const SHARE_MISS_LIMIT_PREFIX = "share-miss";
 const MAX_SHARE_MISSES = 100;
 const SHARE_MISS_WINDOW_MS = 10 * 60 * 1000;
 
-/** Prefix for the per-share failed-password counter on read-only instances. */
+/** Prefix for the in-memory per-share failed-password counter. */
 const SHARE_ATTEMPT_LIMIT_PREFIX = "share-attempt";
-
-/**
- * Client identity for the miss limit.
- *
- * `CF-Connecting-IP` is set by Cloudflare and cannot be forged by the caller;
- * the forwarded header is a fallback for local development where that header
- * is absent. Both are trusted only because the worker sits behind Cloudflare.
- */
-function clientKey(c: AppContext): string {
-	return (
-		c.req.header("cf-connecting-ip") ??
-		c.req.header("x-forwarded-for") ??
-		"unknown"
-	);
-}
-
-type AttemptRecord = { count: number; windowStart: number };
 
 /**
  * Build the download response for a shared object.
@@ -90,31 +74,6 @@ function buildShareResponse(
 	);
 
 	return new Response(file.body, { headers });
-}
-
-async function readAttempts(
-	bucket: R2Bucket,
-	shareId: string,
-): Promise<AttemptRecord | null> {
-	const obj = await bucket.get(shareAttemptsKey(shareId));
-	if (!obj) {
-		return null;
-	}
-	try {
-		return JSON.parse(await obj.text()) as AttemptRecord;
-	} catch {
-		return null;
-	}
-}
-
-async function writeAttempts(
-	bucket: R2Bucket,
-	shareId: string,
-	record: AttemptRecord,
-): Promise<void> {
-	await bucket.put(shareAttemptsKey(shareId), JSON.stringify(record), {
-		httpMetadata: { contentType: "application/json" },
-	});
 }
 
 export class GetShareLink extends OpenAPIRoute {
@@ -245,42 +204,18 @@ export class GetShareLink extends OpenAPIRoute {
 			// the PBKDF2 CPU cost they are trying to inflict, which is the whole
 			// point of the limit. Tell the caller when the window reopens.
 			const attemptKey = `${SHARE_ATTEMPT_LIMIT_PREFIX}:${shareId}`;
-			const now = Date.now();
-			let retryAfter = 0;
-			let failures = 0;
-			let windowStart = now;
+			const limited = isRateLimited(
+				attemptKey,
+				MAX_FAILED_ATTEMPTS,
+				ATTEMPT_WINDOW_MS,
+			);
 
-			if (readonly) {
-				// A read-only instance must not write to the bucket, so the failure
-				// count lives in the isolate instead of R2. It is best-effort: an
-				// isolate restart clears it, which only loosens the limit.
-				const limited = isRateLimited(
-					attemptKey,
-					MAX_FAILED_ATTEMPTS,
-					ATTEMPT_WINDOW_MS,
-				);
-				if (limited.limited) retryAfter = limited.retryAfter;
-			} else {
-				const attempts = await readAttempts(bucket, shareId);
-				const windowOpen =
-					attempts !== null && now - attempts.windowStart < ATTEMPT_WINDOW_MS;
-
-				if (attempts && windowOpen && attempts.count >= MAX_FAILED_ATTEMPTS) {
-					retryAfter = Math.max(
-						1,
-						Math.ceil((attempts.windowStart + ATTEMPT_WINDOW_MS - now) / 1000),
-					);
-				}
-				failures = windowOpen && attempts ? attempts.count : 0;
-				windowStart = windowOpen && attempts ? attempts.windowStart : now;
-			}
-
-			if (retryAfter > 0) {
+			if (limited.limited) {
 				throw new HTTPException(429, {
 					message: "Too many failed attempts. Try again later.",
 					res: new Response("Too many failed attempts. Try again later.", {
 						status: 429,
-						headers: { "retry-after": String(retryAfter) },
+						headers: { "retry-after": String(limited.retryAfter) },
 					}),
 				});
 			}
@@ -291,25 +226,16 @@ export class GetShareLink extends OpenAPIRoute {
 			);
 
 			if (!passwordMatches) {
-				if (readonly) {
-					recordRateLimitHit(attemptKey, ATTEMPT_WINDOW_MS);
-				} else {
-					await writeAttempts(bucket, shareId, {
-						count: failures + 1,
-						windowStart,
-					});
-				}
+				// A failed guess must not cost an R2 read and write on top of the
+				// PBKDF2 work the attacker already imposed.
+				recordRateLimitHit(attemptKey, ATTEMPT_WINDOW_MS);
 				throw new HTTPException(401, {
 					message: "Incorrect password",
 				});
 			}
 
 			// A correct password clears the failure history for this share.
-			if (readonly) {
-				clearRateLimit(attemptKey);
-			} else {
-				await bucket.delete(shareAttemptsKey(shareId));
-			}
+			clearRateLimit(attemptKey);
 		}
 
 		// Get the actual file before incrementing counter

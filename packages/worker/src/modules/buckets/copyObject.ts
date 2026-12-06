@@ -3,6 +3,10 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { getR2Bucket } from "../../foundation/buckets";
 import { decodeKey } from "../../foundation/encoding";
+import {
+	assertStorageQuota,
+	invalidateStorageQuota,
+} from "../../foundation/quota";
 import type { AppContext } from "../../types";
 
 export class CopyObject extends OpenAPIRoute {
@@ -61,10 +65,23 @@ export class CopyObject extends OpenAPIRoute {
 			return object;
 		}
 
+		// Copying onto an existing key replaces it instead of adding storage.
+		// Charge the net increase so an in-place refresh is not refused just
+		// because the bucket is nearly full.
+		const existing = await bucket.head(destinationKey);
+		const netIncrease = Math.max(0, object.size - (existing?.size ?? 0));
+		try {
+			await assertStorageQuota(bucket, bucketName, netIncrease);
+		} catch (error) {
+			await object.body?.cancel().catch(() => {});
+			throw error;
+		}
+
 		const resp = await bucket.put(destinationKey, object.body, {
 			customMetadata: object.customMetadata,
 			httpMetadata: object.httpMetadata,
 		});
+		invalidateStorageQuota(bucketName);
 
 		return resp;
 	}

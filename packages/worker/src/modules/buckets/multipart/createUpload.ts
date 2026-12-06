@@ -3,6 +3,11 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { getR2Bucket } from "../../../foundation/buckets";
 import { decodeJson, decodeKey } from "../../../foundation/encoding";
+import {
+	assertStorageQuota,
+	beginMultipartBudget,
+	invalidateStorageQuota,
+} from "../../../foundation/quota";
 import type { AppContext } from "../../../types";
 
 export class CreateUpload extends OpenAPIRoute {
@@ -16,6 +21,12 @@ export class CreateUpload extends OpenAPIRoute {
 			}),
 			query: z.object({
 				key: z.string().describe("base64 encoded file key"),
+				totalSize: z
+					.number()
+					.optional()
+					.describe(
+						"Total object size in bytes; checked against the upload budget",
+					),
 				customMetadata: z
 					.string()
 					.nullable()
@@ -44,6 +55,14 @@ export class CreateUpload extends OpenAPIRoute {
 
 		const key = decodeKey(data.query.key);
 
+		// The complete size is known here even though the object arrives in
+		// parts. Older clients omit it and still get the current-usage check.
+		await assertStorageQuota(
+			bucket,
+			data.params.bucket,
+			data.query.totalSize ?? 0,
+		);
+
 		const customMetadata = data.query.customMetadata
 			? decodeJson<Record<string, string>>(
 					data.query.customMetadata,
@@ -54,9 +73,12 @@ export class CreateUpload extends OpenAPIRoute {
 			? decodeJson<R2HTTPMetadata>(data.query.httpMetadata, "httpMetadata")
 			: undefined;
 
-		return await bucket.createMultipartUpload(key, {
+		const result = await bucket.createMultipartUpload(key, {
 			customMetadata: customMetadata,
 			httpMetadata: httpMetadata,
 		});
+		beginMultipartBudget(result.uploadId);
+		invalidateStorageQuota(data.params.bucket);
+		return result;
 	}
 }

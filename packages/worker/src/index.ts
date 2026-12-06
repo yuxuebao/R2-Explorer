@@ -10,6 +10,7 @@ import { cors } from "hono/cors";
 import { z } from "zod";
 import { readOnlyMiddleware } from "./foundation/middlewares/readonly";
 import { timingSafeEqual } from "./foundation/passwords";
+import { requestRateLimit } from "./foundation/requestLimit";
 import { settings } from "./foundation/settings";
 import { CopyObject } from "./modules/buckets/copyObject";
 import { CreateFolder } from "./modules/buckets/createFolder";
@@ -75,6 +76,12 @@ export function R2Explorer(config?: R2ExplorerConfig) {
 	if (config.cors === true) {
 		app.use("/api/*", cors());
 	}
+
+	// After CORS, so a 429 still carries the configured headers, but before
+	// auth and any R2 work: an abusive client must not burn Workers request
+	// quota, PBKDF2 CPU, or object operations.
+	app.use("/api/*", requestRateLimit);
+	app.use("/share/*", requestRateLimit);
 
 	if (config.readonly === true) {
 		app.use("/api/*", readOnlyMiddleware);

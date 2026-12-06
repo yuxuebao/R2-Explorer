@@ -3,6 +3,10 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { getR2Bucket } from "../../foundation/buckets";
 import { decodeJson, decodeKey } from "../../foundation/encoding";
+import {
+	assertStorageQuota,
+	invalidateStorageQuota,
+} from "../../foundation/quota";
 import type { AppContext } from "../../types";
 
 export class PutObject extends OpenAPIRoute {
@@ -54,6 +58,24 @@ export class PutObject extends OpenAPIRoute {
 
 		const key = decodeKey(data.query.key);
 
+		// The body is streamed straight into R2, so its size is only known from
+		// the declared length. Rejecting a chunked or oversized request before
+		// the put keeps one upload from blowing the whole storage budget.
+		const declaredSize = Number(c.req.header("content-length"));
+		try {
+			// Zero is a valid empty object (new files and notes start empty);
+			// only a missing or unparseable length leaves the size unchecked.
+			if (!Number.isFinite(declaredSize) || declaredSize < 0) {
+				throw new HTTPException(411, {
+					message: "Content-Length is required for uploads",
+				});
+			}
+			await assertStorageQuota(bucket, bucketName, declaredSize);
+		} catch (error) {
+			await c.req.raw.body?.cancel().catch(() => {});
+			throw error;
+		}
+
 		const customMetadata = data.query.customMetadata
 			? decodeJson<Record<string, string>>(
 					data.query.customMetadata,
@@ -64,9 +86,11 @@ export class PutObject extends OpenAPIRoute {
 			? decodeJson<R2HTTPMetadata>(data.query.httpMetadata, "httpMetadata")
 			: undefined;
 
-		return await bucket.put(key, c.req.raw.body, {
+		const result = await bucket.put(key, c.req.raw.body, {
 			customMetadata: customMetadata,
 			httpMetadata: httpMetadata,
 		});
+		invalidateStorageQuota(bucketName);
+		return result;
 	}
 }

@@ -13,9 +13,10 @@
         <q-input
           v-model.number="expiresInHours"
           type="number"
-          label="Expires in (hours, 0 = never)"
-          hint="Leave as 0 for permanent link"
-          min="0"
+          label="Expires in (hours)"
+          hint="Default 240 hours (10 days), maximum 720 hours (30 days)"
+          min="1"
+          max="720"
           class="q-mb-md"
         />
 
@@ -30,9 +31,10 @@
         <q-input
           v-model.number="maxDownloads"
           type="number"
-          label="Max Downloads (optional)"
-          hint="Leave as 0 for unlimited downloads"
-          min="0"
+          label="Max Downloads"
+          hint="Default 100, maximum 1000"
+          min="1"
+          max="1000"
           class="q-mb-md"
         />
 
@@ -175,9 +177,12 @@ export default defineComponent({
 		manageSharesModal: false,
 		loading: false,
 		loadingShares: false,
-		expiresInHours: 0,
+		// Budget defaults: 10 days and 100 downloads. Managers can lower them
+		// for a particular link, but an empty form must never create an
+		// unbounded public share.
+		expiresInHours: 240,
 		password: "",
-		maxDownloads: 0,
+		maxDownloads: 100,
 		shareUrl: "",
 		shareId: "",
 		expiresAt: null,
@@ -331,9 +336,9 @@ export default defineComponent({
 		resetCreate: function () {
 			this.createShareModal = false;
 			this.loading = false;
-			this.expiresInHours = 0;
+			this.expiresInHours = 240;
 			this.password = "";
-			this.maxDownloads = 0;
+			this.maxDownloads = 100;
 			this.shareUrl = "";
 			this.shareId = "";
 			this.expiresAt = null;

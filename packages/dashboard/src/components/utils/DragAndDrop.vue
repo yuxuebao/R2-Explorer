@@ -24,7 +24,13 @@
 
 <script>
 import { useQuasar } from "quasar";
-import { ROOT_FOLDER, apiHandler, decode, sleep } from "src/appUtils";
+import {
+	MAX_UPLOAD_BYTES,
+	ROOT_FOLDER,
+	apiHandler,
+	decode,
+	sleep,
+} from "src/appUtils";
 import { useMainStore } from "stores/main-store";
 
 // Files bigger than the chunk size go through the multipart path.
@@ -175,6 +181,17 @@ export default {
 
 				for (const file of files) {
 					uploadCount += 1;
+
+					// Reject locally before spending bandwidth or R2 operations on a
+					// file the worker is guaranteed to refuse.
+					if (file.size > MAX_UPLOAD_BYTES) {
+						failedUploads.push(file.name);
+						console.error(
+							`Skipped ${file.name}: exceeds the ${MAX_UPLOAD_BYTES} byte upload limit`,
+						);
+						await sleep(200);
+						continue;
+					}
 
 					// Update notification with current file count
 					notif({
