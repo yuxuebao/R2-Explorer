@@ -37,6 +37,8 @@ Storage usage is computed by summing object sizes from `bucket.list()`, cached f
 
 A password guess no longer writes a counter object to R2. The counter lives in isolate memory, so ten wrong passwords cost ten PBKDF2 verifications and zero object operations. An isolate restart clears the counter, which only makes the limit looser.
 
+**Multipart uploads have a known per-object gap across isolates.** Each accepted part is checked against the 1 GB cap and recorded in a ledger kept in the isolate's memory; `complete` re-checks the recorded total before the object becomes visible. When `create`, `uploadPart` and `complete` all land on the same isolate this is airtight — even concurrent part uploads that slip past the per-part check are refused at completion. But the ledger is not shared across isolates: if the completing isolate holds no record, the completion check is skipped and an object larger than 1 GB can be committed. The 8 GB bucket total still applies to every part, so the damage is bounded by the bucket budget plus normal cache drift. Closing the gap fully would require shared state (a Durable Object ledger) or a post-completion size check, neither of which this budget implements.
+
 ## Dashboard alerts
 
 Application limits cannot see usage from other applications on the same account. Set an account-level alert as the final safeguard:
@@ -56,7 +58,10 @@ Expired share metadata is tiny, but leaving it forever means a share listing kee
 | Share metadata | `.r2-explorer/sharable-links/` | 30 days after creation |
 | Legacy attempt counters | `.r2-explorer/share-attempts/` | 7 days after creation |
 | Email inbox (optional) | `.r2-explorer/emails/inbox/` | 90 days after creation |
+| Incomplete multipart uploads | *(none — bucket-wide rule type)* | Abort after 7 days |
 
 In the Cloudflare dashboard, open **R2 Object Storage → your bucket → Settings → Object Lifecycle**, add a rule for each prefix and set the expiration above. A 30-day expiration matches the maximum share lifetime, so a metadata object is removed at about the same time the link stops working. It never touches the shared file itself, which lives outside these prefixes.
+
+The multipart rule is a different rule type: choose **Abort incomplete multipart uploads** rather than an object expiration. The API exposes no abort endpoint, so parts of an abandoned upload would otherwise occupy storage forever — with 1 GB objects, a single abandoned upload can leak up to 1 GB. R2 charges for uncommitted parts like any other stored data, so this rule is what turns the leak into a bounded 7-day window.
 
 Lifecycle deletion is free; doing the same cleanup from a Worker would require a `ListObjects` call plus one `DeleteObject` per stale share.
