@@ -45,11 +45,16 @@ if (!R2EXPLORER_CONFIG) {
 // assets.directory is resolved relative to the CURRENT WORKING DIRECTORY, not
 // relative to this generated wrangler.toml. The deploy step runs from
 // packages/github-action, so ../dashboard/dist/spa is packages/dashboard/dist/spa.
+//
+// `/pub` without the wildcard is the public space's listing endpoint. Leaving
+// it out sends the path to the static assets, which answer with the SPA's
+// index.html: the page then renders an empty space and every `/pub/*` request
+// looks fine on its own, so the mistake is invisible until someone uploads.
 let wranglerConfig = `
 name = "${R2EXPLORER_WORKER_NAME}"
 compatibility_date = "2024-11-06"
 main = "src/index.ts"
-assets = { directory = "../dashboard/dist/spa", binding = "ASSETS", html_handling = "auto-trailing-slash", not_found_handling = "single-page-application", run_worker_first = ["/api/*", "/share/*"] }
+assets = { directory = "../dashboard/dist/spa", binding = "ASSETS", html_handling = "auto-trailing-slash", not_found_handling = "single-page-application", run_worker_first = ["/api/*", "/share/*", "/pub", "/pub/*", "/public/*"] }
 `;
 
 if (R2EXPLORER_DOMAIN) {
