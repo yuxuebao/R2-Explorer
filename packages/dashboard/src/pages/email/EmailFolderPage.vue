@@ -160,8 +160,10 @@ export default defineComponent({
 		},
 	},
 	methods: {
+		// Objects dropped into the inbox folder by hand have no customMetadata;
+		// reading `.read` off undefined used to abort the whole table render.
 		rowClass: (prop) =>
-			prop.row.customMetadata.read === "true" ? "email-read" : "email-unread",
+			prop.row.customMetadata?.read === "true" ? "email-read" : "email-unread",
 		rowClick: function (evt, row, index) {
 			const file = row.key.replace(/^.*[\\/]/, "");
 			// const folder = row.key.replace(file, '')
@@ -285,19 +287,22 @@ export default defineComponent({
 						return !obj.key.endsWith("/"); // Remove selected folder
 					})
 					.map((obj) => {
+						// Same defensive read as rowClass: a hand-placed object has no
+						// customMetadata, and every field below used to throw on it.
+						const meta = obj.customMetadata ?? {};
+						const timestamp = Number.parseInt(meta.timestamp);
 						const date = new Date(
-							Number.parseInt(obj.customMetadata.timestamp),
+							Number.isNaN(timestamp) ? Date.now() : timestamp,
 						);
 
 						return {
 							...obj,
-							sender:
-								obj.customMetadata.from_name || obj.customMetadata.from_address,
-							subject: obj.customMetadata.subject,
-							has_attachments: obj.customMetadata.has_attachments === "true",
-							read: obj.customMetadata.read,
+							sender: meta.from_name || meta.from_address || "Unknown sender",
+							subject: meta.subject || "",
+							has_attachments: meta.has_attachments === "true",
+							read: meta.read,
 							lastModified: timeSince(date),
-							timestamp: Number.parseInt(obj.customMetadata.timestamp),
+							timestamp,
 						};
 					});
 

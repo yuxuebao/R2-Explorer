@@ -100,7 +100,7 @@
           <template v-slot:body-cell-shareUrl="props">
             <q-td :props="props">
               <div class="flex items-center">
-                <a :href="props.row.shareUrl" target="_blank" class="text-primary ellipsis" style="max-width: 200px;">
+                <a :href="props.row.shareUrl" target="_blank" rel="noopener noreferrer" class="text-primary ellipsis" style="max-width: 200px;">
                   {{ props.row.shareUrl }}
                 </a>
                 <q-btn

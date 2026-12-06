@@ -350,7 +350,9 @@ export const apiHandler = {
 			const folders = response.data.delimitedPrefixes
 				.map((obj) => ({
 					name: obj.replace(namePrefix, ""),
-					hash: encode(obj.key),
+					// `obj` is the prefix string itself, not an R2 object: `obj.key`
+					// was undefined, so every folder hashed to base64("undefined").
+					hash: encode(obj),
 					key: obj,
 					lastModified: "--",
 					timestamp: 0,
@@ -420,7 +422,8 @@ export const apiHandler = {
 				const folders = response.data.delimitedPrefixes
 					.map((obj) => ({
 						name: obj.replace(prefix, ""),
-						hash: encode(obj.key),
+						// Same trap as above: `obj` is a string prefix, not an object.
+						hash: encode(obj),
 						key: obj,
 						lastModified: "--",
 						timestamp: 0,
