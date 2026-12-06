@@ -1,6 +1,11 @@
 import { Buffer } from "node:buffer"; // For btoa
 import { createExecutionContext, env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	MAX_OBJECT_BYTES,
+	MAX_TOTAL_BYTES,
+	resetStorageQuotaCache,
+} from "../../src/foundation/quota";
 import { MAX_METADATA_EDIT_BYTES } from "../../src/modules/buckets/putMetadata";
 import { createTestApp, createTestRequest } from "./setup";
 
@@ -706,6 +711,101 @@ describe("Object Specific Endpoints", () => {
 			// An unread body would keep a handle on the object store.
 			expect(cancelBody).toHaveBeenCalledTimes(1);
 			await response.text();
+		});
+	});
+
+	describe("Storage budget on upload", () => {
+		function uploadRequest(declaredSize: number) {
+			return createTestRequest(
+				`/api/buckets/MY_TEST_BUCKET_1/upload?key=${encodeURIComponent(btoa("budget-test.bin"))}`,
+				"POST",
+				"tiny body",
+				{
+					"Content-Type": "application/octet-stream",
+					"Content-Length": String(declaredSize),
+				},
+			);
+		}
+
+		it("refuses a single object above the per-upload limit", async () => {
+			const put = vi.fn();
+			const stubBucket = {
+				head: async () => null,
+				put,
+				createMultipartUpload: async () => {
+					throw new Error("not used by this route");
+				},
+			};
+
+			const response = await app.fetch(
+				uploadRequest(MAX_OBJECT_BYTES + 1),
+				{ ...env, MY_TEST_BUCKET_1: stubBucket } as unknown as typeof env,
+				createExecutionContext(),
+			);
+
+			expect(response.status).toBe(413);
+			expect(put).not.toHaveBeenCalled();
+			await response.text();
+		});
+
+		it("refuses an upload whose size is not declared", async () => {
+			const put = vi.fn();
+			const stubBucket = {
+				head: async () => null,
+				put,
+				createMultipartUpload: async () => {
+					throw new Error("not used by this route");
+				},
+			};
+
+			// A Blob body does not get an automatic Content-Length in Workers.
+			const request = createTestRequest(
+				`/api/buckets/MY_TEST_BUCKET_1/upload?key=${encodeURIComponent(btoa("no-length.bin"))}`,
+				"POST",
+				new Blob(["content"]),
+				{ "Content-Type": "application/octet-stream" },
+			);
+			const response = await app.fetch(
+				request,
+				{ ...env, MY_TEST_BUCKET_1: stubBucket } as unknown as typeof env,
+				createExecutionContext(),
+			);
+
+			expect(response.status).toBe(411);
+			expect(put).not.toHaveBeenCalled();
+			await response.text();
+		});
+
+		it("refuses a write when the bucket is already over the total budget", async () => {
+			const put = vi.fn();
+			const stubBucket = {
+				head: async () => null,
+				put,
+				createMultipartUpload: async () => {
+					throw new Error("not used by this route");
+				},
+				list: async () => ({
+					objects: [{ key: "huge.bin", size: MAX_TOTAL_BYTES }],
+					truncated: false,
+					cursor: undefined,
+				}),
+			};
+
+			resetStorageQuotaCache();
+			try {
+				const response = await app.fetch(
+					uploadRequest(1),
+					{ ...env, MY_TEST_BUCKET_1: stubBucket } as unknown as typeof env,
+					createExecutionContext(),
+				);
+				expect(response.status).toBe(413);
+				expect(put).not.toHaveBeenCalled();
+				await response.text();
+			} finally {
+				// The cache is module-level and keyed by bucket name; leaving the
+				// stub's 8 GB total behind would poison later tests.
+				resetStorageQuotaCache();
+			}
 		});
 	});
 });

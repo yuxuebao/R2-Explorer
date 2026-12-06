@@ -1,7 +1,15 @@
 import { OpenAPIRoute } from "chanfana";
+import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { getR2Bucket } from "../../../foundation/buckets";
 import { decodeKey } from "../../../foundation/encoding";
+import {
+	MAX_OBJECT_BYTES,
+	assertStorageQuota,
+	invalidateStorageQuota,
+	multipartTotal,
+	recordMultipartPart,
+} from "../../../foundation/quota";
 import type { AppContext } from "../../../types";
 
 export class PartUpload extends OpenAPIRoute {
@@ -45,16 +53,49 @@ export class PartUpload extends OpenAPIRoute {
 
 		const key = decodeKey(data.query.key);
 
+		// Parts occupy storage until the upload completes or is aborted, so the
+		// same per-object and total checks apply to every part.
+		const declaredSize = Number(c.req.header("content-length"));
+		try {
+			// Zero is a valid empty part; only an absent or unparseable length
+			// leaves the size unchecked.
+			if (!Number.isFinite(declaredSize) || declaredSize < 0) {
+				throw new HTTPException(411, {
+					message: "Content-Length is required for uploads",
+				});
+			}
+			// Sum the parts accepted so far: a client can lie about totalSize at
+			// create time, but it cannot accumulate a 1 GB object from parts
+			// while claiming a much smaller total.
+			const accepted = multipartTotal(data.query.uploadId) ?? 0;
+			if (accepted + declaredSize > MAX_OBJECT_BYTES) {
+				throw new HTTPException(413, {
+					message: `Multipart upload exceeds the ${MAX_OBJECT_BYTES} byte object limit`,
+				});
+			}
+			await assertStorageQuota(bucket, data.params.bucket, declaredSize);
+		} catch (error) {
+			await c.req.raw.body?.cancel().catch(() => {});
+			throw error;
+		}
+
 		const multipartUpload = bucket.resumeMultipartUpload(
 			key,
 			data.query.uploadId,
 		);
 
 		try {
-			return await multipartUpload.uploadPart(
+			const result = await multipartUpload.uploadPart(
 				data.query.partNumber,
 				c.req.raw.body,
 			);
+			recordMultipartPart(
+				data.query.uploadId,
+				data.query.partNumber,
+				declaredSize,
+			);
+			invalidateStorageQuota(data.params.bucket);
+			return result;
 		} catch (error: any) {
 			// Keep R2's internals out of the response; log them for debugging.
 			console.error(

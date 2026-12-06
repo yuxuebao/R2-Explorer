@@ -8,7 +8,7 @@ import type { AppContext } from "../../types";
 /**
  * Editing metadata means writing the object again, and the only way to keep the
  * body is to read it first: the Workers binding has no "metadata only" write.
- * A 100 MB object would therefore cost 200 MB of traffic and a second write
+ * A 1 GB object would therefore cost 2 GB of traffic and a second write
  * operation for a one-line metadata change. Objects above this size are
  * refused after a `get` (whose size is already known), before the body is read.
  */

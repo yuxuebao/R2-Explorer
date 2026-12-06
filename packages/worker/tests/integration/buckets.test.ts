@@ -179,7 +179,10 @@ describe("Bucket Endpoints", () => {
 				`/api/buckets/MY_TEST_BUCKET_1/upload?key=${encodeURIComponent(base64ObjectKey)}`,
 				"POST",
 				blobBody,
-				{ "Content-Type": "application/octet-stream" },
+				{
+					"Content-Type": "application/octet-stream",
+					"Content-Length": String(blobBody.size),
+				},
 			);
 
 			const response = await app.fetch(request, env, createExecutionContext());
@@ -218,7 +221,10 @@ describe("Bucket Endpoints", () => {
 				`/api/buckets/MY_TEST_BUCKET_1/upload?key=${encodeURIComponent(base64ObjectKey)}&customMetadata=${encodeURIComponent(base64CustomMetadata)}&httpMetadata=${encodeURIComponent(base64HttpMetadata)}`,
 				"POST",
 				blobBody,
-				{ "Content-Type": "application/octet-stream" },
+				{
+					"Content-Type": "application/octet-stream",
+					"Content-Length": String(blobBody.size),
+				},
 			);
 
 			const response = await app.fetch(request, env, createExecutionContext());
@@ -261,7 +267,10 @@ describe("Bucket Endpoints", () => {
 				`/api/buckets/MY_TEST_BUCKET_1/upload?key=${encodeURIComponent(base64ObjectKey)}`,
 				"POST",
 				blobBody,
-				{ "Content-Type": "application/octet-stream" },
+				{
+					"Content-Type": "application/octet-stream",
+					"Content-Length": String(blobBody.size),
+				},
 			);
 			const response = await app.fetch(request, env, createExecutionContext());
 			expect(response.status).toBe(200);
@@ -286,7 +295,10 @@ describe("Bucket Endpoints", () => {
 				`/api/buckets/MY_TEST_BUCKET_1/upload?key=${encodeURIComponent(base64ObjectKey)}&customMetadata=${encodeURIComponent(badCustomMetadata)}`,
 				"POST",
 				blobBody,
-				{ "Content-Type": "application/octet-stream" },
+				{
+					"Content-Type": "application/octet-stream",
+					"Content-Length": String(blobBody.size),
+				},
 			);
 
 			const response = await app.fetch(request, env, createExecutionContext());
@@ -311,7 +323,10 @@ describe("Bucket Endpoints", () => {
 				`/api/buckets/MY_TEST_BUCKET_1/upload?key=${encodeURIComponent(base64ObjectKey)}&httpMetadata=${encodeURIComponent(badHttpMetadata)}`,
 				"POST",
 				blobBody,
-				{ "Content-Type": "application/octet-stream" },
+				{
+					"Content-Type": "application/octet-stream",
+					"Content-Length": String(blobBody.size),
+				},
 			);
 
 			const response = await app.fetch(request, env, createExecutionContext());
@@ -345,7 +360,10 @@ describe("Bucket Endpoints", () => {
 				`/api/buckets/NON_EXISTENT_BUCKET/upload?key=${encodeURIComponent(base64ObjectKey)}`,
 				"POST",
 				blobBody,
-				{ "Content-Type": "application/octet-stream" },
+				{
+					"Content-Type": "application/octet-stream",
+					"Content-Length": String(blobBody.size),
+				},
 			);
 			const response = await app.fetch(request, env, createExecutionContext());
 			expect(response.status).toBe(500);

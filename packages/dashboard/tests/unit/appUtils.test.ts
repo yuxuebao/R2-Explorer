@@ -1,12 +1,19 @@
-import { describe, it, expect, vi } from "vitest";
 import {
-	encode,
-	decode,
+	MAX_UPLOAD_BYTES,
 	bytesToSize,
-	sleep,
+	decode,
+	encode,
 	retryWithBackoff,
+	sleep,
 	timeSince,
 } from "src/appUtils";
+import { describe, expect, it, vi } from "vitest";
+
+describe("upload budget", () => {
+	it("keeps the single-upload ceiling at 1 GiB", () => {
+		expect(MAX_UPLOAD_BYTES).toBe(1024 * 1024 * 1024);
+	});
+});
 
 describe("encode / decode", () => {
 	it("round-trips a simple key", () => {
@@ -110,6 +117,14 @@ describe("retryWithBackoff", () => {
 		const op = vi.fn().mockResolvedValue("ok");
 		const result = await retryWithBackoff(op);
 		expect(result).toBe("ok");
+		expect(op).toHaveBeenCalledTimes(1);
+	});
+
+	it("does not retry a deterministic quota rejection", async () => {
+		const op = vi.fn().mockRejectedValue({ response: { status: 413 } });
+		await expect(retryWithBackoff(op, 5, 1, 1)).rejects.toMatchObject({
+			response: { status: 413 },
+		});
 		expect(op).toHaveBeenCalledTimes(1);
 	});
 

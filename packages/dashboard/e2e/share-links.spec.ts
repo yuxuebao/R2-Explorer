@@ -33,6 +33,14 @@ test.describe("Share links", () => {
 			timeout: 5_000,
 		});
 		await expect(page.locator("text=Expires in")).toBeVisible();
+		// New links start within the free-tier budget instead of being
+		// permanent and unlimited.
+		await expect(
+			page.locator('.q-dialog input[type="number"]').first(),
+		).toHaveValue("240");
+		await expect(
+			page.locator('.q-dialog input[type="number"]').last(),
+		).toHaveValue("100");
 	});
 
 	test("creates a share link and shows the URL", async ({ page }) => {

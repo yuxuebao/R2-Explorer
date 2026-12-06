@@ -4,14 +4,23 @@ import { z } from "zod";
 import { getR2Bucket } from "../../foundation/buckets";
 import { decodeKey } from "../../foundation/encoding";
 import { hashPassword } from "../../foundation/passwords";
+import { assertStorageQuota } from "../../foundation/quota";
 import {
 	shareMetadataKey,
 	shareSummaryMetadata,
 } from "../../foundation/shares";
 import type { AppContext, ShareMetadata } from "../../types";
 
-/** Longest lifetime a share link may be given: one year. */
-const MAX_EXPIRY_SECONDS = 31_536_000;
+/**
+ * Share budget. Links are the only unauthenticated entry point into a bucket,
+ * and every download costs an R2 read plus a metadata write. Ten days and a
+ * hundred downloads keep one link from turning into a long-running read
+ * amplifier; the maxima bound what an authenticated caller can ask for.
+ */
+export const DEFAULT_EXPIRY_SECONDS = 10 * 24 * 60 * 60; // 10 days
+export const MAX_EXPIRY_SECONDS = 30 * 24 * 60 * 60; // 30 days
+export const DEFAULT_MAX_DOWNLOADS = 100;
+export const MAX_MAX_DOWNLOADS = 1000;
 
 export class CreateShareLink extends OpenAPIRoute {
 	schema = {
@@ -33,15 +42,18 @@ export class CreateShareLink extends OpenAPIRoute {
 								.max(MAX_EXPIRY_SECONDS)
 								.optional()
 								.describe(
-									`Expiration time in seconds (at most ${MAX_EXPIRY_SECONDS}; a negative value expires the share immediately)`,
+									`Expiration time in seconds (at most ${MAX_EXPIRY_SECONDS}; 0 or omitted uses ${DEFAULT_EXPIRY_SECONDS}; a negative value expires the share immediately)`,
 								),
 							password: z.string().optional().describe("Optional password"),
 							maxDownloads: z
 								.number()
 								.int()
 								.min(0)
+								.max(MAX_MAX_DOWNLOADS)
 								.optional()
-								.describe("Maximum downloads. Omit or send 0 for no limit."),
+								.describe(
+									`Maximum downloads (at most ${MAX_MAX_DOWNLOADS}; 0 or omitted uses ${DEFAULT_MAX_DOWNLOADS}).`,
+								),
 						}),
 					},
 				},
@@ -77,6 +89,10 @@ export class CreateShareLink extends OpenAPIRoute {
 
 		const key = decodeKey(data.params.key);
 
+		// The metadata object lives in the same bucket. A bucket already over
+		// its storage budget must not gain another object, even a small one.
+		await assertStorageQuota(bucket, bucketName, 0);
+
 		// Verify the file exists
 		const fileExists = await bucket.head(key);
 		if (!fileExists) {
@@ -111,21 +127,23 @@ export class CreateShareLink extends OpenAPIRoute {
 			passwordHash = await hashPassword(data.body.password);
 		}
 
-		// Clients default `maxDownloads` to 0 and mean "no limit". Persist that as
-		// absent rather than as 0, so a stored 0 can never be read as "zero
-		// downloads allowed" later.
+		// Clients used to send 0 for "no limit". 0 now means "use the budget
+		// default": the API cannot create an unlimited download share.
 		const maxDownloads =
-			typeof data.body.maxDownloads === "number" && data.body.maxDownloads > 0
-				? Math.floor(data.body.maxDownloads)
-				: undefined;
+			data.body.maxDownloads === undefined || data.body.maxDownloads === 0
+				? DEFAULT_MAX_DOWNLOADS
+				: Math.floor(data.body.maxDownloads);
 
-		// Calculate expiration timestamp. The schema bounds the input, but the
-		// arithmetic is guarded as well: an infinite expiry would be stored as
-		// `null` and the share would never expire.
-		const expiresAt =
-			data.body.expiresIn && Number.isFinite(data.body.expiresIn)
-				? Date.now() + data.body.expiresIn * 1000
-				: undefined;
+		// Same for expiry. A negative value is still honoured as "already
+		// expired" (immediate revocation and tests), everything else is finite
+		// after schema validation.
+		const expiresIn =
+			data.body.expiresIn === undefined || data.body.expiresIn === 0
+				? DEFAULT_EXPIRY_SECONDS
+				: data.body.expiresIn;
+		const expiresAt = Number.isFinite(expiresIn)
+			? Date.now() + expiresIn * 1000
+			: undefined;
 
 		// Create share metadata
 		const shareMetadata: ShareMetadata = {
