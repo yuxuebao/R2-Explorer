@@ -1,0 +1,521 @@
+<template>
+  <q-page class="public-page">
+    <div class="q-pa-md" :class="{ 'drag-over': dragging }" @dragenter.prevent="dragging = true" @dragover.prevent @dragleave.prevent="dragging = false" @drop.prevent="onDrop">
+      <div class="flex items-center q-mb-md">
+        <q-breadcrumbs class="col">
+          <q-breadcrumbs-el label="Public" style="cursor: pointer" @click="openFolder('')" />
+          <q-breadcrumbs-el v-for="crumb in breadcrumbs" :key="crumb.path" :label="crumb.name" style="cursor: pointer" @click="openFolder(crumb.path)" />
+        </q-breadcrumbs>
+
+        <q-btn v-if="config.enabled" flat dense icon="create_new_folder" label="New folder" class="q-mr-sm" @click="newFolderDialog = true" />
+        <q-btn v-if="config.enabled" color="primary" icon="upload" label="Upload" :loading="uploading" @click="$refs.filePicker.pickFiles()" />
+      </div>
+
+      <div v-if="config.enabled && usageLabel" class="text-caption text-grey q-mb-sm">{{ usageLabel }}</div>
+
+      <q-banner v-if="!config.enabled" dense class="bg-orange-2 q-mb-md">
+        The public space is not configured on this deployment.
+      </q-banner>
+
+      <q-banner v-else-if="loadError" dense class="bg-red-2 q-mb-md">
+        {{ loadError }}
+        <template v-slot:action>
+          <q-btn flat dense label="Retry" @click="refresh" />
+        </template>
+      </q-banner>
+
+      <q-table
+        :rows="rows"
+        :columns="columns"
+        row-key="key"
+        :loading="loading"
+        :hide-pagination="true"
+        :rows-per-page-options="[0]"
+        :flat="true"
+        table-class="file-list"
+        @row-click="onRowClick"
+      >
+        <template v-slot:loading>
+          <div class="full-width q-my-lg text-center">
+            <q-spinner color="primary" size="2em" />
+          </div>
+        </template>
+
+        <template v-slot:no-data>
+          <div v-if="!loading" class="full-width q-my-lg text-center text-grey">
+            This folder is empty. Drop files here or use Upload.
+          </div>
+        </template>
+
+        <template v-slot:body-cell-name="prop">
+          <td class="flex items-center">
+            <q-icon :name="prop.row.icon" size="sm" :color="prop.row.color" class="q-mr-xs" />
+            <span class="ellipsis">{{ prop.row.name }}</span>
+          </td>
+        </template>
+
+        <template v-slot:body-cell-options="prop">
+          <td class="text-right" @click.stop>
+            <template v-if="prop.row.type === 'file'">
+              <q-btn flat dense round icon="download" aria-label="Download" @click="download(prop.row)" />
+              <q-btn flat dense round icon="drive_file_move" aria-label="Move" @click="openMove(prop.row)" />
+              <q-btn flat dense round icon="delete" aria-label="Delete" @click="confirmDelete(prop.row)" />
+            </template>
+          </td>
+        </template>
+      </q-table>
+
+      <div v-if="loadingMore" class="q-pa-md text-center">
+        <q-spinner color="primary" size="md" />
+      </div>
+      <div v-else-if="truncated" class="q-pa-md text-center">
+        <q-btn flat label="Load more" @click="loadMore" />
+      </div>
+
+      <div v-if="uploadingLabel" class="q-mt-md">
+        <q-banner dense class="bg-blue-1">
+          <q-spinner color="primary" size="sm" class="q-mr-sm" />
+          {{ uploadingLabel }}
+        </q-banner>
+      </div>
+
+      <input ref="filePicker" type="file" multiple class="hidden" @change="onPickFiles" />
+    </div>
+
+    <q-dialog v-model="keyDialog" persistent>
+      <q-card style="min-width: 320px">
+        <q-card-section>
+          <div class="text-h6">Upload key</div>
+          <div class="text-caption text-grey">Reading is open to everyone; changing files needs the key.</div>
+        </q-card-section>
+        <q-card-section class="q-pt-none">
+          <q-input v-model="keyInput" type="password" label="Key" dense outlined autofocus @keyup.enter="submitKey" />
+          <div v-if="keyError" class="text-negative text-caption q-mt-sm">{{ keyError }}</div>
+        </q-card-section>
+        <q-card-actions align="right">
+          <q-btn flat label="Cancel" v-close-popup @click="cancelKey" />
+          <q-btn color="primary" label="Continue" :disable="!keyInput" @click="submitKey" />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
+
+    <q-dialog v-model="newFolderDialog">
+      <q-card style="min-width: 320px">
+        <q-card-section class="text-h6">New folder</q-card-section>
+        <q-card-section class="q-pt-none">
+          <q-input v-model="newFolderName" label="Folder name" dense outlined autofocus @keyup.enter="createFolder" />
+        </q-card-section>
+        <q-card-actions align="right">
+          <q-btn flat label="Cancel" v-close-popup />
+          <q-btn color="primary" label="Create" :disable="!newFolderName" @click="createFolder" />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
+
+    <q-dialog v-model="moveDialog">
+      <q-card style="min-width: 380px">
+        <q-card-section class="text-h6">Move file</q-card-section>
+        <q-card-section class="q-pt-none">
+          <q-input :model-value="moveSource" label="From" dense outlined readonly class="q-mb-sm" />
+          <q-input v-model="moveDestination" label="To" dense outlined hint="Path inside the public space" @keyup.enter="submitMove" />
+        </q-card-section>
+        <q-card-actions align="right">
+          <q-btn flat label="Cancel" v-close-popup />
+          <q-btn color="primary" label="Move" :disable="!moveDestination" @click="submitMove" />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
+  </q-page>
+</template>
+
+<script>
+import { bytesToSize, timeSince } from "src/appUtils";
+import {
+	createPublicFolder,
+	deletePublicFile,
+	fetchPublicConfig,
+	listPublicObjects,
+	movePublicFile,
+	publicDownloadUrl,
+	publicErrorMessage,
+	publicStatus,
+	rememberPublicKey,
+	storedPublicKey,
+	uploadPublicFile,
+} from "src/publicUtils";
+import { defineComponent } from "vue";
+
+export default defineComponent({
+	name: "PublicFolderPage",
+	data: () => ({
+		config: {},
+		loading: false,
+		loadingMore: false,
+		truncated: false,
+		cursor: null,
+		objects: [],
+		prefixes: [],
+		usedBytes: null,
+		loadError: "",
+
+		key: storedPublicKey(),
+		keyDialog: false,
+		keyInput: "",
+		keyError: "",
+		pendingWrite: null,
+
+		newFolderDialog: false,
+		newFolderName: "",
+
+		moveDialog: false,
+		moveSource: "",
+		moveDestination: "",
+
+		uploading: false,
+		uploadingLabel: "",
+		dragging: false,
+
+		columns: [
+			{
+				name: "name",
+				label: "Name",
+				field: "name",
+				align: "left",
+				sortable: true,
+				sort: (a, b, rowA, rowB) => {
+					if (rowA.type !== rowB.type) return rowA.type === "folder" ? -1 : 1;
+					return a.localeCompare(b);
+				},
+			},
+			{ name: "uploaded", label: "Uploaded", field: "uploaded", align: "left" },
+			{
+				name: "size",
+				label: "Size",
+				field: "size",
+				align: "left",
+				sortable: true,
+				sort: (a, b, rowA, rowB) => rowA.sizeRaw - rowB.sizeRaw,
+			},
+			{ name: "options", label: "", align: "right" },
+		],
+	}),
+	computed: {
+		folder() {
+			const value = this.$route.query.folder;
+			return typeof value === "string" ? value.replace(/^\/+/, "") : "";
+		},
+		breadcrumbs() {
+			const segments = this.folder.split("/").filter(Boolean);
+			return segments.map((segment, index) => ({
+				name: segment,
+				path: `${segments.slice(0, index + 1).join("/")}/`,
+			}));
+		},
+		rows() {
+			const folders = this.prefixes
+				.filter((prefix) => !this.folder || prefix !== this.folder)
+				.map((prefix) => ({
+					key: prefix,
+					name: prefix.replace(this.folder, "").replace(/\/$/, ""),
+					type: "folder",
+					icon: "folder",
+					color: "orange",
+					uploaded: "--",
+					size: "--",
+					sizeRaw: 0,
+				}));
+
+			const files = this.objects
+				.filter((object) => !object.key.endsWith("/"))
+				.map((object) => {
+					const date = new Date(object.uploaded);
+					return {
+						key: object.key,
+						name: object.key.replace(this.folder, ""),
+						type: "file",
+						icon: "article",
+						color: "grey",
+						uploaded: Number.isNaN(date.getTime()) ? "--" : timeSince(date),
+						size: bytesToSize(object.size),
+						sizeRaw: object.size,
+					};
+				});
+
+			return [...folders, ...files];
+		},
+		usageLabel() {
+			const limit = bytesToSize(this.config.limitBytes ?? 0);
+			if (this.usedBytes === null || this.usedBytes === undefined) {
+				return `${limit} available in total`;
+			}
+			return `${bytesToSize(this.usedBytes)} of ${limit} used`;
+		},
+	},
+	watch: {
+		folder() {
+			this.refresh();
+		},
+	},
+	async created() {
+		await this.loadConfig();
+		await this.refresh();
+	},
+	methods: {
+		async loadConfig() {
+			try {
+				this.config = await fetchPublicConfig();
+			} catch (error) {
+				this.loadError = publicErrorMessage(error);
+				this.config = { enabled: false };
+			}
+		},
+		async refresh() {
+			this.loading = true;
+			this.objects = [];
+			this.prefixes = [];
+			this.cursor = null;
+			this.truncated = false;
+			this.loadError = "";
+			try {
+				await this.fetchPage();
+			} catch (error) {
+				this.loadError = publicErrorMessage(error);
+			} finally {
+				this.loading = false;
+			}
+		},
+		async fetchPage() {
+			const page = await listPublicObjects(this.folder, this.cursor);
+			this.objects = this.cursor
+				? [...this.objects, ...page.objects]
+				: page.objects;
+			this.prefixes = page.prefixes ?? [];
+			this.cursor = page.cursor;
+			this.truncated = Boolean(page.truncated);
+			this.usedBytes = page.usage?.used ?? null;
+			if (page.usage?.limit) this.config.limitBytes = page.usage.limit;
+		},
+		async loadMore() {
+			if (this.loadingMore || !this.truncated) return;
+			this.loadingMore = true;
+			try {
+				await this.fetchPage();
+			} catch (error) {
+				this.loadError = publicErrorMessage(error);
+			} finally {
+				this.loadingMore = false;
+			}
+		},
+		openFolder(path) {
+			this.$router.push({
+				path: "/public",
+				query: path ? { folder: path } : {},
+			});
+		},
+		onRowClick(evt, row) {
+			if (row.type === "folder") this.openFolder(row.key);
+		},
+		download(row) {
+			window.location.href = publicDownloadUrl(row.key);
+		},
+		notifyError(error) {
+			this.$q.notify({
+				type: "negative",
+				message: publicErrorMessage(error),
+				timeout: 8000,
+			});
+		},
+		/** Run a write, asking for the upload key first when there is none. */
+		async runWrite(action) {
+			if (!this.key) {
+				this.pendingWrite = action;
+				this.keyInput = "";
+				this.keyError = "";
+				this.keyDialog = true;
+				return;
+			}
+			try {
+				await action();
+			} catch (error) {
+				if (publicStatus(error) === 401) {
+					rememberPublicKey("");
+					this.key = "";
+					this.pendingWrite = action;
+					this.keyInput = "";
+					this.keyError = "That key was rejected.";
+					this.keyDialog = true;
+					return;
+				}
+				this.notifyError(error);
+			}
+		},
+		async submitKey() {
+			this.key = this.keyInput;
+			rememberPublicKey(this.key);
+			const action = this.pendingWrite;
+			this.pendingWrite = null;
+			this.keyDialog = false;
+			if (action) await this.runWrite(action);
+		},
+		cancelKey() {
+			this.pendingWrite = null;
+			this.keyError = "";
+			this.keyInput = "";
+		},
+		async onPickFiles(event) {
+			const files = Array.from(event.target.files ?? []);
+			event.target.value = "";
+			await this.uploadFiles(files);
+		},
+		async onDrop(event) {
+			this.dragging = false;
+			await this.uploadFiles(Array.from(event.dataTransfer?.files ?? []));
+		},
+		async uploadFiles(files) {
+			if (!files.length) return;
+			const valid = files.filter((file) => !file.name.includes("/"));
+			if (valid.length !== files.length) {
+				this.$q.notify({
+					type: "warning",
+					message: "A file name cannot contain /",
+				});
+			}
+			if (!valid.length) return;
+
+			await this.runWrite(async () => {
+				this.uploading = true;
+				let done = 0;
+				try {
+					for (const file of valid) {
+						if (
+							this.config.maxUploadBytes &&
+							file.size > this.config.maxUploadBytes
+						) {
+							this.$q.notify({
+								type: "negative",
+								message: `${file.name} is larger than the per-file limit`,
+							});
+							continue;
+						}
+						this.uploadingLabel = `Uploading ${file.name} (${done + 1} of ${valid.length})`;
+						try {
+							await uploadPublicFile(
+								file,
+								`${this.folder}${file.name}`,
+								this.key,
+							);
+							done++;
+						} catch (error) {
+							// A rejected key has to reach `runWrite`, which reopens the
+							// key dialog; swallowing it here leaves the visitor with a
+							// generic failure notice and no way forward.
+							if (publicStatus(error) === 401) throw error;
+							this.notifyError(error);
+						}
+					}
+				} finally {
+					this.uploading = false;
+					this.uploadingLabel = "";
+				}
+				if (done > 0) {
+					this.$q.notify({
+						type: "positive",
+						message: `${done} file${done === 1 ? "" : "s"} uploaded`,
+					});
+					await this.refresh();
+					await this.loadConfig();
+				}
+			});
+		},
+		createFolder() {
+			const name = this.newFolderName.trim().replace(/^\/+|\/+$/g, "");
+			if (!name || name.includes("/")) {
+				this.$q.notify({
+					type: "warning",
+					message: "A folder name cannot be empty or contain /",
+				});
+				return;
+			}
+			this.newFolderDialog = false;
+			this.newFolderName = "";
+			this.runWrite(async () => {
+				await createPublicFolder(`${this.folder}${name}`, this.key);
+				await this.refresh();
+			});
+		},
+		openMove(row) {
+			this.moveSource = row.key;
+			const withoutFolder = row.key.slice(this.folder.length);
+			this.moveDestination = `${this.folder}${withoutFolder}`;
+			this.moveDialog = true;
+		},
+		submitMove() {
+			const destination = this.moveDestination.trim().replace(/^\/+/, "");
+			if (!destination || destination.endsWith("/")) {
+				this.$q.notify({ type: "warning", message: "Enter a file path" });
+				return;
+			}
+			this.moveDialog = false;
+			this.runWrite(async () => {
+				await movePublicFile(this.moveSource, destination, this.key);
+				this.$q.notify({ type: "positive", message: "File moved" });
+				await this.refresh();
+			});
+		},
+		confirmDelete(row) {
+			this.$q
+				.dialog({
+					title: "Delete file",
+					message: `Delete "${row.name}" permanently? There is no undo.`,
+					cancel: true,
+					ok: { color: "negative", label: "Delete" },
+				})
+				.onOk(() => {
+					this.runWrite(async () => {
+						await deletePublicFile(row.key, this.key);
+						this.$q.notify({ type: "positive", message: "File deleted" });
+						await this.refresh();
+					});
+				});
+		},
+	},
+});
+</script>
+
+<style scoped>
+.public-page {
+  min-height: 100vh;
+}
+
+.drag-over {
+  outline: 2px dashed var(--q-primary);
+  outline-offset: -8px;
+}
+
+.file-list table,
+.file-list tbody,
+.file-list thead {
+  width: 100%;
+  display: block;
+}
+
+.file-list td:first-of-type,
+.file-list th:first-of-type {
+  overflow-x: hidden;
+  white-space: nowrap;
+  flex-grow: 1;
+  text-overflow: ellipsis;
+}
+
+.file-list tr {
+  display: flex;
+  width: 100%;
+  justify-content: center;
+}
+
+.ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+</style>

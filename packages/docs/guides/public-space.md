@@ -13,6 +13,10 @@ The feature is **off until you bind a bucket**. Without the binding every
 `/pub` request answers `503` and `/public/config` reports `{"enabled": false}`,
 so single-bucket deployments are unaffected.
 
+Visitors use it at `/public`, a page with no login: browse folders, download,
+upload with the key, create a folder, rename and delete. The dashboard itself
+is unchanged and still requires its own credentials.
+
 ## Setup
 
 1. Create the bucket:

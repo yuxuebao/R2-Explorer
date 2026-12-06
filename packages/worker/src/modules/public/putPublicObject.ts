@@ -50,6 +50,7 @@ export async function putPublicObject(c: AppContext) {
 	const binding = publicBucketBinding(c.get("config"));
 	const settings = await getPublicSettings(c);
 
+	let writeStarted = false;
 	try {
 		await requireUploadKey(c, settings);
 
@@ -114,6 +115,9 @@ export async function putPublicObject(c: AppContext) {
 			},
 		);
 
+		// From here the body is handed to R2; a failure part-way through leaves
+		// the stream open, and only then is cancelling it the right cleanup.
+		writeStarted = true;
 		const result = await bucket.put(key, c.req.raw.body, {
 			httpMetadata: {
 				contentType: "application/octet-stream",
@@ -134,8 +138,11 @@ export async function putPublicObject(c: AppContext) {
 			size: result.size,
 		});
 	} catch (error) {
-		// An unread body keeps a handle on the object store.
-		await c.req.raw.body?.cancel().catch(() => {});
+		// Cancelling an untouched body upsets the local proxy: a rejected
+		// upload (wrong key, oversized, no room) never reads it, and the
+		// runtime discards it with the response. Only a failure after the
+		// hand-off to R2 needs an explicit cancel.
+		if (writeStarted) await c.req.raw.body?.cancel().catch(() => {});
 		throw error;
 	}
 }

@@ -1,0 +1,130 @@
+import { Buffer } from "node:buffer";
+import { type APIRequestContext, expect, test } from "@playwright/test";
+
+// Wrangler listens on 127.0.0.1 only; `localhost` resolves to ::1 first on
+// this machine, where the connection is refused (EACCES).
+const BASE = "http://127.0.0.1:8787";
+const KEY = "share";
+
+async function clearSpace(request: APIRequestContext) {
+	const listing = await request.get(`${BASE}/pub`);
+	if (!listing.ok()) return;
+	const body = (await listing.json()) as { objects: Array<{ key: string }> };
+	for (const object of body.objects) {
+		const path = object.key
+			.split("/")
+			.map((segment) => encodeURIComponent(segment))
+			.join("/");
+		await request.delete(`${BASE}/pub/${path}`, {
+			headers: { "X-Upload-Key": KEY },
+		});
+	}
+}
+
+async function seedFile(
+	request: APIRequestContext,
+	path: string,
+	body: string,
+) {
+	const response = await request.put(`${BASE}/pub/${path}`, {
+		data: body,
+		headers: {
+			"X-Upload-Key": KEY,
+			"Content-Type": "application/octet-stream",
+		},
+	});
+	if (!response.ok()) {
+		throw new Error(
+			`seed failed: ${response.status()} ${await response.text()}`,
+		);
+	}
+}
+
+test.describe("public space", () => {
+	test.beforeEach(async ({ request }) => {
+		await clearSpace(request);
+	});
+
+	test("opens for visitors without a login redirect", async ({ page }) => {
+		await page.goto("/public");
+
+		await expect(page.getByText("Public files")).toBeVisible();
+		await expect(page).not.toHaveURL(/\/auth\/login/);
+		await expect(page.getByRole("button", { name: "Upload" })).toBeVisible();
+	});
+
+	test("uploads a file after the upload key is entered", async ({ page }) => {
+		await page.goto("/public");
+
+		await page.locator("input[type=file]").setInputFiles({
+			name: "hello.txt",
+			mimeType: "text/plain",
+			buffer: Buffer.from("hello"),
+		});
+
+		const dialog = page.locator(".q-dialog");
+		await expect(dialog).toBeVisible();
+		await dialog.locator("input[type=password]").fill(KEY);
+		await dialog.getByRole("button", { name: "Continue" }).click();
+
+		await expect(page.getByText("hello.txt")).toBeVisible({ timeout: 10000 });
+	});
+
+	test("rejects a wrong upload key and keeps the file out", async ({
+		page,
+	}) => {
+		await page.goto("/public");
+
+		await page.locator("input[type=file]").setInputFiles({
+			name: "rejected.txt",
+			mimeType: "text/plain",
+			buffer: Buffer.from("nope"),
+		});
+
+		const dialog = page.locator(".q-dialog");
+		await dialog.locator("input[type=password]").fill("wrong-key");
+		await dialog.getByRole("button", { name: "Continue" }).click();
+
+		await expect(dialog.getByText("That key was rejected.")).toBeVisible();
+		await expect(page.getByText("rejected.txt")).toHaveCount(0);
+	});
+
+	test("moves and deletes a file", async ({ page, request }) => {
+		await seedFile(request, "before.txt", "content");
+		// The seed used the API directly, so tell the page the key up front
+		// instead of walking through the dialog in every write test.
+		await page.addInitScript((key) => {
+			window.localStorage.setItem("r2-explorer-public-key", key);
+		}, KEY);
+		await page.goto("/public");
+
+		const row = page.locator("tbody tr", { hasText: "before.txt" });
+		await expect(row).toBeVisible();
+		await row.locator('button[aria-label="Move"]').click();
+
+		const moveDialog = page.locator(".q-dialog");
+		await moveDialog.getByLabel("To").fill("after.txt");
+		await moveDialog.getByRole("button", { name: "Move" }).click();
+
+		await expect(page.getByText("after.txt")).toBeVisible();
+		await expect(page.getByText("before.txt")).toHaveCount(0);
+
+		const movedRow = page.locator("tbody tr", { hasText: "after.txt" });
+		await movedRow.locator('button[aria-label="Delete"]').click();
+		await page
+			.locator(".q-dialog")
+			.getByRole("button", { name: "Delete" })
+			.click();
+
+		await expect(page.getByText("after.txt")).toHaveCount(0);
+	});
+
+	test("downloads a file with the space path", async ({ request }) => {
+		await seedFile(request, "download.txt", "downloaded");
+
+		const response = await request.get(`${BASE}/pub/download.txt`);
+		expect(response.status()).toBe(200);
+		expect(await response.text()).toBe("downloaded");
+		expect(response.headers()["content-disposition"]).toContain("attachment");
+	});
+});

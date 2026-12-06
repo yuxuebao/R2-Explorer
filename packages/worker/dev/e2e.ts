@@ -6,6 +6,7 @@ export default {
 			readonly: false,
 			cors: true,
 			showHiddenFiles: true,
+			publicSpace: { bucket: "PUBLIC_BUCKET" },
 		}).fetch(request, env, context);
 	},
 };

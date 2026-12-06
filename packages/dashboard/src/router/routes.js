@@ -16,6 +16,19 @@ const routes = [
 		],
 	},
 	{
+		// The anonymous space. It has its own layout: no bucket drawer, no
+		// account controls, and no session to check.
+		path: "/public",
+		component: () => import("layouts/PublicLayout.vue"),
+		children: [
+			{
+				path: "",
+				name: "public-space",
+				component: () => import("pages/public/PublicFolderPage.vue"),
+			},
+		],
+	},
+	{
 		path: "/",
 		component: MainLayout,
 		children: [
