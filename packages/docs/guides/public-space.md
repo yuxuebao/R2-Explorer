@@ -1,0 +1,188 @@
+---
+title: Public Space
+---
+
+# Public Space
+
+An optional second bucket where visitors can download files without logging in,
+and upload or delete them with a shared upload key. It is meant for handing a
+few files to people who do not have an account — not for hosting a public file
+service.
+
+The feature is **off until you bind a bucket**. Without the binding every
+`/pub` request answers `503` and `/public/config` reports `{"enabled": false}`,
+so single-bucket deployments are unaffected.
+
+## Setup
+
+1. Create the bucket:
+
+   ```bash
+   wrangler r2 bucket create my-public-bucket
+   ```
+
+2. Bind it in `wrangler.toml`:
+
+   ```toml
+   [[r2_buckets]]
+   binding = "PUBLIC_BUCKET"
+   bucket_name = "my-public-bucket"
+   ```
+
+3. Make sure `/pub/*` and `/public/*` reach the Worker rather than the static
+   assets. If your `assets` line sets `run_worker_first`, include both:
+
+   ```toml
+   assets = { directory = "...", binding = "ASSETS", run_worker_first = ["/api/*", "/share/*", "/pub/*", "/public/*"] }
+   ```
+
+   Without this, a request for `/pub/report.pdf` is answered with the dashboard's
+   `index.html` and the space looks broken.
+
+4. Deploy and change the upload key from the dashboard settings before sharing
+   the address.
+
+The binding name is configurable, for deployments that already use a different
+convention:
+
+```js
+export default {
+  async fetch(request, env, ctx) {
+    return R2Explorer({
+      publicSpace: { bucket: "MY_PUBLIC_BUCKET" },
+    }).fetch(request, env, ctx);
+  },
+};
+```
+
+## How it is laid out
+
+```
+my-public-bucket/
+├── share/                       ← the only visible area
+│   ├── report.pdf
+│   └── notes/
+│       └── meeting.md
+└── .r2-explorer/
+    └── public-space.json        ← settings and password hash
+```
+
+Everything the visitor can see lives under `share/`. The bookkeeping object sits
+outside that prefix: it is not counted against the space's size limit, and the
+`/pub/*` routes refuse any path that could reach it.
+
+## Endpoints
+
+| Method | Path | Credentials | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/pub` | none | List a folder. `prefix`, `delimiter` (default `/`), `cursor`, `limit` |
+| `GET` | `/pub/<path>` | none | Download one file |
+| `PUT` | `/pub/<path>` | `X-Upload-Key` | Upload one file, or create a folder with a trailing `/` |
+| `DELETE` | `/pub/<path>` | `X-Upload-Key` | Delete one file |
+| `GET` | `/public/config` | none | Whether the space is available, the file limit, and remaining room |
+| `GET`/`POST` | `/api/public/settings` | dashboard auth | Read or change the settings |
+
+Downloads are served as `application/octet-stream` with `Content-Disposition:
+attachment`, `Content-Security-Policy: sandbox` and `X-Content-Type-Options:
+nosniff`. A page uploaded here can never render as a page on your domain, which
+is the difference between a file space and free hosting for phishing.
+
+Uploads of `.html`, `.htm`, `.xhtml`, `.shtml`, `.svg`, `.js`, `.mjs` and `.jsx`
+are refused outright.
+
+Paths are validated before anything is read: no leading `/`, no `.`/`..`
+segments, no hidden `.` segments, no backslashes, no control characters, at most
+128 characters per segment. R2 is a flat namespace, so `..` cannot escape
+anything — but it would create an object that the size accounting counts and the
+dashboard never shows.
+
+## Limits
+
+| Limit | Default | Editable |
+| --- | --- | --- |
+| Space size (the `share/` prefix) | 1 GB | yes, 1 MB – 1 GB |
+| Writes per address per day (list + upload + delete) | 200 | yes |
+| Requests per address per day (all `/pub/*` and `/public/*`) | 200 | yes |
+| Upload bytes per address per day | 200 MB | yes |
+| Single file | 95 MB | no |
+| Upload key | `share` | yes |
+
+### Why 95 MB and not 100 MB
+
+Workers rejects a request body above 100 MB, headers included. 100 MB could
+never arrive; 95 MB leaves the platform boundary room and needs no multipart
+handling.
+
+### Why 1 GB and not 8 GB
+
+The private bucket keeps 8 GB of the 10 GB account allowance. A 1 GB public
+space leaves roughly 1 GB for R2's rounding and for the drift described below.
+Growing it past that puts the account into paid territory.
+
+### Counting is per isolate
+
+The per-address counters live in the Worker isolate's memory, so several
+isolates serve the same address independently and the effective ceiling is the
+configured value times the isolate count. A [Cloudflare WAF rate
+limit](./free-tier-budget.md#edge-rate-limiting-waf) in front of the Worker is
+the cross-isolate control; this layer keeps ordinary abuse cheap to reject.
+
+### The size limit is soft
+
+A single request checks the space and then writes. Two concurrent uploads can
+both pass the check, and an isolate that has not re-listed for five minutes can
+act on a stale total, so the space can briefly exceed 1 GB by the size of a few
+uploads. An upload that finds the space full receives `507` and writes nothing.
+
+## Upload key
+
+The default key is `share`. It is a well-known value on purpose — the space
+works out of the box — and the dashboard warns until it is changed.
+
+- Only a PBKDF2 hash is stored, in `my-public-bucket/.r2-explorer/public-space.json`.
+- Verification is constant-time.
+- Ten wrong keys per address per ten minutes, then `429` without touching the
+  hash function.
+- The key protects writing only. **Reading is public by design**: anyone with a
+  path can download.
+- A leaked key can delete any file in the space. Delete takes one key per
+  request and spends the address's write allowance, so a leak cannot empty the
+  space in a single call — clearing it is an authenticated dashboard action.
+- Rotate it from the dashboard. Setting a new value takes effect immediately;
+  clearing the field restores the shipped default.
+
+Pass the key in a header, not in the URL:
+
+```bash
+curl -X PUT "https://example.com/pub/report.pdf" \
+  -H "X-Upload-Key: $PUBLIC_KEY" \
+  --data-binary @report.pdf
+```
+
+## Expiry
+
+R2 lifecycle rules are the only way to expire objects, and they are configured
+in the Cloudflare dashboard or with `wrangler r2 bucket lifecycle`. The binding
+offers no API for them, so this is a one-time manual step:
+
+```bash
+wrangler r2 bucket lifecycle add my-public-bucket --name expire-public --prefix share/ --expire-days 30
+```
+
+Two consequences worth knowing:
+
+- A space nobody curates fills up and then answers `507` until the oldest files
+  expire — up to 30 days. Watch the remaining room shown in the dashboard.
+- A folder marker is a zero-byte object under the same prefix, so empty folders
+  disappear after 30 days. Files inside them are unaffected.
+
+## What this feature does not do
+
+- No virus scanning, content moderation or abuse reporting. Anything uploaded is
+  served as-is.
+- No soft delete: a deleted file is gone.
+- No automatic eviction when the space is full.
+- No online editing here; the editor is limited to text and Markdown files of
+  2 MB or less.
+- The complete list of files is visible to anyone. A single listing returns all
+  of them, so the write allowance limits polling, not enumeration.

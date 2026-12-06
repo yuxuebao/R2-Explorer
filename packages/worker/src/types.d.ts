@@ -10,6 +10,24 @@ export type BucketConfig = {
 	publicUrl?: string;
 };
 
+/**
+ * Anonymous file space, served under `/pub/*`.
+ *
+ * `bucket` is a binding name, not a bucket name: the binding must exist in the
+ * deployment's wrangler config. Without it the feature reports itself disabled
+ * rather than failing every request, so single-bucket deployments keep working.
+ *
+ * The numeric fields are defaults only. An administrator can override them at
+ * runtime from the dashboard, which stores the values in the public bucket.
+ */
+export type PublicSpaceConfig = {
+	bucket?: string;
+	maxBytes?: number;
+	writeLimitPerDay?: number;
+	requestLimitPerDay?: number;
+	uploadBytesPerDay?: number;
+};
+
 export type R2ExplorerConfig = {
 	readonly?: boolean;
 	cors?: boolean;
@@ -28,6 +46,7 @@ export type R2ExplorerConfig = {
 	showHiddenFiles?: boolean;
 	basicAuth?: BasicAuth | BasicAuth[];
 	buckets?: Record<string, BucketConfig>;
+	publicSpace?: PublicSpaceConfig;
 };
 
 export type ShareMetadata = {

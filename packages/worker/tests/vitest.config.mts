@@ -21,6 +21,9 @@ export default defineWorkersConfig({
 					r2Buckets: {
 						MY_TEST_BUCKET_1: { id: "MY_TEST_BUCKET_1" },
 						MY_TEST_BUCKET_2: { id: "MY_TEST_BUCKET_2" },
+						// Bound only when a test enables the public space, so the
+						// disabled-feature path is the default state under test.
+						MY_TEST_PUBLIC_BUCKET: { id: "MY_TEST_PUBLIC_BUCKET" },
 					},
 					bindings: {
 						NON_R2_BINDING: { type: "var", value: "some_value" }, // For testing non-bucket bindings

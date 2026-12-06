@@ -37,11 +37,23 @@ export const MULTIPART_BUDGET_TTL_MS = 24 * 60 * 60 * 1000;
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const usageCache = new Map<string, { bytes: number; at: number }>();
 
+/**
+ * A quota can be scoped to a prefix inside a bucket: the public space caps
+ * `share/` at 1 GB while the bucket itself stays under the account budget.
+ * The cache is keyed per scope so a prefix total never shadows the bucket
+ * total (adjusting one must not move the other).
+ */
+function scopeKey(bucketName: string, prefix?: string): string {
+	return prefix ? `${bucketName}#${prefix}` : bucketName;
+}
+
 async function totalBytes(
 	bucket: R2Bucket,
 	bucketName: string,
+	prefix?: string,
 ): Promise<number> {
-	const cached = usageCache.get(bucketName);
+	const key = scopeKey(bucketName, prefix);
+	const cached = usageCache.get(key);
 	if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
 		return cached.bytes;
 	}
@@ -49,12 +61,12 @@ async function totalBytes(
 	let bytes = 0;
 	let cursor: string | undefined;
 	do {
-		const listed = await bucket.list({ limit: 1000, cursor });
+		const listed = await bucket.list({ limit: 1000, cursor, prefix });
 		for (const object of listed.objects) bytes += object.size;
 		cursor = listed.truncated ? listed.cursor : undefined;
 	} while (cursor);
 
-	usageCache.set(bucketName, { bytes, at: Date.now() });
+	usageCache.set(key, { bytes, at: Date.now() });
 	return bytes;
 }
 
@@ -62,19 +74,36 @@ async function totalBytes(
  * Reject a write that would exceed either the per-object or total budget.
  * Callers cancel the request body before propagating a rejection so the
  * stream does not hold an object-store handle open.
+ *
+ * `options` narrows the check to a prefix and to a smaller budget; the public
+ * space uses it to cap `share/` at 1 GB independently of the bucket, and to
+ * answer 507 when that space is full so a visitor can tell "full" from
+ * "your file is too large" (413).
  */
 export async function assertStorageQuota(
 	bucket: R2Bucket,
 	bucketName: string,
 	extraBytes: number,
+	options?: {
+		prefix?: string;
+		maxBytes?: number;
+		maxObjectBytes?: number;
+		/** 507 marks "the space is full"; 413 stays "your object is too big". */
+		overQuotaStatus?: 413 | 507;
+	},
 ): Promise<void> {
+	const maxObjectBytes = options?.maxObjectBytes ?? MAX_OBJECT_BYTES;
+	const maxBytes = options?.maxBytes ?? MAX_TOTAL_BYTES;
+	const overQuotaStatus = options?.overQuotaStatus ?? 413;
+	const label = options?.prefix ? "Public space" : "Bucket";
+
 	if (!Number.isFinite(extraBytes) || extraBytes < 0) {
 		throw new HTTPException(400, { message: "Invalid object size" });
 	}
 
-	if (extraBytes > MAX_OBJECT_BYTES) {
+	if (extraBytes > maxObjectBytes) {
 		throw new HTTPException(413, {
-			message: `Object exceeds the ${MAX_OBJECT_BYTES} byte upload limit`,
+			message: `Object exceeds the ${maxObjectBytes} byte upload limit`,
 		});
 	}
 
@@ -86,10 +115,10 @@ export async function assertStorageQuota(
 		return;
 	}
 
-	const used = await totalBytes(bucket, bucketName);
-	if (used + extraBytes > MAX_TOTAL_BYTES) {
-		throw new HTTPException(413, {
-			message: `Bucket storage quota exceeded (${used} bytes used, ${MAX_TOTAL_BYTES} byte limit)`,
+	const used = await totalBytes(bucket, bucketName, options?.prefix);
+	if (used + extraBytes > maxBytes) {
+		throw new HTTPException(overQuotaStatus, {
+			message: `${label} storage quota exceeded (${used} bytes used, ${maxBytes} byte limit)`,
 		});
 	}
 }
@@ -175,9 +204,12 @@ export function resetMultipartBudgets(): void {
 	multipartBudgets.clear();
 }
 
-/** Cached total for a bucket, or undefined when this isolate has none. */
-export function cachedStorageUsage(bucketName: string): number | undefined {
-	return usageCache.get(bucketName)?.bytes;
+/** Cached total for a bucket (or a prefix inside it), or undefined. */
+export function cachedStorageUsage(
+	bucketName: string,
+	prefix?: string,
+): number | undefined {
+	return usageCache.get(scopeKey(bucketName, prefix))?.bytes;
 }
 
 /**
@@ -191,11 +223,13 @@ export function cachedStorageUsage(bucketName: string): number | undefined {
 export function adjustStorageUsage(
 	bucketName: string,
 	deltaBytes: number,
+	prefix?: string,
 ): void {
-	const cached = usageCache.get(bucketName);
+	const key = scopeKey(bucketName, prefix);
+	const cached = usageCache.get(key);
 	if (!cached || !Number.isFinite(deltaBytes)) return;
 
-	usageCache.set(bucketName, {
+	usageCache.set(key, {
 		bytes: Math.max(0, cached.bytes + deltaBytes),
 		at: cached.at,
 	});

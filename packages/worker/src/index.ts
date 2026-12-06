@@ -31,7 +31,16 @@ import { PutObject } from "./modules/buckets/putObject";
 import { dashboardIndex, dashboardRedirect } from "./modules/dashboard";
 import { receiveEmail } from "./modules/emails/receiveEmail";
 import { SendEmail } from "./modules/emails/sendEmail";
+import { deletePublicObject } from "./modules/public/deletePublicObject";
+import { getPublicObject } from "./modules/public/getPublicObject";
+import { listPublicObjects } from "./modules/public/listPublic";
+import {
+	GetPublicSpaceSettings,
+	UpdatePublicSpaceSettings,
+} from "./modules/public/publicSettings";
+import { putPublicObject } from "./modules/public/putPublicObject";
 import { GetInfo } from "./modules/server/getInfo";
+import { getPublicConfig } from "./modules/server/getPublicConfig";
 import type {
 	AppContext,
 	AppEnv,
@@ -82,9 +91,19 @@ export function R2Explorer(config?: R2ExplorerConfig) {
 	// quota, PBKDF2 CPU, or object operations.
 	app.use("/api/*", requestRateLimit);
 	app.use("/share/*", requestRateLimit);
+	// `/pub` without a slash is the listing endpoint, and Hono's `/*` pattern
+	// does not cover the bare path.
+	app.use("/pub", requestRateLimit);
+	app.use("/pub/*", requestRateLimit);
+	app.use("/public/*", requestRateLimit);
 
 	if (config.readonly === true) {
 		app.use("/api/*", readOnlyMiddleware);
+		// Read-only means the whole instance, not just the authenticated half:
+		// leaving anonymous uploads open while the dashboard is locked would
+		// surprise anyone who turned the switch on to stop changes.
+		app.use("/pub", readOnlyMiddleware);
+		app.use("/pub/*", readOnlyMiddleware);
 	}
 
 	if (config.cfAccessTeamName) {
@@ -166,8 +185,20 @@ export function R2Explorer(config?: R2ExplorerConfig) {
 
 	openapi.post("/api/emails/send", SendEmail);
 
+	openapi.get("/api/public/settings", GetPublicSpaceSettings);
+	openapi.post("/api/public/settings", UpdatePublicSpaceSettings);
+
 	// Public share access (no authentication required)
 	openapi.get("/share/:shareId", GetShareLink);
+
+	// Anonymous space. Registered as plain routes: their key is the wildcard
+	// remainder of the path, which the document generator cannot express, and
+	// their contract is documented in guides/public-space.md instead.
+	app.get("/public/config", getPublicConfig);
+	app.get("/pub", listPublicObjects);
+	app.on(["GET", "HEAD"], "/pub/*", getPublicObject);
+	app.put("/pub/*", putPublicObject);
+	app.delete("/pub/*", deletePublicObject);
 
 	openapi.get("/", dashboardIndex);
 	openapi.get("*", dashboardRedirect);

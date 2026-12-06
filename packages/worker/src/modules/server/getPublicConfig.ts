@@ -1,0 +1,43 @@
+import {
+	MAX_PUBLIC_OBJECT_BYTES,
+	PUBLIC_PREFIX,
+	getPublicBucket,
+	getPublicSettings,
+	publicBucketBinding,
+} from "../../foundation/publicSpace";
+import { cachedStorageUsage } from "../../foundation/quota";
+import type { AppContext } from "../../types";
+
+/**
+ * The little an anonymous visitor needs before using the space.
+ *
+ * Deliberately not the authenticated `/api/server/config`: that response lists
+ * every bucket binding and carries the full configuration, which is nothing a
+ * visitor should see. This one answers only "is the space available, how big
+ * may one file be, how much room is left, and is editing offered".
+ *
+ * `usedBytes` is null when this isolate has no cached total. Computing one here
+ * would cost a full listing on an unauthenticated endpoint, which is exactly the
+ * amplification this whole area is trying to avoid.
+ */
+export async function getPublicConfig(c: AppContext) {
+	const config = c.get("config");
+	const bucket = getPublicBucket(c.env, config);
+
+	if (!bucket) {
+		return Response.json({ enabled: false });
+	}
+
+	const settings = await getPublicSettings(c);
+	const used = cachedStorageUsage(publicBucketBinding(config), PUBLIC_PREFIX);
+
+	return Response.json({
+		enabled: true,
+		limitBytes: settings.maxBytes,
+		usedBytes: used ?? null,
+		maxUploadBytes: MAX_PUBLIC_OBJECT_BYTES,
+		uploadBytesPerDay: settings.uploadBytesPerDay,
+		notesEnabled: config.apps?.notes?.enabled !== false,
+		hasCustomPassword: settings.passwordHash !== null,
+	});
+}

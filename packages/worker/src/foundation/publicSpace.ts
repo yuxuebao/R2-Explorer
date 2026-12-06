@@ -1,0 +1,570 @@
+/**
+ * Anonymous file space.
+ *
+ * A second bucket, exposed under `/pub/*` without authentication, where
+ * visitors with the upload key may add and remove files and anyone may read
+ * them. Everything here is the policy layer: where the space lives, how big it
+ * may get, how often an address may act, what a key may look like, and what
+ * must never be served.
+ *
+ * Deliberate limits, all of them consequences of running on the free tier:
+ *
+ * - The area is a prefix, `share/`, inside its own bucket. Config, password
+ *   hash and future bookkeeping live beside it under `.r2-explorer/`, outside
+ *   the prefix, so they are neither counted against the area nor reachable
+ *   through `/pub/*`.
+ * - A single object is capped at 95 MB, not 100 MB: Workers caps a request
+ *   body at 100 MB, headers included, so 100 MB could never arrive and 95 MB
+ *   leaves the platform boundary some room.
+ * - The per-address counters are this isolate's memory. Several isolates serve
+ *   the same address, so the effective ceiling is the configured value times
+ *   the isolate count. A Cloudflare WAF rate limit is the cross-isolate
+ *   control; this layer keeps ordinary abuse cheap to reject.
+ */
+import { HTTPException } from "hono/http-exception";
+import type { AppContext, AppEnv, R2ExplorerConfig } from "../types";
+import { getR2Bucket } from "./buckets";
+import { clientKey } from "./clientKey";
+import { hashPassword, timingSafeEqual, verifyPassword } from "./passwords";
+import { isRateLimited, recordRateLimitHit } from "./rateLimit";
+
+/** The only prefix a visitor can see, read or write. */
+export const PUBLIC_PREFIX = "share/";
+/** Bookkeeping for the space itself; never served, never counted. */
+export const PUBLIC_SETTINGS_KEY = ".r2-explorer/public-space.json";
+
+/**
+ * Shipped default. A well-known value on purpose: it keeps a fresh deployment
+ * usable without configuration, and the dashboard nags until it is changed.
+ */
+export const DEFAULT_PUBLIC_PASSWORD = "share";
+export const PUBLIC_PASSWORD_HEADER = "X-Upload-Key";
+
+/** Workers rejects a request body above 100 MB, headers included. */
+export const MAX_PUBLIC_OBJECT_BYTES = 95 * 1024 * 1024;
+export const DEFAULT_PUBLIC_MAX_BYTES = 1024 * 1024 * 1024;
+export const MIN_PUBLIC_MAX_BYTES = 1024 * 1024;
+/** 1 GB is the ceiling: the private bucket keeps 8 GB of the 10 GB allowance. */
+export const MAX_PUBLIC_MAX_BYTES = 1024 * 1024 * 1024;
+
+export const DEFAULT_PUBLIC_WRITE_LIMIT = 200;
+export const DEFAULT_PUBLIC_REQUEST_LIMIT = 200;
+export const DEFAULT_PUBLIC_UPLOAD_BYTES = 200 * 1024 * 1024;
+
+export const MAX_PUBLIC_KEY_LENGTH = 512;
+export const MAX_PUBLIC_SEGMENT_LENGTH = 128;
+
+/**
+ * Formats a browser would render as a document: an uploaded page would be
+ * hosted phishing on this domain, and message clients fetch link previews
+ * regardless of `Content-Disposition`. Downloads are forced to
+ * `application/octet-stream` as well, so this list is the second lock.
+ */
+const BLOCKED_EXTENSIONS = new Set([
+	"html",
+	"htm",
+	"xhtml",
+	"shtml",
+	"svg",
+	"js",
+	"mjs",
+	"jsx",
+]);
+
+export type PublicSpaceSettings = {
+	maxBytes: number;
+	writeLimitPerDay: number;
+	requestLimitPerDay: number;
+	uploadBytesPerDay: number;
+	passwordHash: string | null;
+};
+
+type StoredPublicSpaceSettings = Partial<
+	Omit<PublicSpaceSettings, "passwordHash">
+> & {
+	passwordHash?: string | null;
+};
+
+/** Binding name, not bucket name: the deployment owns the actual bucket. */
+export function publicBucketBinding(config: R2ExplorerConfig): string {
+	return config.publicSpace?.bucket ?? "PUBLIC_BUCKET";
+}
+
+export function getPublicBucket(
+	env: AppEnv,
+	config: R2ExplorerConfig,
+): R2Bucket | undefined {
+	return getR2Bucket(env, publicBucketBinding(config));
+}
+
+/** The bucket, or a 503 explaining that the feature is not configured. */
+export function requirePublicBucket(c: AppContext): R2Bucket {
+	const bucket = getPublicBucket(c.env, c.get("config"));
+	if (!bucket) {
+		throw new HTTPException(503, {
+			message: `Public space is not configured: add an R2 binding named ${publicBucketBinding(c.get("config"))}`,
+		});
+	}
+	return bucket;
+}
+
+function clamp(value: unknown, min: number, max: number, fallback: number) {
+	if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+	return Math.min(max, Math.max(min, Math.floor(value)));
+}
+
+function defaultsFrom(config: R2ExplorerConfig): PublicSpaceSettings {
+	const space = config.publicSpace ?? {};
+	return {
+		maxBytes: clamp(
+			space.maxBytes,
+			MIN_PUBLIC_MAX_BYTES,
+			MAX_PUBLIC_MAX_BYTES,
+			DEFAULT_PUBLIC_MAX_BYTES,
+		),
+		writeLimitPerDay: clamp(
+			space.writeLimitPerDay,
+			1,
+			10_000,
+			DEFAULT_PUBLIC_WRITE_LIMIT,
+		),
+		requestLimitPerDay: clamp(
+			space.requestLimitPerDay,
+			1,
+			10_000,
+			DEFAULT_PUBLIC_REQUEST_LIMIT,
+		),
+		uploadBytesPerDay: clamp(
+			space.uploadBytesPerDay,
+			0,
+			1024 * 1024 * 1024,
+			DEFAULT_PUBLIC_UPLOAD_BYTES,
+		),
+		passwordHash: null,
+	};
+}
+
+/**
+ * Values an administrator saved from the dashboard override the deployment
+ * defaults. One R2 read per isolate per minute: the space answers every
+ * request through this, so an uncached read would add a Class B operation to
+ * every upload and listing.
+ */
+const SETTINGS_TTL_MS = 60 * 1000;
+const settingsCache = new Map<
+	string,
+	{ value: StoredPublicSpaceSettings; at: number }
+>();
+
+async function readStoredSettings(
+	bucket: R2Bucket,
+	binding: string,
+): Promise<StoredPublicSpaceSettings> {
+	const cached = settingsCache.get(binding);
+	if (cached && Date.now() - cached.at < SETTINGS_TTL_MS) {
+		return cached.value;
+	}
+
+	let stored: StoredPublicSpaceSettings = {};
+	try {
+		const object = await bucket.get(PUBLIC_SETTINGS_KEY);
+		if (object) {
+			const parsed = JSON.parse(await object.text());
+			// A hand-edited or corrupt file must not take the space down; the
+			// merge below clamps every field back into its allowed range.
+			if (parsed && typeof parsed === "object") {
+				stored = parsed as StoredPublicSpaceSettings;
+			}
+		}
+	} catch {
+		stored = {};
+	}
+
+	settingsCache.set(binding, { value: stored, at: Date.now() });
+	return stored;
+}
+
+export async function getPublicSettings(
+	c: AppContext,
+): Promise<PublicSpaceSettings> {
+	const config = c.get("config");
+	const defaults = defaultsFrom(config);
+	const bucket = getPublicBucket(c.env, config);
+	if (!bucket) return defaults;
+
+	const stored = await readStoredSettings(bucket, publicBucketBinding(config));
+	return {
+		maxBytes: clamp(
+			stored.maxBytes,
+			MIN_PUBLIC_MAX_BYTES,
+			MAX_PUBLIC_MAX_BYTES,
+			defaults.maxBytes,
+		),
+		writeLimitPerDay: clamp(
+			stored.writeLimitPerDay,
+			1,
+			10_000,
+			defaults.writeLimitPerDay,
+		),
+		requestLimitPerDay: clamp(
+			stored.requestLimitPerDay,
+			1,
+			10_000,
+			defaults.requestLimitPerDay,
+		),
+		uploadBytesPerDay: clamp(
+			stored.uploadBytesPerDay,
+			0,
+			1024 * 1024 * 1024,
+			defaults.uploadBytesPerDay,
+		),
+		passwordHash:
+			typeof stored.passwordHash === "string" && stored.passwordHash
+				? stored.passwordHash
+				: null,
+	};
+}
+
+/**
+ * Merge a patch into the stored settings.
+ *
+ * The password is hashed here and never stored in clear text. Passing an empty
+ * string removes the override, which restores the shipped default.
+ */
+export async function savePublicSettings(
+	c: AppContext,
+	patch: {
+		maxBytes?: number;
+		writeLimitPerDay?: number;
+		requestLimitPerDay?: number;
+		uploadBytesPerDay?: number;
+		password?: string;
+	},
+): Promise<PublicSpaceSettings> {
+	const bucket = requirePublicBucket(c);
+	const binding = publicBucketBinding(c.get("config"));
+	const current = await readStoredSettings(bucket, binding);
+
+	const next: StoredPublicSpaceSettings = { ...current };
+	if (patch.maxBytes !== undefined) {
+		next.maxBytes = clamp(
+			patch.maxBytes,
+			MIN_PUBLIC_MAX_BYTES,
+			MAX_PUBLIC_MAX_BYTES,
+			DEFAULT_PUBLIC_MAX_BYTES,
+		);
+	}
+	if (patch.writeLimitPerDay !== undefined) {
+		next.writeLimitPerDay = clamp(
+			patch.writeLimitPerDay,
+			1,
+			10_000,
+			DEFAULT_PUBLIC_WRITE_LIMIT,
+		);
+	}
+	if (patch.requestLimitPerDay !== undefined) {
+		next.requestLimitPerDay = clamp(
+			patch.requestLimitPerDay,
+			1,
+			10_000,
+			DEFAULT_PUBLIC_REQUEST_LIMIT,
+		);
+	}
+	if (patch.uploadBytesPerDay !== undefined) {
+		next.uploadBytesPerDay = clamp(
+			patch.uploadBytesPerDay,
+			0,
+			1024 * 1024 * 1024,
+			DEFAULT_PUBLIC_UPLOAD_BYTES,
+		);
+	}
+	if (patch.password !== undefined) {
+		next.passwordHash = patch.password
+			? await hashPassword(patch.password)
+			: null;
+	}
+
+	await bucket.put(PUBLIC_SETTINGS_KEY, JSON.stringify(next));
+	settingsCache.set(binding, { value: next, at: Date.now() });
+
+	return await getPublicSettings(c);
+}
+
+/** Restore the shipped default password, i.e. forget the stored hash. */
+export async function verifyPublicPassword(
+	provided: string,
+	settings: PublicSpaceSettings,
+): Promise<boolean> {
+	if (settings.passwordHash) {
+		return await verifyPassword(provided, settings.passwordHash);
+	}
+	return timingSafeEqual(provided, DEFAULT_PUBLIC_PASSWORD);
+}
+
+/**
+ * Validate a path from the URL into a key relative to `share/`.
+ *
+ * R2 is a flat namespace, so `..` cannot escape anything — but it would create
+ * a literal `..` object that the prefix sum counts while the dashboard shows
+ * nothing, and dot-prefixed names would hide content from the visitor who
+ * uploaded it. Reject the whole class instead of normalising it away.
+ */
+export function normalizePublicKey(
+	raw: string | undefined,
+	options: { allowFolderMarker?: boolean } = {},
+): string {
+	if (typeof raw !== "string") {
+		throw new HTTPException(400, { message: "Path is required" });
+	}
+	const value = raw.trim();
+	if (!value) {
+		throw new HTTPException(400, { message: "Path is required" });
+	}
+	if (value.length > MAX_PUBLIC_KEY_LENGTH) {
+		throw new HTTPException(400, { message: "Path is too long" });
+	}
+	if (value.startsWith("/")) {
+		throw new HTTPException(400, { message: "Path must not start with /" });
+	}
+
+	const folderMarker = value.endsWith("/");
+	if (folderMarker && !options.allowFolderMarker) {
+		throw new HTTPException(400, {
+			message: "Path must point at a file",
+		});
+	}
+
+	const body = folderMarker ? value.slice(0, -1) : value;
+	if (!body) {
+		throw new HTTPException(400, { message: "Path is required" });
+	}
+
+	for (const segment of body.split("/")) {
+		if (segment === "" || segment === "." || segment === "..") {
+			throw new HTTPException(400, {
+				message: "Path must not contain empty, . or .. segments",
+			});
+		}
+		if (segment.length > MAX_PUBLIC_SEGMENT_LENGTH) {
+			throw new HTTPException(400, {
+				message: `Path segment exceeds ${MAX_PUBLIC_SEGMENT_LENGTH} characters`,
+			});
+		}
+		if (segment.startsWith(".")) {
+			throw new HTTPException(400, {
+				message: "Path must not contain hidden segments",
+			});
+		}
+		if (segment.includes("\\")) {
+			throw new HTTPException(400, {
+				message: "Path must not contain backslashes",
+			});
+		}
+		// Control characters are checked by code point: they cannot appear in a
+		// URL path unescaped, and a NUL in particular would truncate the key
+		// inside the binding.
+		for (const character of segment) {
+			const code = character.codePointAt(0) ?? 0;
+			if (code < 0x20 || code === 0x7f) {
+				throw new HTTPException(400, {
+					message: "Path must not contain control characters",
+				});
+			}
+		}
+	}
+
+	return folderMarker ? `${body}/` : body;
+}
+
+/** Full object key for a validated path. */
+export function publicObjectKey(relative: string): string {
+	return `${PUBLIC_PREFIX}${relative}`;
+}
+
+/**
+ * The raw path a `/pub/...` request asked for, percent-decoded once.
+ *
+ * Read from `request.path` rather than a router parameter: the document layer
+ * wraps this app and a wildcard parameter is not populated reliably through it.
+ * Decoding exactly once also keeps a file whose name contains a literal `%20`
+ * addressable — its URL carries `%2520`.
+ */
+export function publicRequestPath(c: AppContext): string {
+	const path = c.req.path;
+	const raw = path.startsWith("/pub/") ? path.slice("/pub/".length) : "";
+	try {
+		return decodeURIComponent(raw);
+	} catch {
+		throw new HTTPException(400, {
+			message: "Path is not valid percent-encoding",
+		});
+	}
+}
+
+/** Whether an upload would land on a renderable document type. */
+export function isBlockedPublicExtension(relative: string): boolean {
+	const last = relative.split("/").pop() ?? relative;
+	const dot = last.lastIndexOf(".");
+	if (dot <= 0 || dot === last.length - 1) return false;
+	return BLOCKED_EXTENSIONS.has(last.slice(dot + 1).toLowerCase());
+}
+
+export function assertAllowedPublicExtension(relative: string): void {
+	if (isBlockedPublicExtension(relative)) {
+		throw new HTTPException(400, {
+			message:
+				"This file type is not accepted in the public space. Upload it as a .zip or rename the extension.",
+		});
+	}
+}
+
+/**
+ * Daily upload-byte budget, per address.
+ *
+ * Deliberately additive only: every upload charges its full size, and an
+ * overwrite charges again. Refunding the replaced object would raise the
+ * question of whose budget to credit when one address overwrites another's
+ * file, which has no good answer.
+ *
+ * Resets at the UTC day boundary rather than rolling, because the number is
+ * shown to visitors as a daily allowance.
+ */
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MAX_UPLOAD_LEDGERS = 10_000;
+const uploadLedgers = new Map<string, { day: number; bytes: number }>();
+
+function utcDay(now: number): number {
+	return Math.floor(now / DAY_MS);
+}
+
+function secondsUntilUtcMidnight(now: number): number {
+	return Math.max(1, Math.ceil(((utcDay(now) + 1) * DAY_MS - now) / 1000));
+}
+
+export function uploadBytesUsed(clientKey: string, now = Date.now()): number {
+	const ledger = uploadLedgers.get(clientKey);
+	if (!ledger || ledger.day !== utcDay(now)) return 0;
+	return ledger.bytes;
+}
+
+/** Reject an upload that would exceed the address's daily byte budget. */
+export function assertUploadBytes(
+	clientKey: string,
+	bytes: number,
+	limitBytes: number,
+	now = Date.now(),
+): void {
+	if (limitBytes <= 0) {
+		throw new HTTPException(429, {
+			message: "Uploads are disabled for the public space",
+			res: new Response("Uploads are disabled for the public space", {
+				status: 429,
+				headers: { "retry-after": String(secondsUntilUtcMidnight(now)) },
+			}),
+		});
+	}
+
+	const used = uploadBytesUsed(clientKey, now);
+	if (used + bytes > limitBytes) {
+		throw new HTTPException(429, {
+			message: `Daily upload allowance exceeded (${used} of ${limitBytes} bytes used)`,
+			res: new Response(
+				`Daily upload allowance exceeded (${used} of ${limitBytes} bytes used)`,
+				{
+					status: 429,
+					headers: { "retry-after": String(secondsUntilUtcMidnight(now)) },
+				},
+			),
+		});
+	}
+}
+
+export function recordUploadBytes(
+	clientKey: string,
+	bytes: number,
+	now = Date.now(),
+): void {
+	if (!Number.isFinite(bytes) || bytes <= 0) return;
+	const day = utcDay(now);
+	const ledger = uploadLedgers.get(clientKey);
+
+	if (ledger && ledger.day === day) {
+		ledger.bytes += bytes;
+	} else {
+		uploadLedgers.set(clientKey, { day, bytes });
+	}
+
+	// Drop ledgers from earlier days when the map grows, so a rotating address
+	// cannot pin memory. Runs rarely: only when the cap is crossed.
+	if (uploadLedgers.size > MAX_UPLOAD_LEDGERS) {
+		for (const [key, entry] of uploadLedgers) {
+			if (entry.day !== day) uploadLedgers.delete(key);
+		}
+	}
+}
+
+/** Drop cached settings and ledgers. Used by tests. */
+export function resetPublicSpaceState(): void {
+	settingsCache.clear();
+	uploadLedgers.clear();
+}
+
+/**
+ * Guessing the upload key is cheap, so it is capped per address and checked
+ * before the PBKDF2 comparison: a blocked address must not be able to buy CPU
+ * time by hammering the endpoint.
+ */
+const PASSWORD_FAIL_LIMIT = 10;
+const PASSWORD_FAIL_WINDOW_MS = 10 * 60 * 1000;
+
+/**
+ * Require the upload key for a write.
+ *
+ * Called before any object lookup on purpose: if a missing object answered 404
+ * while a wrong key answered 401, an anonymous client could enumerate the space
+ * through the status code alone.
+ */
+export async function requireUploadKey(
+	c: AppContext,
+	settings: PublicSpaceSettings,
+): Promise<void> {
+	const failKey = `pub-key:${clientKey(c)}`;
+	const limit = isRateLimited(
+		failKey,
+		PASSWORD_FAIL_LIMIT,
+		PASSWORD_FAIL_WINDOW_MS,
+	);
+	if (limit.limited) {
+		throw new HTTPException(429, {
+			message: "Too many incorrect upload keys. Try again later.",
+			res: new Response("Too many incorrect upload keys. Try again later.", {
+				status: 429,
+				headers: { "retry-after": String(limit.retryAfter) },
+			}),
+		});
+	}
+
+	const provided = c.req.header(PUBLIC_PASSWORD_HEADER) ?? "";
+	if (provided && (await verifyPublicPassword(provided, settings))) {
+		return;
+	}
+
+	recordRateLimitHit(failKey, PASSWORD_FAIL_LIMIT, PASSWORD_FAIL_WINDOW_MS);
+	throw new HTTPException(401, {
+		message: `A valid ${PUBLIC_PASSWORD_HEADER} header is required to change the public space`,
+	});
+}
+
+/** Build the 429 a spent allowance returns, with a usable `retry-after`. */
+export function tooManyWrites(
+	retryAfter: number,
+	message = "Daily write allowance exceeded for this address",
+): HTTPException {
+	return new HTTPException(429, {
+		message,
+		res: new Response(message, {
+			status: 429,
+			headers: { "retry-after": String(retryAfter) },
+		}),
+	});
+}

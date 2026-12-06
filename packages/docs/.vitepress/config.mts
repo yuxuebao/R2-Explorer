@@ -19,6 +19,7 @@ export default defineConfig({
       { text: 'Guides', items: [
         { text: 'Email Explorer', link: '/guides/setup-email-explorer/' },
         { text: 'Sharable Links', link: '/guides/sharable-links' },
+        { text: 'Public Space', link: '/guides/public-space' },
         { text: 'Free-tier Usage Budget', link: '/guides/free-tier-budget' },
       ]},
       { text: 'Live Demo', link: 'https://demo.r2explorer.com/' },
@@ -40,6 +41,7 @@ export default defineConfig({
           items: [
             { text: 'Setup Email Explorer', link: '/guides/setup-email-explorer' },
             { text: 'Sharable Links', link: '/guides/sharable-links' },
+            { text: 'Public Space', link: '/guides/public-space' },
             { text: 'Free-tier Usage Budget', link: '/guides/free-tier-budget' },
             { text: 'Troubleshooting', link: '/guides/troubleshooting' },
           ]

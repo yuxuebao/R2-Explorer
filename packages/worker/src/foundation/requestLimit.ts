@@ -1,54 +1,115 @@
 import type { Next } from "hono";
 import type { AppContext } from "../types";
 import { clientKey } from "./clientKey";
+import {
+	DEFAULT_PUBLIC_REQUEST_LIMIT,
+	DEFAULT_PUBLIC_WRITE_LIMIT,
+	getPublicSettings,
+} from "./publicSpace";
 import { isRateLimited, recordRateLimitHit } from "./rateLimit";
 
 /**
- * Per-client cap on API and share requests.
+ * Per-client cap on requests, chosen per path group.
  *
  * Workers Free allows 100,000 requests per day, and R2's own free allowance is
  * larger than that, so request volume is the first budget an abusive client
  * can exhaust. This middleware runs before authentication and before any R2
  * work, so a rejected request costs neither CPU for credential checks nor a
- * single object operation. State is per isolate; a Cloudflare WAF rate limit
- * in front of the Worker remains the authoritative cross-isolate control.
+ * single object operation.
  *
- * The two paths get different caps because they fail differently.
+ * Three groups, because they fail differently:
  *
- * `/share/*` needs no credentials and every download writes its counter back
- * (one Class A operation). The free allowance is ~32,258 Class A operations
- * per day, so 1000 per hour would let one address burn three quarters of the
- * day's writes at 24,000 requests, and four such addresses would exhaust the
- * 100,000 daily Worker requests. At 300 per hour a full day from one address
- * is 7,200 downloads and 7,200 counter writes — 22% of the Class A budget,
- * leaving room for a handful of abusive clients. A person downloading files
- * makes a few requests per minute, so this is not a limit anyone notices.
- *
- * `/api/*` requires credentials and is where bulk work happens: an upload, a
- * folder listing, a rename. One address behind an office NAT can legitimately
- * drive several hundred requests an hour (the E2E suite does), so the cap
- * there is a flood stop rather than a budget guard: 1000 per hour, the value
- * the whole middleware used before shares got their own budget.
+ * - `/api/*` requires credentials and is where bulk work happens: an upload, a
+ *   folder listing, a rename. One address behind an office NAT can legitimately
+ *   drive several hundred requests an hour (the E2E suite does), so the cap
+ *   there is a flood stop rather than a budget guard.
+ * - `/share/*` needs no credentials and every download writes its counter back
+ *   (one Class A operation) against a ~32,258/day Class A allowance, so it is
+ *   capped per hour.
+ * - `/pub/*` is the anonymous space. Its writes spend the same Class A budget,
+ *   and its daily cap is the value an administrator can set from the dashboard,
+ *   so it is read from the space's settings rather than from a constant.
  *
  * The counters are separate because a token bucket's capacity is the limit
  * passed to it; sharing one bucket between two caps would let the larger cap
  * raise the smaller one's ceiling.
  */
-const API_LIMIT_PREFIX = "request-api";
-const SHARE_LIMIT_PREFIX = "request-share";
+
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 export const MAX_API_REQUESTS_PER_WINDOW = 1000;
 export const MAX_SHARE_REQUESTS_PER_WINDOW = 300;
-const REQUEST_WINDOW_MS = 60 * 60 * 1000;
+export const MAX_PUBLIC_REQUESTS_PER_DAY = DEFAULT_PUBLIC_REQUEST_LIMIT;
+/**
+ * Writes (upload, delete, listing) cost a Class A operation, whose allowance is
+ * ten times smaller than the read allowance, so they get their own counter.
+ * Listing is included because it is a Class A operation too.
+ */
+export const MAX_PUBLIC_WRITES_PER_DAY = DEFAULT_PUBLIC_WRITE_LIMIT;
+
+type PathGroup = {
+	/** Counter prefix. Distinct from every other group. */
+	id: string;
+	matches: (path: string) => boolean;
+	max: number;
+	windowMs: number;
+	/** Take the cap from the public space settings, not from `max`. */
+	dynamic?: boolean;
+};
+
+const PATH_GROUPS: PathGroup[] = [
+	{
+		id: "request-api",
+		matches: (path) => path.startsWith("/api/"),
+		max: MAX_API_REQUESTS_PER_WINDOW,
+		windowMs: HOUR_MS,
+	},
+	{
+		id: "request-share",
+		matches: (path) => path.startsWith("/share/"),
+		max: MAX_SHARE_REQUESTS_PER_WINDOW,
+		windowMs: HOUR_MS,
+	},
+	{
+		id: "request-public",
+		matches: (path) => path.startsWith("/pub/") || path === "/pub",
+		max: MAX_PUBLIC_REQUESTS_PER_DAY,
+		windowMs: DAY_MS,
+		dynamic: true,
+	},
+	{
+		// The unauthenticated config endpoint. Grouped with the space so it
+		// cannot become an unmetered way to probe a deployment.
+		id: "request-public",
+		matches: (path) => path.startsWith("/public/"),
+		max: MAX_PUBLIC_REQUESTS_PER_DAY,
+		windowMs: DAY_MS,
+		dynamic: true,
+	},
+];
+
+function groupFor(path: string): PathGroup | undefined {
+	return PATH_GROUPS.find((group) => group.matches(path));
+}
 
 export async function requestRateLimit(c: AppContext, next: Next) {
-	const isSharePath = c.req.path.startsWith("/share/");
-	const prefix = isSharePath ? SHARE_LIMIT_PREFIX : API_LIMIT_PREFIX;
-	const maxRequests = isSharePath
-		? MAX_SHARE_REQUESTS_PER_WINDOW
-		: MAX_API_REQUESTS_PER_WINDOW;
+	const group = groupFor(c.req.path);
+	if (!group) {
+		await next();
+		return;
+	}
 
-	const key = `${prefix}:${clientKey(c)}`;
-	const limit = isRateLimited(key, maxRequests, REQUEST_WINDOW_MS);
+	let maxRequests = group.max;
+	if (group.dynamic) {
+		// Awaited on purpose: the administrator's daily cap has to win over the
+		// deployment default, or changing it in the dashboard would do nothing.
+		// The read behind this is cached for a minute per isolate.
+		maxRequests = (await getPublicSettings(c)).requestLimitPerDay;
+	}
+
+	const key = `${group.id}:${clientKey(c)}`;
+	const limit = isRateLimited(key, maxRequests, group.windowMs);
 
 	if (limit.limited) {
 		return Response.json(
@@ -60,6 +121,26 @@ export async function requestRateLimit(c: AppContext, next: Next) {
 		);
 	}
 
-	recordRateLimitHit(key, maxRequests, REQUEST_WINDOW_MS);
+	recordRateLimitHit(key, maxRequests, group.windowMs);
 	await next();
+}
+
+/**
+ * Charge one write against the address's daily allowance.
+ *
+ * Shared by listing, upload and delete: all three cost a Class A operation, and
+ * sharing the counter keeps the sum honest. Returns the limit result when the
+ * allowance is exhausted, or null after consuming one write.
+ */
+export function assertPublicWriteAllowed(
+	c: AppContext,
+	limitPerDay: number,
+): { limited: boolean; retryAfter: number } | null {
+	const key = `public-write:${clientKey(c)}`;
+	const limit = isRateLimited(key, limitPerDay, DAY_MS);
+	if (limit.limited) {
+		return limit;
+	}
+	recordRateLimitHit(key, limitPerDay, DAY_MS);
+	return null;
 }
