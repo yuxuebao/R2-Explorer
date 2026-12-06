@@ -4,7 +4,7 @@ import { useMainStore } from "stores/main-store";
 export const ROOT_FOLDER = "IA=="; // IA== is a space
 
 /** Application-side upload ceiling, matched by the worker's storage budget. */
-export const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
+export const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024;
 
 function mapFile(obj, prefix) {
 	const date = new Date(obj.uploaded);
@@ -42,7 +42,7 @@ export async function retryWithBackoff(
 			return await operation();
 		} catch (error) {
 			// A deterministic 4xx will not change on retry. Retrying a rejected
-			// 100 MB upload five times would spend five times the bandwidth and
+			// 1 GB upload five times would spend five times the bandwidth and
 			// request budget for the same guaranteed rejection. Transport errors
 			// and retryable 408/429 still use the backoff below.
 			const status = error?.response?.status;

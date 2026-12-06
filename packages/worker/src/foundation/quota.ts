@@ -9,9 +9,9 @@ import { HTTPException } from "hono/http-exception";
  * upload would otherwise consume a meaningful share of the whole budget, and
  * a failed multipart upload leaves its parts occupying storage until aborted.
  *
- * `100 MB` here is an application policy, not an R2 platform limit.
+ * `1 GB` here is an application policy, not an R2 platform limit.
  */
-export const MAX_OBJECT_BYTES = 100 * 1024 * 1024;
+export const MAX_OBJECT_BYTES = 1024 * 1024 * 1024;
 export const MAX_TOTAL_BYTES = 8 * 1024 * 1024 * 1024;
 
 /**
@@ -77,8 +77,8 @@ export async function assertStorageQuota(
  * a multipart upload, but that declaration is untrusted and each `uploadPart`
  * only carries its own length. Without accumulating the accepted parts, a
  * client could omit or understate `totalSize` and upload a multi-gigabyte
- * object one 100 MB part at a time. Re-uploading a part number replaces its
- * entry, matching R2's part semantics.
+ * object one part at a time. Re-uploading a part number replaces its entry,
+ * matching R2's part semantics.
  */
 interface MultipartBudget {
 	parts: Map<number, number>;

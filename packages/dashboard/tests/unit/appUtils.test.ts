@@ -10,8 +10,8 @@ import {
 import { describe, expect, it, vi } from "vitest";
 
 describe("upload budget", () => {
-	it("keeps the single-upload ceiling at 100 MiB", () => {
-		expect(MAX_UPLOAD_BYTES).toBe(100 * 1024 * 1024);
+	it("keeps the single-upload ceiling at 1 GiB", () => {
+		expect(MAX_UPLOAD_BYTES).toBe(1024 * 1024 * 1024);
 	});
 });
 

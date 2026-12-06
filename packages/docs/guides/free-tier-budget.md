@@ -24,16 +24,16 @@ Three details matter when sizing a budget:
 | --- | --- | --- |
 | Share lifetime | 10 days default, 30 days maximum | Create share dialog and `POST /api/buckets/:bucket/:key/share` |
 | Downloads per share | 100 default, 1000 maximum | Same endpoints |
-| Single upload | 100 MB | Dashboard and all worker upload endpoints (direct, multipart, copy, email) |
+| Single upload | 1 GB | Dashboard and all worker upload endpoints (direct, multipart, copy, email) |
 | Total storage per bucket | 8 GB | Every write path; account-wide total needs dashboard alerts |
 | API/share requests | 1000 per client IP per hour | Worker middleware, before authentication |
 | Failed share passwords | 10 per share per 10 minutes | In-memory counter; no R2 reads or writes |
 
-The 100 MB file limit is an **application policy**, not an R2 platform limit — R2 accepts objects up to 5 TiB. It exists so one upload cannot consume a large part of the account-wide storage allowance.
+The 1 GB file limit is an **application policy**, not an R2 platform limit — R2 accepts objects up to 5 TiB. It exists so one upload cannot consume a large part of the account-wide storage allowance.
 
 The storage check is **per bucket**. A Worker only sees the buckets bound to it and cannot read another application's usage, so the account-level alert below is mandatory rather than optional.
 
-Storage usage is computed by summing object sizes from `bucket.list()`, cached for five minutes per bucket and invalidated on writes in the same isolate. After its own write an isolate re-lists on the next request, so a given isolate can act on a stale total at most once per cache window. With N concurrently active isolates the worst-case overshoot is roughly N × 100 MB; the 2 GB margin covers about twenty isolates, and the dashboard alert is the final safeguard beyond that.
+Storage usage is computed by summing object sizes from `bucket.list()`, cached for five minutes per bucket and invalidated on writes in the same isolate. After its own write an isolate re-lists on the next request, so a given isolate can act on a stale total at most once per cache window. With N concurrently active isolates the worst-case overshoot is roughly N × 1 GB; the 2 GB margin covers only about two concurrent large uploads, so the account-level dashboard alert is the effective safeguard beyond that.
 
 A password guess no longer writes a counter object to R2. The counter lives in isolate memory, so ten wrong passwords cost ten PBKDF2 verifications and zero object operations. An isolate restart clears the counter, which only makes the limit looser.
 

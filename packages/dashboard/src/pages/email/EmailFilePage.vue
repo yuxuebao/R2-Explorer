@@ -212,7 +212,7 @@ export default defineComponent({
 							this.filePath,
 							{
 								...obj.customMetadata,
-								read: true,
+								read: "true",
 							},
 						);
 					} else {
@@ -234,7 +234,7 @@ export default defineComponent({
 				this.filePath,
 				{
 					...this.fileHead.customMetadata,
-					read: false,
+					read: "false",
 				},
 			);
 
@@ -252,7 +252,7 @@ export default defineComponent({
 				this.filePath,
 				{
 					...this.fileHead.customMetadata,
-					read: true,
+					read: "true",
 				},
 			);
 

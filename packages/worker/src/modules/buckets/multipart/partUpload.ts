@@ -65,8 +65,8 @@ export class PartUpload extends OpenAPIRoute {
 				});
 			}
 			// Sum the parts accepted so far: a client can lie about totalSize at
-			// create time, but it cannot make ten 100 MB parts become one 100 MB
-			// object.
+			// create time, but it cannot accumulate a 1 GB object from parts
+			// while claiming a much smaller total.
 			const accepted = multipartTotal(data.query.uploadId) ?? 0;
 			if (accepted + declaredSize > MAX_OBJECT_BYTES) {
 				throw new HTTPException(413, {
