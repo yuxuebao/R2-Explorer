@@ -1,14 +1,20 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { flushPromises } from "@vue/test-utils";
+import { api } from "boot/axios";
 import MainLayout from "layouts/MainLayout.vue";
-import { mountWithContext } from "../helpers";
+import { useMainStore } from "stores/main-store";
+import { mountWithContext, mockServerConfig } from "../helpers";
 
 describe("MainLayout", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		window.sessionStorage.clear();
 		// LeftSidebar fetches GitHub releases on mount
 		vi.spyOn(globalThis, "fetch").mockResolvedValue({
 			ok: false,
 		} as Response);
+		// The layout loads the server config unless the store already has it.
+		vi.mocked(api.get).mockResolvedValue({ data: mockServerConfig() });
 	});
 
 	it("renders the layout with key child components", async () => {
@@ -72,5 +78,30 @@ describe("MainLayout", () => {
 
 		wrapper.vm.toggleLeftDrawer();
 		expect(wrapper.vm.leftDrawerOpen).toBe(false);
+	});
+
+	it("loads the server config a document opened on /public never loaded", async () => {
+		// Boot skips the authenticated setup on the anonymous page, so a tab
+		// that starts there arrives with an empty store: `apiReadonly` is true
+		// by default and `buckets` is empty. The layout has to fill it in,
+		// otherwise the sidebar announces "Read only" over a writable API.
+		const wrapper = await mountWithContext(MainLayout, {
+			initialRoute: "/my-bucket/files",
+			global: {
+				stubs: {
+					RouterView: { name: "RouterView", template: "<div />" },
+				},
+			},
+		});
+		await flushPromises();
+
+		const mainStore = useMainStore();
+		expect(mainStore.configLoaded).toBe(true);
+		expect(mainStore.apiReadonly).toBe(false);
+		expect(mainStore.buckets.map((bucket) => bucket.name)).toEqual([
+			"my-bucket",
+			"other-bucket",
+		]);
+		expect(wrapper.vm.ready).toBe(true);
 	});
 });

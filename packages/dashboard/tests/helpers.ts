@@ -19,6 +19,14 @@ export function createTestRouter(initialRoute = "/") {
 	return router;
 }
 
+/** What Quasar installs on the app instance; layouts read it as `this.$q`. */
+function quasarMock() {
+	return {
+		notify: vi.fn(),
+		dialog: vi.fn(),
+	};
+}
+
 /**
  * Mount a component with Pinia, Router, and mocked $bus.
  * Returns a Promise — await it to ensure the router is resolved before assertions.
@@ -38,6 +46,7 @@ export async function mountWithContext<T extends Component>(
 		global: {
 			plugins: [pinia, router, ...(globalOverrides?.plugins ?? [])],
 			mocks: {
+				$q: quasarMock(),
 				$bus: {
 					emit: vi.fn(),
 					on: vi.fn(),

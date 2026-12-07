@@ -33,7 +33,14 @@ async function openRowMenu(
  */
 test.describe("private folder operations", () => {
 	test.afterAll(async ({ request }) => {
-		for (const prefix of ["e2e-dir/", "e2e-moved/", "e2e-gone/", "e2e-dup/"]) {
+		for (const prefix of [
+			"e2e-dir/",
+			"e2e-moved/",
+			"e2e-gone/",
+			"e2e-dup/",
+			"e2e-target/",
+			"e2e-merge/",
+		]) {
 			await dropFolder(request, prefix);
 		}
 		await request.post(`${BASE}/pub/folder/delete`, {
@@ -51,7 +58,9 @@ test.describe("private folder operations", () => {
 		await menu.getByText("Move to…", { exact: true }).click();
 
 		const dialog = page.locator(".q-dialog");
-		await dialog.getByRole("textbox", { name: "Path" }).fill("e2e-moved");
+		// A folder names its parent and its own name; the default parent is the
+		// one it sits in, so renaming is a single field.
+		await dialog.getByRole("textbox", { name: "As" }).fill("e2e-moved");
 		await dialog.getByRole("button", { name: "Move" }).click();
 
 		await expect(page.locator("tbody tr", { hasText: "e2e-dir" })).toHaveCount(
@@ -75,7 +84,7 @@ test.describe("private folder operations", () => {
 		await menu.getByText("Copy to…", { exact: true }).click();
 
 		const dialog = page.locator(".q-dialog");
-		await dialog.getByRole("textbox", { name: "Path" }).fill("e2e-folder");
+		await dialog.getByRole("textbox", { name: "As" }).fill("e2e-folder");
 		await dialog.getByRole("button", { name: "Copy" }).click();
 
 		// The private original stays where it was.
@@ -86,6 +95,48 @@ test.describe("private folder operations", () => {
 		const published = await request.get(`${BASE}/pub/e2e-folder/sub/b.txt`);
 		expect(published.status()).toBe(200);
 		expect(await published.text()).toBe("b");
+	});
+
+	test("merges into a folder that already has that name", async ({
+		page,
+		request,
+	}) => {
+		await uploadFile(request, "e2e-merge/a.txt", "new-a");
+		await uploadFile(request, "e2e-merge/sub/b.txt", "b");
+		// The destination already holds a tree: one colliding name, one of its
+		// own. Merging must replace only the collision.
+		await uploadFile(request, "e2e-target/e2e-merge/a.txt", "old-a");
+		await uploadFile(request, "e2e-target/e2e-merge/keep.txt", "keep");
+		await page.goto(`/${BUCKET}/files`);
+
+		const menu = await openRowMenu(page, "e2e-merge");
+		await menu.getByText("Move to…", { exact: true }).click();
+
+		const dialog = page.locator(".q-dialog");
+		await dialog
+			.getByRole("textbox", { name: "Into folder" })
+			.fill("e2e-target");
+		await dialog.getByRole("textbox", { name: "As" }).fill("e2e-merge");
+		await dialog.getByRole("button", { name: "Move" }).click();
+
+		// The source folder is gone from the top level, and the two trees are one.
+		await expect(
+			page.locator("tbody tr", { hasText: "e2e-merge" }),
+		).toHaveCount(0, { timeout: 10_000 });
+
+		const read = async (key: string) =>
+			request.get(
+				`${BASE}/api/buckets/${BUCKET}/${encodeURIComponent(b64Encode(key))}`,
+			);
+		expect(await (await read("e2e-target/e2e-merge/a.txt")).text()).toBe(
+			"new-a",
+		);
+		expect(await (await read("e2e-target/e2e-merge/keep.txt")).text()).toBe(
+			"keep",
+		);
+		expect(await (await read("e2e-target/e2e-merge/sub/b.txt")).text()).toBe(
+			"b",
+		);
 	});
 
 	test("deletes a folder with its contents", async ({ page, request }) => {

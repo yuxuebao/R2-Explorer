@@ -5,6 +5,11 @@ export const useMainStore = defineStore("main", {
 	state: () => ({
 		// Config
 		apiReadonly: true,
+		// Whether the values above came from the server. `apiReadonly` defaults
+		// to true, so an unloaded store reads as "read-only instance" — which is
+		// what a page booted on /public then opened on the private side showed,
+		// while the API was perfectly writable.
+		configLoaded: false,
 		auth: {},
 		config: {},
 		version: "",
@@ -41,6 +46,7 @@ export const useMainStore = defineStore("main", {
 					enabled: false,
 					binding: null,
 				};
+				this.configLoaded = true;
 
 				const url = new URL(window.location.href);
 				const next = url.searchParams.get("next");

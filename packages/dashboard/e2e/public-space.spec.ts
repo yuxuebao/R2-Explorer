@@ -233,7 +233,9 @@ test.describe("public space", () => {
 			.click();
 
 		const dialog = page.locator(".q-dialog");
-		await dialog.getByRole("textbox", { name: "To" }).fill("renamed-folder");
+		// A folder names its parent and its own name, so an existing folder of
+		// that name can be merged into instead of replaced.
+		await dialog.getByRole("textbox", { name: "As" }).fill("renamed-folder");
 		await dialog.getByRole("button", { name: "Move" }).click();
 
 		// The whole subtree travelled, and the old path is gone.
@@ -296,7 +298,7 @@ test.describe("public space", () => {
 			.click();
 
 		const dialog = page.locator(".q-dialog");
-		await dialog.getByRole("textbox", { name: "To" }).fill("e2e-folder-copied");
+		await dialog.getByRole("textbox", { name: "As" }).fill("e2e-folder-copied");
 		await dialog.getByRole("button", { name: "Copy" }).click();
 
 		// The public original stays, and the private side has the subtree.
@@ -324,6 +326,29 @@ test.describe("public space", () => {
 		await home.click();
 
 		await expect(page).toHaveURL(new RegExp(`/${PRIVATE_BUCKET}/files$`));
+	});
+
+	test("arrives at a private space that knows it is writable", async ({
+		page,
+	}) => {
+		// This document starts on /public, where the authenticated boot is
+		// skipped on purpose. Walking into the private space from here used to
+		// keep the store's defaults: a "Read only" badge over a writable API,
+		// no buckets, and no way back to the public page.
+		await page.goto("/public");
+		await page.getByRole("button", { name: "Home", exact: true }).click();
+		await expect(page).toHaveURL(new RegExp(`/${PRIVATE_BUCKET}/files$`));
+
+		const sidebar = page.locator(".q-drawer");
+		await expect(sidebar.getByText("Read only", { exact: true })).toHaveCount(
+			0,
+		);
+		await expect(
+			sidebar.getByRole("button", { name: "New", exact: true }),
+		).toBeVisible();
+		await expect(
+			sidebar.getByRole("button", { name: "Public", exact: true }),
+		).toBeVisible();
 	});
 
 	test("creates and edits a note in the space", async ({ page }) => {

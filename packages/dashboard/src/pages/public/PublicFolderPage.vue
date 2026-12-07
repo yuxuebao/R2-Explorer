@@ -189,45 +189,80 @@
     </q-dialog>
 
     <q-dialog v-model="moveDialog">
-      <q-card style="min-width: 380px">
+      <q-card style="min-width: 400px">
         <q-card-section class="text-h6">Move to…</q-card-section>
         <q-card-section class="q-pt-none">
           <q-input :model-value="moveSource" label="From" dense outlined readonly class="q-mb-sm" />
-          <q-input
-            v-model="moveDestination"
-            label="To"
-            dense
-            outlined
-            :hint="moveHint"
-            @keyup.enter="submitMove"
-          />
-          <div class="text-caption text-grey">
-            A move stays inside the public space. Whatever is already at the destination is
-            replaced.
-          </div>
+          <template v-if="isFolder">
+            <q-input
+              v-model="moveInto"
+              label="Into folder"
+              dense
+              outlined
+              class="q-mb-sm"
+              hint="Parent path; empty for the top level"
+              @keyup.enter="submitMove"
+            />
+            <q-input v-model="moveName" label="As" dense outlined hint="Folder name" @keyup.enter="submitMove" />
+            <div class="text-caption text-grey">
+              Lands in <code>{{moveTarget || "…"}}</code>. An existing folder of that name is
+              merged: files with the same name are replaced, everything else is kept.
+            </div>
+          </template>
+          <template v-else>
+            <q-input
+              v-model="moveDestination"
+              label="To"
+              dense
+              outlined
+              :hint="moveHint"
+              @keyup.enter="submitMove"
+            />
+            <div class="text-caption text-grey">
+              A move stays inside the public space. A file already at the destination is replaced.
+            </div>
+          </template>
         </q-card-section>
         <q-card-actions align="right">
           <q-btn flat label="Cancel" v-close-popup />
-          <q-btn color="primary" label="Move" :disable="!moveDestination" :loading="moving" @click="submitMove" />
+          <q-btn color="primary" label="Move" :disable="!moveReady" :loading="moving" @click="submitMove" />
         </q-card-actions>
       </q-card>
     </q-dialog>
 
     <q-dialog v-model="copyDialog">
-      <q-card style="min-width: 380px">
+      <q-card style="min-width: 400px">
         <q-card-section class="text-h6">Copy to…</q-card-section>
         <q-card-section class="q-pt-none">
           <q-input :model-value="copySource" label="From" dense outlined readonly class="q-mb-sm" />
           <q-select v-if="privateBuckets.length > 1" v-model="copyBucket" :options="privateBuckets" label="Private bucket" dense outlined class="q-mb-sm" />
-          <q-input v-model="copyDestination" label="To" dense outlined :hint="copyHint" @keyup.enter="submitCopy" />
-          <div class="text-caption text-grey">
-            The public copy stays where it is. Copying only goes to the private space; a file
-            already at the destination is replaced.
-          </div>
+          <template v-if="isFolder">
+            <q-input
+              v-model="copyInto"
+              label="Into folder"
+              dense
+              outlined
+              class="q-mb-sm"
+              hint="Parent path in the private space; empty for the top level"
+              @keyup.enter="submitCopy"
+            />
+            <q-input v-model="copyName" label="As" dense outlined hint="Folder name" @keyup.enter="submitCopy" />
+            <div class="text-caption text-grey">
+              Lands in <code>{{copyTarget || "…"}}</code> there. An existing folder of that name is
+              merged, not replaced; the public copy stays where it is.
+            </div>
+          </template>
+          <template v-else>
+            <q-input v-model="copyDestination" label="To" dense outlined :hint="copyHint" @keyup.enter="submitCopy" />
+            <div class="text-caption text-grey">
+              The public copy stays where it is. Copying only goes to the private space; a file
+              already at the destination is replaced.
+            </div>
+          </template>
         </q-card-section>
         <q-card-actions align="right">
           <q-btn flat label="Cancel" v-close-popup />
-          <q-btn color="primary" label="Copy" :disable="!copyDestination" :loading="copying" @click="submitCopy" />
+          <q-btn color="primary" label="Copy" :disable="!copyReady" :loading="copying" @click="submitCopy" />
         </q-card-actions>
       </q-card>
     </q-dialog>
@@ -242,6 +277,7 @@ import {
 	runFolderBatches,
 	timeSince,
 } from "src/appUtils";
+import { joinFolder, nameOf, parentOf, trimPath } from "src/folderPath";
 import {
 	publicState,
 	setPublicConfig,
@@ -268,11 +304,6 @@ import {
 	uploadPublicFile,
 } from "src/publicUtils";
 import { defineComponent } from "vue";
-
-/** Trailing slash is what makes a key a folder; accept the typed path either way. */
-function asFolderPath(path) {
-	return path.endsWith("/") ? path : `${path}/`;
-}
 
 export default defineComponent({
 	name: "PublicFolderPage",
@@ -309,12 +340,17 @@ export default defineComponent({
 		moveDialog: false,
 		moveSource: "",
 		moveDestination: "",
+		/** Folder moves name a parent and a name, so an existing one is merged. */
+		moveInto: "",
+		moveName: "",
 		moving: false,
 		/** The row being moved or copied; a folder needs its type, not just its key. */
 		target: null,
 		copyDialog: false,
 		copySource: "",
 		copyDestination: "",
+		copyInto: "",
+		copyName: "",
 		copyBucket: null,
 		copying: false,
 
@@ -373,16 +409,38 @@ export default defineComponent({
 		publicPrefix() {
 			return publicState.prefix ?? "";
 		},
-		/** Both dialogs accept a path; only a folder keeps a trailing slash. */
+		/** Only a file uses a single path field; a folder names two things. */
 		moveHint() {
-			return this.target?.type === "folder"
-				? "Folder path inside the public space, e.g. archive/2026/"
-				: "File path inside the public space, e.g. reports/q1.pdf";
+			return "File path inside the public space, e.g. reports/q1.pdf";
 		},
 		copyHint() {
-			return this.target?.type === "folder"
-				? "Folder path inside the private space, e.g. archive/2026/"
-				: "File path inside the private space, e.g. reports/q1.pdf";
+			return "File path inside the private space, e.g. reports/q1.pdf";
+		},
+		isFolder() {
+			return this.target?.type === "folder";
+		},
+		/**
+		 * Where a folder lands: `<into>/<as>/`, relative to the space.
+		 *
+		 * Merging needs both halves: the destination is allowed to be a folder
+		 * that already exists, and the worker merges into it rather than
+		 * replacing it.
+		 */
+		moveTarget() {
+			return joinFolder(this.moveInto, this.moveName);
+		},
+		copyTarget() {
+			return joinFolder(this.copyInto, this.copyName);
+		},
+		moveReady() {
+			return this.isFolder
+				? Boolean(this.moveTarget)
+				: Boolean(this.moveDestination);
+		},
+		copyReady() {
+			return this.isFolder
+				? Boolean(this.copyTarget)
+				: Boolean(this.copyDestination);
 		},
 		breadcrumbs() {
 			const segments = this.folder.split("/").filter(Boolean);
@@ -788,8 +846,11 @@ export default defineComponent({
 		openMove(row) {
 			this.target = row;
 			this.moveSource = row.key;
-			const withoutFolder = row.key.slice(this.folder.length);
-			this.moveDestination = `${this.folder}${withoutFolder}`;
+			// A folder opens on its current place, so the dialog only does
+			// something once one of the two fields changes.
+			this.moveInto = parentOf(row.key);
+			this.moveName = nameOf(row.key);
+			this.moveDestination = row.key;
 			this.moveDialog = true;
 		},
 		/**
@@ -800,18 +861,20 @@ export default defineComponent({
 		 * upload key this dialog runs on.
 		 */
 		submitMove() {
-			const typed = this.moveDestination.trim().replace(/^\/+/, "");
-			if (!typed) {
+			const isFolder = this.isFolder;
+			const destination = isFolder
+				? this.moveTarget
+				: trimPath(this.moveDestination);
+
+			if (!destination) {
 				this.$q.notify({
 					type: "warning",
-					message: "Enter a destination path",
+					message: isFolder
+						? "Enter a folder name"
+						: "Enter a destination path",
 				});
 				return;
 			}
-
-			const isFolder = this.target?.type === "folder";
-			const destination = isFolder ? asFolderPath(typed) : typed;
-
 			if (!isFolder && destination.endsWith("/")) {
 				this.$q.notify({ type: "warning", message: "Enter a file path" });
 				return;
@@ -879,8 +942,11 @@ export default defineComponent({
 		openCopy(row) {
 			this.target = row;
 			this.copySource = row.key;
-			// Same relative path is the sensible default: a copy keeps its place
-			// in the tree unless the administrator says otherwise.
+			// Same place and name is the sensible default: a copy keeps its spot
+			// in the tree unless the administrator says otherwise. An existing
+			// folder of that name over there is merged into.
+			this.copyInto = parentOf(row.key);
+			this.copyName = nameOf(row.key);
 			this.copyDestination = row.key;
 			this.copyBucket = this.privateBuckets[0] ?? null;
 			this.copyDialog = true;
@@ -893,18 +959,20 @@ export default defineComponent({
 		 * the upload key proves anything about.
 		 */
 		async submitCopy() {
-			const typed = this.copyDestination.trim().replace(/^\/+/, "");
-			if (!typed) {
+			const isFolder = this.isFolder;
+			const destination = isFolder
+				? this.copyTarget
+				: trimPath(this.copyDestination);
+
+			if (!destination) {
 				this.$q.notify({
 					type: "warning",
-					message: "Enter a destination path",
+					message: isFolder
+						? "Enter a folder name"
+						: "Enter a destination path",
 				});
 				return;
 			}
-
-			const isFolder = this.target?.type === "folder";
-			const destination = isFolder ? asFolderPath(typed) : typed;
-
 			if (!isFolder && destination.endsWith("/")) {
 				this.$q.notify({ type: "warning", message: "Enter a file path" });
 				return;

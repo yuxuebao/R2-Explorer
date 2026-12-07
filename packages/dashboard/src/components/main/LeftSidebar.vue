@@ -1,8 +1,12 @@
 <template>
   <div class="q-pa-md" style="height: 100%">
     <div class="flex column" style="height: 100%">
-      <q-btn v-if="mainStore.apiReadonly" color="red" stack class="q-mb-lg" label="Read only" />
-      <q-btn v-else color="green" icon="add" stack class="q-mb-lg" label="New">
+      <!-- Only claim a state once the server said so. `apiReadonly` starts as
+           true, so rendering it blind labelled a writable instance read-only
+           whenever the config had not been loaded (a tab that began on
+           /public, then navigated here). -->
+      <q-btn v-if="mainStore.configLoaded && mainStore.apiReadonly" color="red" stack class="q-mb-lg" label="Read only" />
+      <q-btn v-else-if="mainStore.configLoaded" color="green" icon="add" stack class="q-mb-lg" label="New">
         <q-menu>
           <q-list>
             <q-item clickable v-close-popup @click="$refs.createFile.open()">

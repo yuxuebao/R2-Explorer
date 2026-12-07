@@ -16,6 +16,7 @@ describe("LeftSidebar", () => {
 			initialRoute: "/my-bucket/files",
 		});
 		const store = useMainStore();
+		store.configLoaded = true;
 		store.apiReadonly = true;
 		await wrapper.vm.$nextTick();
 
@@ -27,10 +28,30 @@ describe("LeftSidebar", () => {
 			initialRoute: "/my-bucket/files",
 		});
 		const store = useMainStore();
+		store.configLoaded = true;
 		store.apiReadonly = false;
 		await wrapper.vm.$nextTick();
 
 		expect(wrapper.text()).toContain("New");
+	});
+
+	it("claims neither state before the config is loaded", async () => {
+		// `apiReadonly` defaults to true, so rendering it blind labelled a
+		// writable instance read-only whenever the config had not arrived.
+		const wrapper = await mountWithContext(LeftSidebar, {
+			initialRoute: "/my-bucket/files",
+		});
+		const store = useMainStore();
+		store.configLoaded = false;
+		store.apiReadonly = true;
+		await wrapper.vm.$nextTick();
+
+		// The stubbed dialogs also say "New", so check the buttons themselves.
+		const labels = wrapper
+			.findAllComponents({ name: "QBtn" })
+			.map((button) => button.props("label"));
+		expect(labels).not.toContain("Read only");
+		expect(labels).not.toContain("New");
 	});
 
 	it("hides 'New' when readonly", async () => {
@@ -38,6 +59,7 @@ describe("LeftSidebar", () => {
 			initialRoute: "/my-bucket/files",
 		});
 		const store = useMainStore();
+		store.configLoaded = true;
 		store.apiReadonly = true;
 		await wrapper.vm.$nextTick();
 
