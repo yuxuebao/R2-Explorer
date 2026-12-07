@@ -93,6 +93,41 @@ describe("folder operations", () => {
 		]);
 	});
 
+	it("merges into a folder that already exists", async () => {
+		await seed(bucket1, {
+			"docs/a.txt": "new-a",
+			"docs/sub/c.txt": "new-c",
+			// The destination already holds a tree of its own: the merge must
+			// replace only the names that collide and keep everything else.
+			"archive/docs/a.txt": "old-a",
+			"archive/docs/keep.txt": "keep",
+			"archive/other.txt": "other",
+		});
+
+		const response = await call(
+			app,
+			`/api/buckets/${SOURCE}/folder/move`,
+			"POST",
+			{ key: b64("docs/"), destination: b64("archive/docs/") },
+		);
+		expect(response.status).toBe(200);
+		await response.text();
+
+		expect(await keysOf(bucket1)).toEqual([
+			"archive/docs/a.txt",
+			"archive/docs/keep.txt",
+			"archive/docs/sub/c.txt",
+			"archive/other.txt",
+		]);
+		expect(await (await bucket1.get("archive/docs/a.txt"))?.text()).toBe(
+			"new-a",
+		);
+		expect(await (await bucket1.get("archive/docs/keep.txt"))?.text()).toBe(
+			"keep",
+		);
+		expect(await keysOf(bucket1, "docs/")).toEqual([]);
+	});
+
 	it("walks a folder larger than one page", async () => {
 		const keys: Record<string, string> = { "big/": "" };
 		for (let index = 0; index < 11; index++) {
@@ -180,7 +215,44 @@ describe("folder operations", () => {
 			"kept/docs/a.txt",
 			"kept/docs/sub/b.txt",
 		]);
-		expect(await (await bucket2.get("kept/docs/sub/b.txt"))!.text()).toBe("b");
+		expect(await (await bucket2.get("kept/docs/sub/b.txt"))?.text()).toBe("b");
+	});
+
+	it("merges a copied folder into one that already exists", async () => {
+		await seed(bucket1, {
+			"docs/a.txt": "new-a",
+			"docs/sub/c.txt": "new-c",
+		});
+		await seed(bucket2, {
+			"kept/docs/a.txt": "old-a",
+			"kept/docs/keep.txt": "keep",
+		});
+
+		const response = await call(
+			app,
+			`/api/buckets/${SOURCE}/folder/copy`,
+			"POST",
+			{
+				key: b64("docs/"),
+				destination: b64("kept/docs/"),
+				destinationBucket: DESTINATION,
+			},
+		);
+		expect(response.status).toBe(200);
+		await response.text();
+
+		// The destination keeps what it had; only the collision moved.
+		expect(await keysOf(bucket2)).toEqual([
+			"kept/docs/a.txt",
+			"kept/docs/keep.txt",
+			"kept/docs/sub/c.txt",
+		]);
+		expect(await (await bucket2.get("kept/docs/a.txt"))?.text()).toBe("new-a");
+		expect(await (await bucket2.get("kept/docs/keep.txt"))?.text()).toBe(
+			"keep",
+		);
+		// A merge is still a copy: the source is untouched.
+		expect(await keysOf(bucket1)).toEqual(["docs/a.txt", "docs/sub/c.txt"]);
 	});
 
 	it("refuses a folder copy inside the source bucket", async () => {

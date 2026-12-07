@@ -167,6 +167,13 @@ with `cursor` until `hasMore` is false. None of them is atomic: a page that
 fails midway leaves what it already did in place, which is why a move always
 writes before it deletes and a copy never deletes at all.
 
+A move or copy into a path that already exists **merges** the two folders: the
+relative paths line up, so a name present on both sides takes the incoming
+object and every other object on the destination side is left alone. Nothing
+whole is ever replaced, which is why the folder dialogs ask for a parent and a
+name — `Into folder` plus `As` — instead of one path that would silently mean
+"the destination folder itself".
+
 `/api/public/copy-to-private` keeps the source and copies up to twelve files per
 call (three R2 operations each; a Workers Free request allows fifty
 subrequests). It returns `hasMore` so the dashboard can call it again, skips

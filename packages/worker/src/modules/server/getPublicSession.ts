@@ -104,5 +104,15 @@ export function getPublicSession(c: AppContext) {
 		};
 	}
 
-	return Response.json(body);
+	// The answer depends on who is asking, and it changes the moment they sign
+	// in. A cached copy is how an administrator sees a visitor's answer — no
+	// Home button, no copy entry — on a page they just left the private space
+	// from. `Vary` alone is not enough: the browser is free to reuse a stored
+	// response for a request it never made with credentials.
+	return Response.json(body, {
+		headers: {
+			"Cache-Control": "no-store",
+			Vary: "Authorization",
+		},
+	});
 }
