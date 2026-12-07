@@ -1,5 +1,5 @@
 <template>
-  <NotesWorkspace :backend="backend" />
+  <NotesWorkspace ref="notesWorkspace" :backend="backend" />
 </template>
 
 <script>
@@ -95,7 +95,24 @@ export default defineComponent({
 			if (!enabled) this.redirectToFiles();
 		},
 	},
+	/**
+	 * A guard inside NotesWorkspace is never called: Vue Router only asks the
+	 * component a route renders. Without this, leaving the page (back button,
+	 * a hand-typed URL) dropped the draft without asking.
+	 */
+	beforeRouteLeave() {
+		return this.canLeaveNotes();
+	},
+	beforeRouteUpdate() {
+		return this.canLeaveNotes();
+	},
 	methods: {
+		/** False only when the visitor keeps editing after being asked. */
+		canLeaveNotes() {
+			const workspace = this.$refs.notesWorkspace;
+			if (!workspace?.isDirty) return true;
+			return workspace.confirmDiscard();
+		},
 		redirectToFiles() {
 			this.$router.replace({
 				name: "files-home",

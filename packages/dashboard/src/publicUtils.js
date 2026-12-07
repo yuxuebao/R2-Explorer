@@ -100,7 +100,19 @@ export async function listPublicObjects(folder, cursor = null, options = {}) {
 	return response.data;
 }
 
-/** Editing is limited to the formats the space can show as text. */
+/**
+ * Fold a cursor page's folders into the ones already on screen.
+ *
+ * R2 reports `delimitedPrefixes` for the page it just read, so a later page
+ * never repeats the folders an earlier one returned. Replacing the list would
+ * make those folders disappear the moment the visitor presses "Load more".
+ */
+export function mergePagePrefixes(existing, incoming) {
+	if (!incoming?.length) return existing ?? [];
+	const merged = new Set(existing ?? []);
+	for (const prefix of incoming) merged.add(prefix);
+	return [...merged];
+}
 export const MAX_PUBLIC_EDIT_BYTES = 2 * 1024 * 1024;
 
 /**
@@ -118,6 +130,28 @@ export const PUBLIC_NOTES_PREFIX = "notes/";
 /** Notes are markdown, matching the private notes app. */
 export function isPublicNotePath(key) {
 	return /\.md$/i.test(key);
+}
+
+/**
+ * Whether a name belongs to the notes area.
+ *
+ * The name arrives from the URL (`?note=`), so it is checked before it becomes
+ * an object key. `../` would otherwise resolve out of `notes/` in the browser
+ * and let the editor read or overwrite a file in the file browser.
+ */
+export function isPublicNoteName(name) {
+	if (typeof name !== "string" || !name) return false;
+	if (name.startsWith("/") || name.endsWith("/")) return false;
+	if (!isPublicNotePath(name)) return false;
+	return name
+		.split("/")
+		.every(
+			(segment) =>
+				segment !== "" &&
+				segment !== "." &&
+				segment !== ".." &&
+				!segment.startsWith("."),
+		);
 }
 
 export function isEditablePublicFile(name) {

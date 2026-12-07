@@ -18,8 +18,11 @@ private space: **New** (New File, New Folder, Upload Files), **Files** and
 **Notes**. Files browses one folder at a time. Notes uses the same master-detail
 editor as the private Notes app and reads a separate area under `notes/`,
 markdown only: the file browser hides that folder and the notes view lists
-nothing else, so neither side shows the other's files. The dashboard itself is
-unchanged and still requires its own credentials.
+nothing else, so neither side shows the other's files. The view is selected by
+query parameters (`/public`, `/public?view=notes`); any other path under
+`/public` is redirected to the page, so a hand-typed `/public/notes` does not
+fall through to the private notes app. The dashboard itself is unchanged and
+still requires its own credentials.
 
 ## Setup
 
@@ -122,7 +125,7 @@ outside that prefix: it is not counted against the space's size limit, and the
 
 | Method | Path | Credentials | Purpose |
 | --- | --- | --- | --- |
-| `GET` | `/pub` | none | List a folder. `prefix`, `delimiter` (default `/`), `cursor`, `limit` |
+| `GET` | `/pub` | none | List a folder. `prefix`, `delimiter` (`""` for a flat listing, otherwise `/`), `cursor`, `limit` |
 | `GET` | `/pub/<path>` | none | Download one file |
 | `PUT` | `/pub/<path>` | `X-Upload-Key` | Upload one file, or create a folder with a trailing `/` |
 | `DELETE` | `/pub/<path>` | `X-Upload-Key` | Delete one file |
@@ -183,13 +186,16 @@ name — `Into folder` plus `As` — instead of one path that would silently mea
 
 `/api/public/copy-to-private` keeps the source and copies up to twelve files per
 call (three R2 operations each; a Workers Free request allows fifty
-subrequests). It answers `hasMore` and a `cursor`, and the next call passes that
-cursor back: a copy leaves the source in place, so a caller that restarted from
-the top would keep re-reading the files it had just skipped and never reach the
-tail. Files that already exist are skipped unless `overwrite` is true, and the
-destination bucket's quota is checked before the first write so a batch never
-fails halfway. Each call may name `keys`, or omit them to sweep `share/` in
-listing order.
+subrequests). When it sweeps `share/` it answers `hasMore` and a `cursor`, and
+the next call passes that cursor back: a copy leaves the source in place, so a
+caller that restarted from the top would keep re-reading the files it had just
+skipped and never reach the tail. Files that already exist are skipped unless
+`overwrite` is true, and the destination bucket's quota is checked before the
+first write so a batch never fails halfway.
+
+An explicit `keys` list is the other mode. No cursor can express "the rest of
+these keys", so a list longer than the batch limit is refused with `400` rather
+than answered with a batch that leaves files behind and nothing to resume from.
 
 `/api/public/clear` deletes at most 20,000 objects per call and reports
 `more: true` when the space is still not empty. The dashboard repeats the call

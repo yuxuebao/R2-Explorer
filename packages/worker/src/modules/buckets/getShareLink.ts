@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { listR2Buckets } from "../../foundation/buckets";
 import { clientKey } from "../../foundation/clientKey";
+import { encodeDownloadName } from "../../foundation/downloadName";
 import { verifyPassword } from "../../foundation/passwords";
 import {
 	clearRateLimit,
@@ -76,13 +77,10 @@ function buildShareResponse(
 	);
 
 	// Add content disposition for download. `filename*` (RFC 5987) is used so
-	// non-ASCII names survive, while encodeURIComponent keeps the value free of
-	// quotes and control characters.
+	// non-ASCII names survive; the shared encoder keeps the value inside the
+	// grammar's attr-char set.
 	const fileName = shareMetadata.key.split("/").pop() || "download";
-	const encodedName = encodeURIComponent(fileName).replace(
-		/['()*]/g,
-		(char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
-	);
+	const encodedName = encodeDownloadName(fileName);
 	headers.set(
 		"Content-Disposition",
 		`attachment; filename*=UTF-8''${encodedName}`,
@@ -189,9 +187,16 @@ export class GetShareLink extends OpenAPIRoute {
 			const shareObject = await currentBucket.get(shareMetadataKey(shareId));
 
 			if (shareObject) {
-				shareMetadata = JSON.parse(await shareObject.text()) as ShareMetadata;
-				bucket = currentBucket;
-				break;
+				try {
+					shareMetadata = JSON.parse(await shareObject.text()) as ShareMetadata;
+					bucket = currentBucket;
+					break;
+				} catch {
+					// A record written by an older version, or truncated by a
+					// failed write, cannot be served. Treat it as a miss rather
+					// than letting a parse error become a 500: the miss counter
+					// still applies, and a later bucket may hold the record.
+				}
 			}
 		}
 

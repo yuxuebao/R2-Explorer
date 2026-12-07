@@ -10,9 +10,12 @@
           <q-btn flat dense label="Retry" @click="refresh" />
         </template>
       </q-banner>
+      <q-banner v-else-if="view === 'notes' && notesTruncated" dense class="bg-orange-2 q-mb-sm">
+        Showing the first {{ notesMaxVisible }} notes. Older entries are not listed here.
+      </q-banner>
     </div>
 
-    <NotesWorkspace v-if="view === 'notes'" :backend="notesBackend" />
+    <NotesWorkspace v-if="view === 'notes'" ref="notesWorkspace" :backend="notesBackend" />
 
     <div v-else class="q-pa-md" :class="{ 'drag-over': dragging }" @dragenter.prevent="dragging = true" @dragover.prevent @dragleave.prevent="dragging = false" @drop.prevent="onDrop">
       <div class="flex items-center q-mb-md">
@@ -290,8 +293,10 @@ import {
 	fetchPublicSession,
 	headPublicFile,
 	isEditablePublicFile,
+	isPublicNoteName,
 	isPublicNotePath,
 	listPublicObjects,
+	mergePagePrefixes,
 	movePublicFile,
 	movePublicFolder,
 	publicDownloadUrl,
@@ -307,8 +312,10 @@ import { defineComponent } from "vue";
 
 /** The listing endpoint caps a page at 1,000 objects. */
 const NOTES_PAGE_SIZE = 1000;
-/** Five pages, so 5,000 notes; beyond that the view reports itself truncated. */
+/** Five pages, so 5,000 notes; the view says so instead of hiding the rest. */
 const NOTES_PAGE_LIMIT = 5;
+/** What the notes view can show in one visit. */
+const NOTES_MAX_VISIBLE = NOTES_PAGE_SIZE * NOTES_PAGE_LIMIT;
 
 export default defineComponent({
 	name: "PublicFolderPage",
@@ -318,6 +325,8 @@ export default defineComponent({
 		loading: false,
 		loadingMore: false,
 		truncated: false,
+		/** The notes view has its own cap, so it cannot borrow the file list's. */
+		notesTruncated: false,
 		cursor: null,
 		objects: [],
 		prefixes: [],
@@ -406,7 +415,11 @@ export default defineComponent({
 		},
 		selectedNote() {
 			const note = this.$route.query.note;
-			return typeof note === "string" && note ? note : null;
+			if (typeof note !== "string" || !note) return null;
+			// The name comes from the URL and becomes an object key, so `../`
+			// has to be refused here: the browser would otherwise resolve it
+			// out of `notes/` and open a file from the file browser.
+			return isPublicNoteName(note) ? note : null;
 		},
 		/**
 		 * The shared notes editor reads and writes through this adapter: public
@@ -498,6 +511,10 @@ export default defineComponent({
 		},
 		isFolder() {
 			return this.target?.type === "folder";
+		},
+		/** How many notes one visit lists, for the truncation notice. */
+		notesMaxVisible() {
+			return NOTES_MAX_VISIBLE.toLocaleString();
 		},
 		/**
 		 * Where a folder lands: `<into>/<as>/`, relative to the space.
@@ -599,7 +616,24 @@ export default defineComponent({
 		this.$bus.off("public:new-file", this.openNewFile);
 		this.$bus.off("public:new-folder", this.openNewFolder);
 	},
+	/**
+	 * The draft lives in the workspace, but Vue Router only calls guards on the
+	 * component a route renders. A `beforeRouteLeave` inside NotesWorkspace was
+	 * never invoked, so the check has to sit here and read the workspace.
+	 */
+	beforeRouteLeave() {
+		return this.canLeaveNotes();
+	},
+	beforeRouteUpdate() {
+		return this.canLeaveNotes();
+	},
 	methods: {
+		/** False only when the visitor keeps editing after being asked. */
+		canLeaveNotes() {
+			const workspace = this.$refs.notesWorkspace;
+			if (!workspace?.isDirty) return true;
+			return workspace.confirmDiscard();
+		},
 		async loadConfig() {
 			try {
 				this.config = await fetchPublicConfig();
@@ -674,7 +708,7 @@ export default defineComponent({
 					if (!truncated) break;
 				}
 				this.notes = notes;
-				this.truncated = truncated;
+				this.notesTruncated = truncated;
 			} catch (error) {
 				this.loadError = publicErrorMessage(error);
 			} finally {
@@ -683,14 +717,24 @@ export default defineComponent({
 		},
 		/** Full object key for a note name; the workspace only sees the name. */
 		noteKey(name) {
+			if (!isPublicNoteName(name)) {
+				// Writes reach here too, so a name that escapes `notes/` would
+				// let the editor overwrite a file in the file browser.
+				throw new Error("Invalid note name");
+			}
 			return `${PUBLIC_NOTES_PREFIX}${name}`;
 		},
 		async fetchPage() {
 			const page = await listPublicObjects(this.folder, this.cursor);
-			this.objects = this.cursor
+			const appending = Boolean(this.cursor);
+			this.objects = appending
 				? [...this.objects, ...page.objects]
 				: page.objects;
-			this.prefixes = page.prefixes ?? [];
+			// Each page reports only the folders it read, so the earlier pages
+			// have to be kept: replacing them made them vanish on "Load more".
+			this.prefixes = appending
+				? mergePagePrefixes(this.prefixes, page.prefixes)
+				: (page.prefixes ?? []);
 			this.cursor = page.cursor;
 			this.truncated = Boolean(page.truncated);
 			this.usedBytes = page.usage?.used ?? null;
@@ -833,21 +877,23 @@ export default defineComponent({
 			}
 			if (!valid.length) return;
 
-			await this.runWrite(async () => {
-				this.uploading = true;
-				let done = 0;
-				try {
-					for (const file of valid) {
-						if (
-							this.config.maxUploadBytes &&
-							file.size > this.config.maxUploadBytes
-						) {
-							this.$q.notify({
-								type: "negative",
-								message: `${file.name} is larger than the per-file limit`,
-							});
-							continue;
-						}
+			this.uploading = true;
+			let done = 0;
+			try {
+				for (const file of valid) {
+					if (
+						this.config.maxUploadBytes &&
+						file.size > this.config.maxUploadBytes
+					) {
+						this.$q.notify({
+							type: "negative",
+							message: `${file.name} is larger than the per-file limit`,
+						});
+						continue;
+					}
+					// The label belongs to the request, not to the wait for a key:
+					// a rejected key reopens the dialog while nothing is uploading.
+					const uploaded = await this.runWrite(async () => {
 						this.uploadingLabel = `Uploading ${file.name} (${done + 1} of ${valid.length})`;
 						try {
 							await uploadPublicFile(
@@ -855,28 +901,31 @@ export default defineComponent({
 								`${this.folder}${file.name}`,
 								this.key,
 							);
-							done++;
-						} catch (error) {
-							// A rejected key has to reach `runWrite`, which reopens the
-							// key dialog; swallowing it here leaves the visitor with a
-							// generic failure notice and no way forward.
-							if (publicStatus(error) === 401) throw error;
-							this.notifyError(error);
+							return true;
+						} finally {
+							this.uploadingLabel = "";
 						}
-					}
-				} finally {
-					this.uploading = false;
-					this.uploadingLabel = "";
-				}
-				if (done > 0) {
-					this.$q.notify({
-						type: "positive",
-						message: `${done} file${done === 1 ? "" : "s"} uploaded`,
 					});
-					await this.refresh();
-					await this.loadConfig();
+					if (uploaded) {
+						done++;
+						continue;
+					}
+					// No key and no upload means the visitor cancelled the prompt;
+					// asking again for every remaining file would be noise.
+					if (!this.key) break;
 				}
-			});
+			} finally {
+				this.uploading = false;
+				this.uploadingLabel = "";
+			}
+			if (done > 0) {
+				this.$q.notify({
+					type: "positive",
+					message: `${done} file${done === 1 ? "" : "s"} uploaded`,
+				});
+				await this.refresh();
+				await this.loadConfig();
+			}
 		},
 		createFolder() {
 			const name = this.newFolderName.trim().replace(/^\/+|\/+$/g, "");

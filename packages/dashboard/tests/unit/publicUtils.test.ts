@@ -1,11 +1,17 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchPublicSession, headPublicFile, publicApi } from "src/publicUtils";
+import {
+	fetchPublicSession,
+	headPublicFile,
+	isPublicNoteName,
+	mergePagePrefixes,
+	publicApi,
+} from "src/publicUtils";
 import {
 	clearSessionToken,
 	readSessionToken,
 	sessionAuthorization,
 	storeSessionToken,
 } from "src/sessionToken";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const TOKEN = "YWRtaW46c2VjcmV0";
 
@@ -80,5 +86,43 @@ describe("headPublicFile", () => {
 		await headPublicFile("reports/my note.md");
 
 		expect(head).toHaveBeenCalledWith("/pub/reports/my%20note.md");
+	});
+});
+
+describe("mergePagePrefixes", () => {
+	it("keeps the folders an earlier page reported", () => {
+		expect(mergePagePrefixes(["docs/"], ["photos/"])).toEqual([
+			"docs/",
+			"photos/",
+		]);
+	});
+
+	it("returns the previous list when a page has no folders", () => {
+		expect(mergePagePrefixes(["docs/"], [])).toEqual(["docs/"]);
+		expect(mergePagePrefixes(["docs/"], undefined)).toEqual(["docs/"]);
+	});
+
+	it("does not repeat a prefix a later page lists again", () => {
+		expect(mergePagePrefixes(["docs/"], ["docs/"])).toEqual(["docs/"]);
+	});
+});
+
+describe("isPublicNoteName", () => {
+	it("accepts a note name and a note inside a notes sub-folder", () => {
+		expect(isPublicNoteName("meeting.md")).toBe(true);
+		expect(isPublicNoteName("2026/plan.md")).toBe(true);
+	});
+
+	it("rejects a name that escapes the notes area", () => {
+		expect(isPublicNoteName("../docs/report.md")).toBe(false);
+		expect(isPublicNoteName("a/../../b.md")).toBe(false);
+	});
+
+	it("rejects absolute, hidden and non-markdown names", () => {
+		expect(isPublicNoteName("/etc/passwd.md")).toBe(false);
+		expect(isPublicNoteName(".secret.md")).toBe(false);
+		expect(isPublicNoteName("dir/.hidden.md")).toBe(false);
+		expect(isPublicNoteName("notes.txt")).toBe(false);
+		expect(isPublicNoteName("")).toBe(false);
 	});
 });

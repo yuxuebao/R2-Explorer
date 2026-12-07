@@ -50,8 +50,12 @@ export async function listPublicObjects(c: AppContext) {
 		prefix = normalized.endsWith("/") ? normalized : `${normalized}/`;
 	}
 
+	// Two shapes only: "" lists the space flat (the notes view), "/" separates
+	// one folder level (the file browser). Anything else is treated as "/" so a
+	// caller cannot pick an arbitrary delimiter and get a third view of the
+	// space out of the same endpoint.
 	const delimiterParam = c.req.query("delimiter");
-	const delimiter = delimiterParam === undefined ? "/" : delimiterParam;
+	const delimiter = delimiterParam === "" ? "" : "/";
 	const cursor = c.req.query("cursor") || undefined;
 	const requestedLimit = Number(c.req.query("limit"));
 	const limit =

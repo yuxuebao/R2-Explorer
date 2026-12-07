@@ -26,7 +26,7 @@ import type { AppContext, AppEnv, R2ExplorerConfig } from "../types";
 import { getR2Bucket } from "./buckets";
 import { clientKey } from "./clientKey";
 import { hashPassword, timingSafeEqual, verifyPassword } from "./passwords";
-import { isRateLimited, recordRateLimitHit } from "./rateLimit";
+import { clearRateLimit, isRateLimited, recordRateLimitHit } from "./rateLimit";
 
 /** The only prefix a visitor can see, read or write. */
 export const PUBLIC_PREFIX = "share/";
@@ -573,6 +573,10 @@ export async function requireUploadKey(
 
 	const provided = c.req.header(PUBLIC_PASSWORD_HEADER) ?? "";
 	if (provided && (await verifyPublicPassword(provided, settings))) {
+		// A correct key clears the failures behind it. Otherwise nine wrong
+		// guesses would leave the visitor one attempt away from a lockout for
+		// the rest of the window, even though they proved they know the key.
+		clearRateLimit(failKey);
 		return;
 	}
 

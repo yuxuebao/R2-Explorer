@@ -26,6 +26,13 @@ const routes = [
 				name: "public-space",
 				component: () => import("pages/public/PublicFolderPage.vue"),
 			},
+			{
+				// The space is one page driven by query parameters. A hand-typed
+				// `/public/notes` would otherwise match `/:bucket/notes` below and
+				// open the private notes app with `public` as the bucket name.
+				path: ":pathMatch(.*)*",
+				redirect: (to) => ({ path: "/public", query: to.query }),
+			},
 		],
 	},
 	{

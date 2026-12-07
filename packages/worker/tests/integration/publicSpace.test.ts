@@ -232,9 +232,80 @@ describe("Public space", () => {
 			expect(overflow.status).toBe(507);
 			await overflow.text();
 		});
+
+		it("does not spend a write when the upload is refused for size", async () => {
+			const app = publicApp({
+				publicSpace: {
+					bucket: BINDING,
+					uploadBytesPerDay: 4,
+					writeLimitPerDay: 2,
+				},
+			});
+
+			const first = await upload(app, "/pub/one.txt", "abcd");
+			expect(first.status).toBe(200);
+			await first.text();
+
+			// The byte allowance is spent, so this one is refused. If the write
+			// counter were taken first, it would now be empty as well.
+			const refused = await upload(app, "/pub/two.txt", "e");
+			expect(refused.status).toBe(429);
+			await refused.text();
+
+			// A zero-byte folder marker costs no bytes and must still fit in the
+			// one write that is left.
+			const folder = await upload(app, "/pub/folder/", "");
+			expect(folder.status).toBe(200);
+			await folder.text();
+		});
+
+		it("forgets the failures behind a correct upload key", async () => {
+			const app = publicApp();
+			const wrong = { "X-Upload-Key": "not-the-key" };
+
+			// Nine misses leave the bucket one token short of a lockout.
+			for (let attempt = 0; attempt < 9; attempt++) {
+				const rejected = await upload(app, "/pub/a.txt", "a", wrong);
+				expect(rejected.status).toBe(401);
+				await rejected.text();
+			}
+
+			const accepted = await upload(app, "/pub/a.txt", "a");
+			expect(accepted.status).toBe(200);
+			await accepted.text();
+
+			// Without clearing the counter this miss would hit zero, and the
+			// correct key below would answer 429 for the rest of the window.
+			const oneMore = await upload(app, "/pub/b.txt", "b", wrong);
+			expect(oneMore.status).toBe(401);
+			await oneMore.text();
+
+			const acceptedAgain = await upload(app, "/pub/b.txt", "b");
+			expect(acceptedAgain.status).toBe(200);
+			await acceptedAgain.text();
+		});
 	});
 
 	describe("listing", () => {
+		it("treats an unknown delimiter as the default one", async () => {
+			const app = publicApp();
+			await upload(app, "/pub/root.txt", "root");
+			await upload(app, "/pub/docs/nested.txt", "nested");
+
+			// Only "" (flat) and "/" (one level) are offered to the UI. A caller
+			// asking for something else gets the default view rather than a
+			// third shape of the same space.
+			const response = await call(app, "/pub?prefix=&delimiter=xyz");
+			expect(response.status).toBe(200);
+			const body = (await response.json()) as {
+				objects: Array<{ key: string }>;
+				prefixes: string[];
+			};
+
+			expect(body.objects.map((object) => object.key)).toEqual(["root.txt"]);
+			expect(body.prefixes).toEqual(["docs/"]);
+		});
+
 		it("returns keys relative to the space and no metadata", async () => {
 			const app = publicApp();
 			await upload(app, "/pub/root.txt", "root");
@@ -344,6 +415,23 @@ describe("Public space", () => {
 			const app = publicApp();
 			const response = await call(app, "/pub/ghost.txt");
 			expect(response.status).toBe(404);
+			await response.text();
+		});
+
+		it("escapes the characters RFC 5987 reserves in the file name", async () => {
+			const app = publicApp();
+			const name = "it's (draft) *.txt";
+			await upload(app, `/pub/${encodeURIComponent(name)}`, "hello");
+
+			const response = await call(app, `/pub/${encodeURIComponent(name)}`);
+			expect(response.status).toBe(200);
+			const disposition = response.headers.get("content-disposition") ?? "";
+			// `'` separates the charset from the value and the other three are
+			// outside attr-char, so a browser could cut the name short without
+			// this escaping.
+			expect(disposition).toContain(
+				"filename*=UTF-8''it%27s%20%28draft%29%20%2A.txt",
+			);
 			await response.text();
 		});
 	});
@@ -1066,6 +1154,27 @@ describe("Public space", () => {
 		});
 
 		describe("cross-space copy", () => {
+			it("refuses more keys than one batch can carry", async () => {
+				const app = adminApp();
+				const keys = Array.from(
+					{ length: 13 },
+					(_, index) => `file-${index}.txt`,
+				);
+				for (const key of keys) await upload(app, `/pub/${key}`, "x");
+
+				// A keyed copy cannot resume from a cursor, so answering 200 for a
+				// cut batch would lose the rest without any way to ask for them.
+				const response = await call(
+					app,
+					"/api/public/copy-to-private",
+					"POST",
+					{ keys, destinationBucket: PRIVATE_BINDING },
+					{ "Content-Type": "application/json" },
+				);
+				expect(response.status).toBe(400);
+				await response.text();
+			});
+
 			it("copies a private file into the public space and keeps the source", async () => {
 				const app = adminApp();
 				const privateBucket = env[PRIVATE_BINDING] as R2Bucket;

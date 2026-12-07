@@ -290,18 +290,24 @@ export default defineComponent({
 			await this.backend.listNotes();
 		},
 		openNote(note) {
-			if (this.isDirty && !this.confirmDiscard()) {
-				return;
-			}
+			// The page's route guard asks before the draft is dropped, so this
+			// navigation does not need to ask as well: two prompts for one
+			// action is worse than one.
 			this.backend.openNote(note.key);
 		},
 		confirmDiscard() {
-			return window.confirm("You have unsaved changes. Discard them?");
+			const discard = window.confirm("You have unsaved changes. Discard them?");
+			if (discard) {
+				// Roll back now. A confirmed discard has to leave `isDirty`
+				// false, otherwise the route guard for the navigation this
+				// confirmation is about would ask the same question again.
+				this.content = this.savedContent;
+				this.debouncedContent = this.savedContent;
+			}
+			return discard;
 		},
 		closeNote() {
-			if (this.isDirty && !this.confirmDiscard()) {
-				return;
-			}
+			// The route guard owns the confirmation, as in `openNote`.
 			this.backend.closeNote();
 		},
 		handleBeforeUnload(e) {
@@ -486,12 +492,8 @@ export default defineComponent({
 				});
 		},
 	},
-	beforeRouteLeave() {
-		if (this.isDirty && !this.confirmDiscard()) return false;
-	},
-	beforeRouteUpdate() {
-		if (this.isDirty && !this.confirmDiscard()) return false;
-	},
+	// Route guards live on the page components. Vue Router only calls them on
+	// the component a route renders, so one here would never run.
 	async created() {
 		if (!this.enabled) return;
 		await this.reload();

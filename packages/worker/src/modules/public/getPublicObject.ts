@@ -1,3 +1,4 @@
+import { encodeDownloadName } from "../../foundation/downloadName";
 import {
 	normalizePublicKey,
 	publicObjectKey,
@@ -36,7 +37,7 @@ export async function getPublicObject(c: AppContext) {
 	const headers = new Headers({
 		"content-type": "application/octet-stream",
 		"content-length": object.size.toString(),
-		"content-disposition": `attachment; filename="${asciiFileName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+		"content-disposition": `attachment; filename="${asciiFileName}"; filename*=UTF-8''${encodeDownloadName(fileName)}`,
 		"content-security-policy": "sandbox",
 		"x-content-type-options": "nosniff",
 		"referrer-policy": "no-referrer",

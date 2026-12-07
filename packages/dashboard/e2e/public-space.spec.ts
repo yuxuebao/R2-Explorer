@@ -74,6 +74,43 @@ test.describe("public space", () => {
 		await expect(items.filter({ hasText: "New Note" })).toHaveCount(0);
 	});
 
+	test("sends a hand-typed /public/notes to the space, not the login form", async ({
+		page,
+	}) => {
+		// `/:bucket/notes` would otherwise match with bucket="public" and open
+		// the private notes app, which requires a session.
+		await page.goto("/public/notes");
+
+		await expect(page.getByText("Public files")).toBeVisible();
+		await expect(page).not.toHaveURL(/\/auth\/login/);
+		await expect(page).toHaveURL(/\/public$/);
+	});
+
+	test("does not let a note URL reach the file browser", async ({
+		page,
+		request,
+	}) => {
+		await seedFile(request, "docs/secret.txt", "top secret");
+
+		const fetched: string[] = [];
+		page.on("request", (req) => {
+			if (req.url().includes("/pub/")) fetched.push(req.url());
+		});
+
+		await page.goto("/public?view=notes&note=..%2Fdocs%2Fsecret.txt");
+
+		// The browser resolves `/pub/notes/../docs/secret.txt` to
+		// `/pub/docs/secret.txt`, so the name is refused before any request.
+		await expect(
+			page.getByRole("button", { name: "Notes", exact: true }),
+		).toBeVisible();
+		expect(
+			fetched.some((url) =>
+				decodeURIComponent(url).includes("docs/secret.txt"),
+			),
+		).toBe(false);
+	});
+
 	test("uploads a file after the upload key is entered", async ({ page }) => {
 		await page.goto("/public");
 

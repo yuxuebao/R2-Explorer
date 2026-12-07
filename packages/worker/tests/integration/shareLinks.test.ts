@@ -329,6 +329,23 @@ describe("Share Links Endpoints", () => {
 			expect(response.status).toBe(404);
 		});
 
+		it("answers 404 for a share record that cannot be parsed", async () => {
+			// A record left behind by an older version, or cut short by a failed
+			// write, must not turn into a 500 on a public endpoint.
+			await MY_TEST_BUCKET_1.put(
+				".r2-explorer/sharable-links/broken.json",
+				"{not json",
+			);
+
+			const request = new Request("http://localhost/share/broken", {
+				method: "GET",
+			});
+			const response = await app.fetch(request, env, createExecutionContext());
+
+			expect(response.status).toBe(404);
+			await response.text();
+		});
+
 		it("does not serve a share that points at an application-internal object", async () => {
 			// Records written before the prefix guard existed can still name an
 			// internal key. Serving one would expose a password hash or inbox

@@ -72,17 +72,14 @@ const PATH_GROUPS: PathGroup[] = [
 		windowMs: HOUR_MS,
 	},
 	{
+		// The anonymous space and its config endpoint share one counter, so
+		// `/public/config` cannot become an unmetered way to probe a deployment
+		// while `/pub` stays capped.
 		id: "request-public",
-		matches: (path) => path.startsWith("/pub/") || path === "/pub",
-		max: MAX_PUBLIC_REQUESTS_PER_DAY,
-		windowMs: DAY_MS,
-		dynamic: true,
-	},
-	{
-		// The unauthenticated config endpoint. Grouped with the space so it
-		// cannot become an unmetered way to probe a deployment.
-		id: "request-public",
-		matches: (path) => path.startsWith("/public/"),
+		matches: (path) =>
+			path.startsWith("/pub/") ||
+			path === "/pub" ||
+			path.startsWith("/public/"),
 		max: MAX_PUBLIC_REQUESTS_PER_DAY,
 		windowMs: DAY_MS,
 		dynamic: true,

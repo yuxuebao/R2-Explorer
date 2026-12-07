@@ -9,7 +9,11 @@ export default boot(async ({ app, router, store }) => {
 	// The path is read from the location rather than from the router, whose
 	// initial navigation has not resolved when boot files run.
 	const path = window.location.pathname.replace(/\/+$/, "");
-	if (path === "/public") return;
+	// Anything under `/public` belongs to the anonymous space, including a
+	// sub-path the router redirects back to the single page. Testing for the
+	// exact path sent `/public/notes` down the authenticated boot, which
+	// redirected every visitor to the login form.
+	if (path === "/public" || path.startsWith("/public/")) return;
 
 	// Check if theres any auth token stored, if there is, try to fetch or redirect
 	const authStore = useAuthStore(store);

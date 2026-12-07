@@ -1,10 +1,10 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import {
-	createRouter,
-	createMemoryHistory,
-	type RouteRecordRaw,
-} from "vue-router";
 import routes from "src/router/routes";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	type RouteRecordRaw,
+	createMemoryHistory,
+	createRouter,
+} from "vue-router";
 
 // Stub all heavy components that would trigger side effects
 vi.mock("layouts/MainLayout.vue", () => ({
@@ -18,6 +18,12 @@ vi.mock("pages/files/FilesFolderPage.vue", () => ({
 }));
 vi.mock("pages/email/EmailFolderPage.vue", () => ({
 	default: { name: "EmailFolderPage", template: "<div />" },
+}));
+vi.mock("layouts/PublicLayout.vue", () => ({
+	default: { name: "PublicLayout", template: "<router-view />" },
+}));
+vi.mock("pages/public/PublicFolderPage.vue", () => ({
+	default: { name: "PublicFolderPage", template: "<div />" },
 }));
 
 function createTestRouter() {
@@ -83,6 +89,28 @@ describe("routes", () => {
 		await router.isReady();
 
 		expect(router.currentRoute.value.name).toBe("login");
+	});
+
+	describe("the anonymous space", () => {
+		it("resolves /public to public-space", async () => {
+			const router = createTestRouter();
+			await router.push("/public");
+			await router.isReady();
+
+			expect(router.currentRoute.value.name).toBe("public-space");
+		});
+
+		it("sends /public/notes back to public-space instead of the private notes app", async () => {
+			const router = createTestRouter();
+			await router.push("/public/notes?view=notes");
+			await router.isReady();
+
+			// `/:bucket/notes` would otherwise match with bucket="public" and
+			// render the private notes app for an anonymous visitor.
+			expect(router.currentRoute.value.name).toBe("public-space");
+			expect(router.currentRoute.value.params.bucket).toBeUndefined();
+			expect(router.currentRoute.value.query.view).toBe("notes");
+		});
 	});
 
 	describe("backward-compat redirects", () => {

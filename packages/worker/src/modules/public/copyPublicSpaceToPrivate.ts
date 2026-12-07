@@ -162,10 +162,16 @@ export class CopyPublicSpaceToPrivate extends OpenAPIRoute {
 		const missing: string[] = [];
 
 		if (body.keys?.length) {
-			const selected = body.keys.slice(0, limit);
-			hasMore = body.keys.length > selected.length;
+			// No cursor can express "the rest of these keys", so a batch cut at
+			// the limit would lose files with nothing to resume from. Refuse the
+			// request instead: the caller then knows to send fewer.
+			if (body.keys.length > limit) {
+				throw new HTTPException(400, {
+					message: `At most ${limit} keys can be copied per request`,
+				});
+			}
 
-			for (const raw of selected) {
+			for (const raw of body.keys) {
 				const relative = normalizePublicKey(raw);
 				const sourceKey = publicObjectKey(relative);
 				const head = await sourceBucket.head(sourceKey);

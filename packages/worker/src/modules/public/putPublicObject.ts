@@ -36,7 +36,8 @@ import type { AppContext } from "../../types";
  * 3. The daily byte allowance is per address, and every upload charges its full
  *    size — an overwrite charges again. Refunding a replaced object would raise
  *    the question of whose allowance to credit when one address overwrites
- *    another's file.
+ *    another's file. It is checked before the write counter, which is consumed,
+ *    so a request refused for size costs no write.
  * 4. The quota check uses the *difference* against the object being replaced,
  *    so replacing a 90 MB file with another 90 MB file is free in storage
  *    terms, and a space that is full cannot be filled further even by
@@ -82,6 +83,11 @@ export async function putPublicObject(c: AppContext) {
 			});
 		}
 
+		// The byte allowance is only a check; the write counter is consumed.
+		// Testing bytes first means an upload refused for size does not also
+		// spend one of the day's writes.
+		assertUploadBytes(clientKey(c), declaredSize, settings.uploadBytesPerDay);
+
 		const blocked = assertPublicWriteAllowed(c, settings.writeLimitPerDay);
 		if (blocked) {
 			throw tooManyWrites(
@@ -89,8 +95,6 @@ export async function putPublicObject(c: AppContext) {
 				"Daily write allowance exceeded for this address",
 			);
 		}
-
-		assertUploadBytes(clientKey(c), declaredSize, settings.uploadBytesPerDay);
 
 		const key = publicObjectKey(relative);
 
