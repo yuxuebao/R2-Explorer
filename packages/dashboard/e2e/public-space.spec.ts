@@ -64,6 +64,14 @@ test.describe("public space", () => {
 		await expect(
 			page.getByRole("button", { name: "Notes", exact: true }),
 		).toBeVisible();
+
+		// The New menu offers files and folders only. Notes are created from
+		// the notes view, as they are in the private space.
+		await page.getByRole("button", { name: "New", exact: true }).click();
+		const items = page.locator(".q-menu .q-item");
+		await expect(items).toHaveCount(3);
+		await expect(items.filter({ hasText: "New File" })).toHaveCount(1);
+		await expect(items.filter({ hasText: "New Note" })).toHaveCount(0);
 	});
 
 	test("uploads a file after the upload key is entered", async ({ page }) => {
@@ -359,11 +367,11 @@ test.describe("public space", () => {
 		}, KEY);
 		await page.goto("/public");
 
-		await page.getByRole("button", { name: "New", exact: true }).click();
-		await page.locator(".q-menu").getByText("New Note").click();
-
-		// New Note switches to the Notes view, just like the private sidebar.
+		// Notes have their own view; the New menu no longer creates one,
+		// matching the private sidebar.
+		await page.getByRole("button", { name: "Notes", exact: true }).click();
 		await expect(page).toHaveURL(/view=notes/);
+		await page.getByTestId("new-note-btn").click();
 		await page.getByTestId("new-note-name").fill("meeting");
 		await page.getByTestId("create-note-btn").click();
 
@@ -380,38 +388,37 @@ test.describe("public space", () => {
 			"# Meeting notes\nhello",
 		);
 		await page.getByRole("button", { name: "Preview", exact: true }).click();
-		await expect(page.getByTestId("note-preview")).toContainText("Meeting notes");
+		await expect(page.getByTestId("note-preview")).toContainText(
+			"Meeting notes",
+		);
 	});
 
-	test("lists notes from every folder in the notes view", async ({
+	test("keeps the notes area and the file browser apart", async ({
 		page,
 		request,
 	}) => {
-		await seedFile(request, "readme.md", "# one");
-		await seedFile(request, "reports/q1.md", "# two");
-		await seedFile(request, "photo.txt", "plain");
-		await seedFile(request, "image.png", "not a note");
+		await seedFile(request, "notes/meeting.md", "# notes");
+		await seedFile(request, "notes/photo.txt", "not markdown");
+		await seedFile(request, "readme.md", "# file");
+		await seedFile(request, "reports/q1.md", "# nested file");
 
 		await page.goto("/public");
 		await page.getByRole("button", { name: "Notes", exact: true }).click();
 
 		await expect(page).toHaveURL(/view=notes/);
-		// Notes span folders, so the nested one keeps its path in the title.
+		// Only the notes area, and only markdown: files the browser owns stay
+		// out of this list, including the .md ones.
 		await expect(
-			page.getByTestId("note-item").filter({ hasText: "readme" }),
+			page.getByTestId("note-item").filter({ hasText: "meeting" }),
 		).toBeVisible();
-		await expect(
-			page.getByTestId("note-item").filter({ hasText: "reports/q1" }),
-		).toBeVisible();
-		await expect(
-			page.getByTestId("note-item").filter({ hasText: "photo" }),
-		).toBeVisible();
-		await expect(
-			page.getByTestId("note-item").filter({ hasText: "image" }),
-		).toHaveCount(0);
+		await expect(page.getByTestId("note-item")).toHaveCount(1);
 
-		await page.getByTestId("note-item").filter({ hasText: "reports/q1" }).click();
-		await expect(page.getByTestId("note-textarea")).toHaveValue("# two");
+		// And the browser does not offer the notes area as a folder.
+		await page.getByRole("button", { name: "Files", exact: true }).click();
+		await expect(page).toHaveURL(/\/public$/);
+		const rows = page.locator("tbody tr");
+		await expect(rows.filter({ hasText: "notes" })).toHaveCount(0);
+		await expect(rows.filter({ hasText: "readme.md" })).toHaveCount(1);
 	});
 
 	test("deletes a note from the shared notes editor", async ({
@@ -421,7 +428,7 @@ test.describe("public space", () => {
 		await page.addInitScript((key) => {
 			window.localStorage.setItem("r2-explorer-public-key", key);
 		}, KEY);
-		await seedFile(request, "remove-me.md", "# goodbye");
+		await seedFile(request, "notes/remove-me.md", "# goodbye");
 
 		await page.goto("/public?view=notes&note=remove-me.md");
 		await expect(page.getByTestId("note-textarea")).toHaveValue("# goodbye");

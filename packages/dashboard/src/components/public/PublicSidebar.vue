@@ -4,14 +4,6 @@
       <q-btn v-if="publicState.enabled" color="green" icon="add" stack class="q-mb-lg" label="New">
         <q-menu>
           <q-list>
-            <q-item clickable v-close-popup @click="$bus.emit('public:new-note')">
-              <q-item-section>
-                <q-item-label>
-                  <q-icon name="note_add" size="sm" />
-                  New Note
-                </q-item-label>
-              </q-item-section>
-            </q-item>
             <q-item clickable v-close-popup @click="$bus.emit('public:new-file')">
               <q-item-section>
                 <q-item-label>
@@ -85,8 +77,8 @@ export default defineComponent({
 			this.$router.push({ name: "files-home", params: { bucket } });
 		},
 		keepFolder(query) {
-			// The folder only applies to the files view: notes are listed across
-			// the whole space.
+			// The folder only applies to the files view: the notes view has its
+			// own area and ignores the file browser's position.
 			const folder = this.$route.query.folder;
 			if (typeof folder === "string" && folder) query.folder = folder;
 			return query;

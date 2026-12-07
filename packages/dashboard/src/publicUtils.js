@@ -103,6 +103,23 @@ export async function listPublicObjects(folder, cursor = null, options = {}) {
 /** Editing is limited to the formats the space can show as text. */
 export const MAX_PUBLIC_EDIT_BYTES = 2 * 1024 * 1024;
 
+/**
+ * Where the shared notes live, relative to the space root.
+ *
+ * The private space keeps its notes under `.r2-explorer/notes/`, a hidden
+ * prefix the file browser skips. The public space cannot copy that: the worker
+ * rejects hidden segments so that nothing lands where visitors cannot see it.
+ * A visible `notes/` folder is the equivalent instead — the notes view reads
+ * only this prefix, and the file browser hides the folder, so neither side
+ * shows the other's files.
+ */
+export const PUBLIC_NOTES_PREFIX = "notes/";
+
+/** Notes are markdown, matching the private notes app. */
+export function isPublicNotePath(key) {
+	return /\.md$/i.test(key);
+}
+
 export function isEditablePublicFile(name) {
 	return /\.(txt|md|markdown)$/i.test(name);
 }

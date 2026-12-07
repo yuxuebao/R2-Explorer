@@ -282,6 +282,7 @@ import {
 } from "src/publicState";
 import {
 	MAX_PUBLIC_EDIT_BYTES,
+	PUBLIC_NOTES_PREFIX,
 	createPublicFolder,
 	deletePublicFile,
 	deletePublicFolder,
@@ -289,6 +290,7 @@ import {
 	fetchPublicSession,
 	headPublicFile,
 	isEditablePublicFile,
+	isPublicNotePath,
 	listPublicObjects,
 	movePublicFile,
 	movePublicFolder,
@@ -336,7 +338,6 @@ export default defineComponent({
 		editorPath: "",
 		editorText: "",
 		savingNote: false,
-		publicCreateRequest: 0,
 		moveDialog: false,
 		moveSource: "",
 		moveDestination: "",
@@ -389,7 +390,11 @@ export default defineComponent({
 		},
 		folder() {
 			const value = this.$route.query.folder;
-			return typeof value === "string" ? value.replace(/^\/+/, "") : "";
+			const path = typeof value === "string" ? value.replace(/^\/+/, "") : "";
+			// The notes area belongs to the notes view. A hand-typed folder
+			// lands on the root rather than exposing it in the file browser.
+			if (path === "notes" || path.startsWith(PUBLIC_NOTES_PREFIX)) return "";
+			return path;
 		},
 		selectedNote() {
 			const note = this.$route.query.note;
@@ -397,8 +402,8 @@ export default defineComponent({
 		},
 		/**
 		 * The shared notes editor reads and writes through this adapter: public
-		 * notes use the upload key and flat object keys, while private notes use
-		 * the dashboard API and a fixed prefix.
+		 * notes use the upload key and keys relative to the notes area, while
+		 * private notes use the dashboard API and a fixed prefix.
 		 */
 		notesBackend() {
 			return {
@@ -406,21 +411,23 @@ export default defineComponent({
 				canWrite: this.config.enabled !== false,
 				loading: this.loading,
 				selectedKey: this.selectedNote,
-				createRequest: this.publicCreateRequest,
 				notes: this.notes.map((object) => {
 					const date = new Date(object.uploaded);
+					// Keys stay relative to the notes area: the workspace only
+					// ever names a note, so the prefix is this page's business.
+					const name = object.key.slice(PUBLIC_NOTES_PREFIX.length);
 					return {
-						key: object.key,
-						title: object.key.replace(/\.(md|txt|markdown)$/i, ""),
+						key: name,
+						title: name.replace(/\.md$/i, ""),
 						caption: Number.isNaN(date.getTime()) ? "" : timeSince(date),
 					};
 				}),
 				listNotes: () => this.loadNotes(),
-				readNote: (key) => readPublicText(key),
+				readNote: (key) => readPublicText(this.noteKey(key)),
 				writeNote: (key, content) =>
 					this.runWrite(
 						async () => {
-							await savePublicText(key, content, this.key);
+							await savePublicText(this.noteKey(key), content, this.key);
 							await this.loadConfig();
 						},
 						{ rethrow: true, silent: true },
@@ -428,14 +435,14 @@ export default defineComponent({
 				deleteNote: (key) =>
 					this.runWrite(
 						async () => {
-							await deletePublicFile(key, this.key);
+							await deletePublicFile(this.noteKey(key), this.key);
 							await this.loadConfig();
 						},
 						{ rethrow: true, silent: true },
 					),
 				noteExists: async (key) => {
 					try {
-						await headPublicFile(key);
+						await headPublicFile(this.noteKey(key));
 						return true;
 					} catch (error) {
 						if (publicStatus(error) === 404) return false;
@@ -514,6 +521,9 @@ export default defineComponent({
 		rows() {
 			const folders = this.prefixes
 				.filter((prefix) => !this.folder || prefix !== this.folder)
+				// The notes area belongs to the notes view: listing it here would
+				// show the other side's files in this one.
+				.filter((prefix) => prefix !== PUBLIC_NOTES_PREFIX)
 				.map((prefix) => ({
 					key: prefix,
 					name: prefix.replace(this.folder, "").replace(/\/$/, ""),
@@ -567,7 +577,6 @@ export default defineComponent({
 		// New opens a menu in the sidebar; the dialogs and the file picker live
 		// here, next to the state they read.
 		this.$bus.on("public:upload", this.pickUpload);
-		this.$bus.on("public:new-note", this.openNewNote);
 		this.$bus.on("public:new-file", this.openNewFile);
 		this.$bus.on("public:new-folder", this.openNewFolder);
 		await this.loadConfig();
@@ -576,7 +585,6 @@ export default defineComponent({
 	},
 	beforeUnmount() {
 		this.$bus.off("public:upload", this.pickUpload);
-		this.$bus.off("public:new-note", this.openNewNote);
 		this.$bus.off("public:new-file", this.openNewFile);
 		this.$bus.off("public:new-folder", this.openNewFolder);
 	},
@@ -629,14 +637,14 @@ export default defineComponent({
 				return;
 			}
 			try {
-				// One flat listing of the whole space: notes live wherever the
-				// visitor put them, so the folder plays no part in this view.
-				const page = await listPublicObjects("", null, {
+				// Only the notes area. The file browser's folders are not notes,
+				// and neither are the .txt files sitting in them.
+				const page = await listPublicObjects(PUBLIC_NOTES_PREFIX, null, {
 					delimiter: "",
 					limit: 1000,
 				});
-				this.notes = page.objects.filter((object) =>
-					isEditablePublicFile(object.key),
+				this.notes = page.objects.filter(
+					(object) => !object.key.endsWith("/") && isPublicNotePath(object.key),
 				);
 				this.truncated = Boolean(page.truncated);
 				this.usedBytes = page.usage?.used ?? null;
@@ -646,6 +654,10 @@ export default defineComponent({
 			} finally {
 				this.loading = false;
 			}
+		},
+		/** Full object key for a note name; the workspace only sees the name. */
+		noteKey(name) {
+			return `${PUBLIC_NOTES_PREFIX}${name}`;
 		},
 		async fetchPage() {
 			const page = await listPublicObjects(this.folder, this.cursor);
@@ -692,14 +704,6 @@ export default defineComponent({
 			// The ref is a plain input element, which has no `pickFiles`; calling
 			// one of those was why the Upload button did nothing at all.
 			this.$refs.filePicker?.click();
-		},
-		async openNewNote() {
-			// Match the private Notes page: the sidebar entry opens the shared
-			// editor, not a file-creation dialog in the current folder.
-			if (this.view !== "notes") {
-				await this.$router.push({ path: "/public", query: { view: "notes" } });
-			}
-			this.publicCreateRequest++;
 		},
 		openNewFile() {
 			this.newFileName = "";
@@ -854,6 +858,15 @@ export default defineComponent({
 				this.$q.notify({
 					type: "warning",
 					message: "A folder name cannot be empty or contain /",
+				});
+				return;
+			}
+			// `notes` at the top level is the notes area, which the file browser
+			// hides. Creating it here would make a folder the visitor cannot see.
+			if (!this.folder && name === PUBLIC_NOTES_PREFIX.slice(0, -1)) {
+				this.$q.notify({
+					type: "warning",
+					message: `"${name}" is reserved for notes`,
 				});
 				return;
 			}

@@ -14,11 +14,12 @@ The feature is **off until you bind a bucket**. Without the binding every
 so single-bucket deployments are unaffected.
 
 Visitors use it at `/public`, a page with no login. Its sidebar mirrors the
-private space: **New** (New Note, New File, New Folder, Upload Files), **Files**
-and **Notes**. Files browses one folder at a time; Notes uses the same
-master-detail editor as the private Notes app and lists every `.txt` and `.md`
-file in the space, wherever it sits. The dashboard itself is unchanged and
-still requires its own credentials.
+private space: **New** (New File, New Folder, Upload Files), **Files** and
+**Notes**. Files browses one folder at a time. Notes uses the same master-detail
+editor as the private Notes app and reads a separate area under `notes/`,
+markdown only: the file browser hides that folder and the notes view lists
+nothing else, so neither side shows the other's files. The dashboard itself is
+unchanged and still requires its own credentials.
 
 ## Setup
 
@@ -285,10 +286,11 @@ Two consequences worth knowing:
 
 The public Notes view uses the same editor as private Notes: a note list, a
 Markdown text area with **Edit/Preview**, **Save**, **Delete**, and an unsaved-
-changes guard when switching notes or leaving the page. **New → New Note**
-switches to the Notes view and opens the shared create dialog; nested notes are
-addressed by their full path (`reports/q1.md`). The **Edit** action on the Files
-view still opens a plain text editor for an existing `.txt` or `.md` file.
+changes guard when switching notes or leaving the page. **New Note** inside the
+notes view opens the shared create dialog. Notes live under `notes/` and are
+addressed by name alone (`meeting.md`), the way the private app addresses
+`.r2-explorer/notes/meeting.md`. The **Edit** action on the Files view still
+opens a plain text editor for an existing `.txt` or `.md` file.
 Saving is an ordinary upload, so it needs the upload key and counts against the
 write allowance.
 
