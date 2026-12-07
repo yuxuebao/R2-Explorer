@@ -12,9 +12,11 @@ import { readOnlyMiddleware } from "./foundation/middlewares/readonly";
 import { timingSafeEqual } from "./foundation/passwords";
 import { requestRateLimit } from "./foundation/requestLimit";
 import { settings } from "./foundation/settings";
+import { CopyFolder } from "./modules/buckets/copyFolder";
 import { CopyObject } from "./modules/buckets/copyObject";
 import { CreateFolder } from "./modules/buckets/createFolder";
 import { CreateShareLink } from "./modules/buckets/createShareLink";
+import { DeleteFolder } from "./modules/buckets/deleteFolder";
 import { DeleteObject } from "./modules/buckets/deleteObject";
 import { DeleteShareLink } from "./modules/buckets/deleteShareLink";
 import { GetObject } from "./modules/buckets/getObject";
@@ -22,6 +24,7 @@ import { GetShareLink } from "./modules/buckets/getShareLink";
 import { HeadObject } from "./modules/buckets/headObject";
 import { ListObjects } from "./modules/buckets/listObjects";
 import { ListShares } from "./modules/buckets/listShares";
+import { MoveFolder } from "./modules/buckets/moveFolder";
 import { MoveObject } from "./modules/buckets/moveObject";
 import { CompleteUpload } from "./modules/buckets/multipart/completeUpload";
 import { CreateUpload } from "./modules/buckets/multipart/createUpload";
@@ -33,9 +36,11 @@ import { receiveEmail } from "./modules/emails/receiveEmail";
 import { SendEmail } from "./modules/emails/sendEmail";
 import { ClearPublicSpace } from "./modules/public/clearPublicSpace";
 import { CopyPublicSpaceToPrivate } from "./modules/public/copyPublicSpaceToPrivate";
+import { deletePublicFolder } from "./modules/public/deletePublicFolder";
 import { deletePublicObject } from "./modules/public/deletePublicObject";
 import { getPublicObject } from "./modules/public/getPublicObject";
 import { listPublicObjects } from "./modules/public/listPublic";
+import { movePublicFolder } from "./modules/public/movePublicFolder";
 import { movePublicObject } from "./modules/public/movePublicObject";
 import {
 	GetPublicSpaceSettings,
@@ -170,6 +175,11 @@ export function R2Explorer(config?: R2ExplorerConfig) {
 	openapi.post("/api/buckets/:bucket/move", MoveObject);
 	openapi.post("/api/buckets/:bucket/copy", CopyObject);
 	openapi.post("/api/buckets/:bucket/folder", CreateFolder);
+	// Folder routes share the "folder" segment with create, so they come after
+	// it and carry their own verb in the path rather than a query flag.
+	openapi.post("/api/buckets/:bucket/folder/move", MoveFolder);
+	openapi.post("/api/buckets/:bucket/folder/copy", CopyFolder);
+	openapi.post("/api/buckets/:bucket/folder/delete", DeleteFolder);
 	openapi.post("/api/buckets/:bucket/upload", PutObject);
 	openapi.post("/api/buckets/:bucket/multipart/create", CreateUpload);
 	openapi.post("/api/buckets/:bucket/multipart/upload", PartUpload);
@@ -209,6 +219,10 @@ export function R2Explorer(config?: R2ExplorerConfig) {
 	// Registered before the wildcard routes for clarity; only POST reaches it,
 	// so a file that happens to be named "move" still downloads normally.
 	app.post("/pub/move", movePublicObject);
+	// A folder spans many keys, so a single DELETE could only remove its
+	// marker; these two walk the prefix one page per call.
+	app.post("/pub/folder/move", movePublicFolder);
+	app.post("/pub/folder/delete", deletePublicFolder);
 	app.on(["GET", "HEAD"], "/pub/*", getPublicObject);
 	app.put("/pub/*", putPublicObject);
 	app.delete("/pub/*", deletePublicObject);

@@ -125,6 +125,8 @@ outside that prefix: it is not counted against the space's size limit, and the
 | `PUT` | `/pub/<path>` | `X-Upload-Key` | Upload one file, or create a folder with a trailing `/` |
 | `DELETE` | `/pub/<path>` | `X-Upload-Key` | Delete one file |
 | `POST` | `/pub/move` | `X-Upload-Key` | Rename or move one file inside `share/` |
+| `POST` | `/pub/folder/move` | `X-Upload-Key` | Move a folder and everything under it |
+| `POST` | `/pub/folder/delete` | `X-Upload-Key` | Delete a folder and everything under it |
 | `GET` | `/public/config` | none | Whether the space is available, the file limit, and remaining room |
 | `GET`/`POST` | `/api/public/settings` | dashboard auth | Read or change the settings |
 | `POST` | `/api/public/clear` | dashboard auth | Delete everything in `share/` |
@@ -136,17 +138,34 @@ rename cannot turn a `.zip` into a `.html`. Anonymous visitors can only
 rearrange the public area: the endpoint has no way to name another bucket, and
 the write allowance is charged once per move.
 
-Moving between spaces is an administrator action, through the authenticated
-move route:
+A move never crosses spaces. `POST /pub/move` and `POST /pub/folder/move` only
+reach within `share/`, and the authenticated folder route only rearranges one
+private bucket:
 
 ```json
-POST /api/buckets/my-private-bucket/move
-{ "oldKey": "<base64>", "newKey": "<base64>", "destinationBucket": "PUBLIC_BUCKET" }
+POST /api/buckets/my-private-bucket/folder/move
+{ "key": "<base64 of docs/>", "destination": "<base64 of archive/docs/>" }
 ```
 
-Keys moved into or out of the public bucket must stay under `share/`; the
-settings object is refused, and a move into the public space is checked against
-its 1 GB budget as well as the per-file limit.
+Crossing spaces is a copy, which is the operation that cannot lose a file:
+
+```json
+POST /api/buckets/my-private-bucket/folder/copy
+{ "key": "<base64 of docs/>", "destination": "<base64 of share/docs/>", "destinationBucket": "PUBLIC_BUCKET" }
+```
+
+`destinationBucket` is required and must differ from the source bucket. Keys
+copied into or out of the public bucket must stay under `share/`; the settings
+object is refused, and a copy into the public space is checked against its 1 GB
+budget as well as the per-file limit.
+
+The three folder routes (`/folder/move`, `/folder/copy`, `/folder/delete`) work
+one page of a folder per call — eight objects, because each costs up to four
+subrequests and a Workers Free request allows fifty. Each returns
+`{"count": n, "bytes": n, "hasMore": true, "cursor": "…"}`; the caller repeats
+with `cursor` until `hasMore` is false. None of them is atomic: a page that
+fails midway leaves what it already did in place, which is why a move always
+writes before it deletes and a copy never deletes at all.
 
 `/api/public/copy-to-private` keeps the source and copies up to twelve files per
 call (three R2 operations each; a Workers Free request allows fifty

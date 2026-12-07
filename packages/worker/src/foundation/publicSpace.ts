@@ -390,15 +390,22 @@ export function publicObjectKey(relative: string): string {
  * objects the visitors can never see. The same guard applies in the other
  * direction: the settings object must not be movable out of the space.
  */
-export function assertKeyInsidePublicSpace(key: string, label: string): void {
+export function assertKeyInsidePublicSpace(
+	key: string,
+	label: string,
+	options: { allowFolderMarker?: boolean } = {},
+): void {
 	if (!key.startsWith(PUBLIC_PREFIX) || key.length <= PUBLIC_PREFIX.length) {
 		throw new HTTPException(400, {
 			message: `Only files under ${PUBLIC_PREFIX} can be moved in or out of the public space (${label})`,
 		});
 	}
 	// The same rules apply inside as outside: a hidden or dot segment would be
-	// invisible to visitors yet counted against the space.
-	normalizePublicKey(key.slice(PUBLIC_PREFIX.length));
+	// invisible to visitors yet counted against the space. A folder operation
+	// names a prefix, whose trailing slash the file-level rules reject.
+	normalizePublicKey(key.slice(PUBLIC_PREFIX.length), {
+		allowFolderMarker: options.allowFolderMarker,
+	});
 }
 
 /**
