@@ -61,6 +61,20 @@ export async function fetchPublicConfig() {
 	return response.data;
 }
 
+/**
+ * Whether this browser is also the dashboard administrator.
+ *
+ * Answers 200 either way, so it is safe to call from the anonymous page: the
+ * worker compares the credentials the browser attaches to every request instead
+ * of replying 401 with a challenge (which would pop the login dialog at every
+ * visitor). `buckets` and the public binding are only present for an
+ * administrator.
+ */
+export async function fetchPublicSession() {
+	const response = await publicApi.get("/public/session");
+	return response.data;
+}
+
 export async function listPublicObjects(folder, cursor = null, options = {}) {
 	const { delimiter = "/", limit = 100 } = options;
 	const response = await publicApi.get("/pub", {

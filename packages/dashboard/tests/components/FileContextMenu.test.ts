@@ -114,6 +114,42 @@ describe("FileContextMenu", () => {
 		expect(wrapper.emitted("deleteObject")).toBeTruthy();
 	});
 
+	it("hides Copy to… when the public space is not configured", async () => {
+		const wrapper = await mountWithContext(FileContextMenu, {
+			props: { prop: fileProp },
+			initialRoute: "/my-bucket/files",
+		});
+
+		const store = useMainStore();
+		store.publicSpace = { enabled: false, binding: null } as any;
+		await wrapper.vm.$nextTick();
+
+		expect(wrapper.text()).toContain("Move to…");
+		expect(wrapper.text()).not.toContain("Copy to…");
+	});
+
+	it("offers Copy to… and emits copyObject when the public space exists", async () => {
+		const wrapper = await mountWithContext(FileContextMenu, {
+			props: { prop: fileProp },
+			initialRoute: "/my-bucket/files",
+		});
+
+		const store = useMainStore();
+		store.publicSpace = {
+			enabled: true,
+			binding: "PUBLIC_BUCKET",
+			prefix: "share/",
+		} as any;
+		await wrapper.vm.$nextTick();
+
+		const items = wrapper.findAllComponents({ name: "QItem" });
+		const copyItem = items.find((item) => item.text().includes("Copy to…"));
+		expect(copyItem).toBeTruthy();
+		await copyItem!.trigger("click");
+
+		expect(wrapper.emitted("copyObject")).toEqual([[fileProp.row]]);
+	});
+
 	it("computes selectedBucket from route", async () => {
 		const wrapper = await mountWithContext(FileContextMenu, {
 			props: { prop: fileProp },

@@ -234,11 +234,17 @@ export const apiHandler = {
 	copyPublicSpaceToPrivate: (options) => {
 		return api.post("/public/copy-to-private", options);
 	},
-	copyObject: (bucket, sourceKey, destinationKey) => {
-		return api.post(`/buckets/${bucket}/copy`, {
+	copyObject: (bucket, sourceKey, destinationKey, destinationBucket) => {
+		const body = {
 			sourceKey: encode(sourceKey),
 			destinationKey: encode(destinationKey),
-		});
+		};
+		// Only sent when the copy crosses buckets, which is how a file reaches
+		// the public space; the worker treats a missing field as same-bucket.
+		if (destinationBucket && destinationBucket !== bucket) {
+			body.destinationBucket = destinationBucket;
+		}
+		return api.post(`/buckets/${bucket}/copy`, body);
 	},
 	updateMetadata: async (bucket, key, customMetadata, httpMetadata = {}) => {
 		let prefix = "";

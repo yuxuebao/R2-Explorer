@@ -15,6 +15,17 @@
         <q-item-label caption>Another folder, or the public space</q-item-label>
       </q-item-section>
     </q-item>
+    <q-item
+      clickable
+      v-close-popup
+      @click="copyObject"
+      v-if="prop.row.type === 'file' && mainStore.publicSpace?.enabled"
+    >
+      <q-item-section>
+        <q-item-label>Copy to…</q-item-label>
+        <q-item-label caption>Copy into the public space</q-item-label>
+      </q-item-section>
+    </q-item>
     <q-item clickable v-close-popup @click="duplicateObject" v-if="prop.row.type !== 'file'">
       <q-item-section>Duplicate</q-item-section>
     </q-item>
@@ -85,6 +96,9 @@ export default {
 		},
 		moveObject: function () {
 			this.$emit("moveObject", this.prop.row);
+		},
+		copyObject: function () {
+			this.$emit("copyObject", this.prop.row);
 		},
 		updateMetadataObject: function () {
 			this.$emit("updateMetadataObject", this.prop.row);

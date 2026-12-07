@@ -42,6 +42,18 @@
 
       <q-btn class="q-mb-sm" color="blue" icon="folder_copy" label="Files" stack @click="gotoFiles" />
       <q-btn class="q-mb-sm" color="blue" icon="sticky_note_2" label="Notes" stack @click="gotoNotes" />
+
+      <q-btn
+        v-if="publicState.admin"
+        class="q-mb-sm q-mt-auto"
+        color="secondary"
+        icon="home"
+        label="Home"
+        stack
+        @click="gotoPrivate"
+      >
+        <q-tooltip>Back to the private space</q-tooltip>
+      </q-btn>
     </div>
   </div>
 </template>
@@ -64,6 +76,13 @@ export default defineComponent({
 				path: "/public",
 				query: { view: "notes" },
 			});
+		},
+		gotoPrivate() {
+			const bucket = this.publicState.buckets[0];
+			// A deployment may list no private bucket; stay inert instead of
+			// pushing a named route whose required param is missing.
+			if (!bucket) return;
+			this.$router.push({ name: "files-home", params: { bucket } });
 		},
 		keepFolder(query) {
 			// The folder only applies to the files view: notes are listed across

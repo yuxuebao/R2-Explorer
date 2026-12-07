@@ -86,6 +86,24 @@
       </q-card-actions>
     </q-card>
   </q-dialog>
+  <q-dialog v-model="copyModal" @hide="reset">
+    <q-card style="min-width: 360px;">
+      <q-card-section class="row column" v-if="row">
+        <q-avatar class="q-mb-md" icon="content_copy" color="teal" text-color="white" />
+        <div class="q-mb-sm">Copy <code>{{row.name}}</code> to the public space</div>
+        <q-input v-model="copyDestination" label="Path" dense outlined hint="e.g. reports/q1.pdf" />
+        <div class="text-caption text-grey">
+          The original stays here. A file already at the destination is replaced, and the
+          public space's own size limits apply.
+        </div>
+      </q-card-section>
+
+      <q-card-actions align="right">
+        <q-btn flat label="Cancel" color="primary" v-close-popup />
+        <q-btn flat label="Copy" color="teal" :loading="loading" :disable="!copyDestination" @click="copyConfirm" />
+      </q-card-actions>
+    </q-card>
+  </q-dialog>
 </template>
 
 <script>
@@ -105,6 +123,8 @@ export default defineComponent({
 		moveModal: false,
 		moveDestination: "",
 		moveToPublic: false,
+		copyModal: false,
+		copyDestination: "",
 		deleteFolderInnerFilesCount: null,
 		newFolderName: "",
 		renameInput: "",
@@ -178,10 +198,70 @@ export default defineComponent({
 				this.loading = false;
 			}
 		},
+		/**
+		 * Copy into the public space.
+		 *
+		 * The dialog asks for a path inside that space; the worker wants the
+		 * real key, which is the path with the space's prefix in front. The
+		 * prefix is accepted both ways so a path pasted from the public page
+		 * round-trips.
+		 */
+		openCopy: function (row) {
+			if (!row || row.type !== "file") return;
+			this.row = row;
+			this.copyDestination = row.key;
+			this.copyModal = true;
+		},
+		copyConfirm: async function () {
+			const prefix = this.mainStore.publicSpace?.prefix ?? "";
+			let destination = this.copyDestination.trim().replace(/^\/+/, "");
+			if (prefix && destination.startsWith(prefix)) {
+				destination = destination.slice(prefix.length);
+			}
+			if (!destination || destination.endsWith("/")) {
+				this.q.notify({
+					type: "warning",
+					message: "Enter a file path, not a folder",
+				});
+				return;
+			}
+
+			const binding = this.mainStore.publicSpace?.binding;
+			if (!binding) {
+				this.q.notify({
+					type: "negative",
+					message: "The public space is not configured",
+				});
+				return;
+			}
+
+			this.loading = true;
+			try {
+				await apiHandler.copyObject(
+					this.selectedBucket,
+					this.row.key,
+					`${prefix}${destination}`,
+					binding,
+				);
+				this.copyModal = false;
+				this.q.notify({
+					icon: "done",
+					message: "Copied to the public space",
+					timeout: 2500,
+				});
+			} catch (error) {
+				this.q.notify({
+					type: "negative",
+					message: error?.response?.data?.msg ?? error.message,
+					timeout: 6000,
+				});
+			} finally {
+				this.loading = false;
+			}
+		},
 		renameObject: async function (row) {
 			this.renameModal = true;
 			this.row = row;
-			// console.log(row)
 			this.renameInput = row.name;
 		},
 		updateMetadataObject: async function (row) {
@@ -384,6 +464,9 @@ export default defineComponent({
 			this.deleteModal = false;
 			this.renameModal = false;
 			this.updateMetadataModal = false;
+			this.moveModal = false;
+			this.copyModal = false;
+			this.copyDestination = "";
 			this.renameInput = "";
 			this.updateCustomMetadata = [];
 			this.updateHttpMetadata = [];

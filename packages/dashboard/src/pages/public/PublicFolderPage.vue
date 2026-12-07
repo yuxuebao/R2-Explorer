@@ -55,10 +55,12 @@
           <q-menu touch-position context-menu>
             <public-file-context-menu
               :row="prop.row"
+              :can-manage="canManage"
               @open="openFolder(prop.row.key)"
               @edit="openEditor"
               @download="download"
               @move="openMove"
+              @copy="openCopy"
               @delete="confirmDelete"
             />
           </q-menu>
@@ -69,10 +71,12 @@
           <q-menu touch-position context-menu>
             <public-file-context-menu
               :row="prop.row"
+              :can-manage="canManage"
               @open="openFolder(prop.row.key)"
               @edit="openEditor"
               @download="download"
               @move="openMove"
+              @copy="openCopy"
               @delete="confirmDelete"
             />
           </q-menu>
@@ -84,10 +88,12 @@
               <q-menu>
                 <public-file-context-menu
                   :row="prop.row"
+                  :can-manage="canManage"
                   @open="openFolder(prop.row.key)"
                   @edit="openEditor"
                   @download="download"
                   @move="openMove"
+                  @copy="openCopy"
                   @delete="confirmDelete"
                 />
               </q-menu>
@@ -184,14 +190,44 @@
 
     <q-dialog v-model="moveDialog">
       <q-card style="min-width: 380px">
-        <q-card-section class="text-h6">Move file</q-card-section>
+        <q-card-section class="text-h6">Move to…</q-card-section>
         <q-card-section class="q-pt-none">
           <q-input :model-value="moveSource" label="From" dense outlined readonly class="q-mb-sm" />
-          <q-input v-model="moveDestination" label="To" dense outlined hint="Path inside the public space" @keyup.enter="submitMove" />
+          <q-select v-if="moveToPrivate && privateBuckets.length > 1" v-model="moveBucket" :options="privateBuckets" label="Private bucket" dense outlined class="q-mb-sm" />
+          <q-input
+            v-model="moveDestination"
+            label="To"
+            dense
+            outlined
+            :hint="moveToPrivate ? 'Path inside the private space' : 'Path inside the public space'"
+            @keyup.enter="submitMove"
+          />
+          <q-toggle v-if="canManage && privateBuckets.length" v-model="moveToPrivate" label="Move into the private space" />
+          <div class="text-caption text-grey">
+            A file already at the destination is replaced. Moving out of the public space unpublishes it.
+          </div>
         </q-card-section>
         <q-card-actions align="right">
           <q-btn flat label="Cancel" v-close-popup />
-          <q-btn color="primary" label="Move" :disable="!moveDestination" @click="submitMove" />
+          <q-btn color="primary" label="Move" :disable="!moveDestination" :loading="moving" @click="submitMove" />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
+
+    <q-dialog v-model="copyDialog">
+      <q-card style="min-width: 380px">
+        <q-card-section class="text-h6">Copy to…</q-card-section>
+        <q-card-section class="q-pt-none">
+          <q-input :model-value="copySource" label="From" dense outlined readonly class="q-mb-sm" />
+          <q-select v-if="privateBuckets.length > 1" v-model="copyBucket" :options="privateBuckets" label="Private bucket" dense outlined class="q-mb-sm" />
+          <q-input v-model="copyDestination" label="To" dense outlined hint="Path inside the private space" @keyup.enter="submitCopy" />
+          <div class="text-caption text-grey">
+            The public copy stays where it is; a file already at the destination is replaced.
+          </div>
+        </q-card-section>
+        <q-card-actions align="right">
+          <q-btn flat label="Cancel" v-close-popup />
+          <q-btn color="primary" label="Copy" :disable="!copyDestination" :loading="copying" @click="submitCopy" />
         </q-card-actions>
       </q-card>
     </q-dialog>
@@ -200,13 +236,18 @@
 
 <script>
 import PublicFileContextMenu from "components/public/PublicFileContextMenu.vue";
-import { bytesToSize, timeSince } from "src/appUtils";
-import { setPublicConfig } from "src/publicState";
+import { apiHandler, bytesToSize, timeSince } from "src/appUtils";
+import {
+	publicState,
+	setPublicConfig,
+	setPublicSession,
+} from "src/publicState";
 import {
 	MAX_PUBLIC_EDIT_BYTES,
 	createPublicFolder,
 	deletePublicFile,
 	fetchPublicConfig,
+	fetchPublicSession,
 	isEditablePublicFile,
 	listPublicObjects,
 	movePublicFile,
@@ -256,6 +297,15 @@ export default defineComponent({
 		moveDialog: false,
 		moveSource: "",
 		moveDestination: "",
+		moving: false,
+		/** Administrator only: send the file to the private space instead. */
+		moveToPrivate: false,
+		moveBucket: null,
+		copyDialog: false,
+		copySource: "",
+		copyDestination: "",
+		copyBucket: null,
+		copying: false,
 
 		uploading: false,
 		uploadingLabel: "",
@@ -293,6 +343,24 @@ export default defineComponent({
 		folder() {
 			const value = this.$route.query.folder;
 			return typeof value === "string" ? value.replace(/^\/+/, "") : "";
+		},
+		/**
+		 * Cross-space entries need both the dashboard credentials and a writable
+		 * instance; `/public/session` reports the first, the deployment the second.
+		 */
+		canManage() {
+			return publicState.admin && !publicState.readonly;
+		},
+		privateBuckets() {
+			return publicState.buckets;
+		},
+		/**
+		 * Real object key for a path in this space. The cross-space move/copy
+		 * routes speak in object keys, while everything the page shows is
+		 * relative to the `share/` prefix.
+		 */
+		publicPrefix() {
+			return publicState.prefix ?? "";
 		},
 		breadcrumbs() {
 			const segments = this.folder.split("/").filter(Boolean);
@@ -378,6 +446,7 @@ export default defineComponent({
 		this.$bus.on("public:new-file", this.openNewFile);
 		this.$bus.on("public:new-folder", this.openNewFolder);
 		await this.loadConfig();
+		await this.loadSession();
 		await this.refresh();
 	},
 	beforeUnmount() {
@@ -396,6 +465,15 @@ export default defineComponent({
 			}
 			// The sidebar renders New from this, and it may mount first.
 			setPublicConfig(this.config);
+		},
+		async loadSession() {
+			// Never fails the page: an anonymous visitor simply gets admin: false
+			// and the page renders without the administration entries.
+			try {
+				setPublicSession(await fetchPublicSession());
+			} catch {
+				setPublicSession({ admin: false });
+			}
 		},
 		async refresh() {
 			if (this.view === "notes") {
@@ -689,6 +767,8 @@ export default defineComponent({
 			this.moveSource = row.key;
 			const withoutFolder = row.key.slice(this.folder.length);
 			this.moveDestination = `${this.folder}${withoutFolder}`;
+			this.moveToPrivate = false;
+			this.moveBucket = this.privateBuckets[0] ?? null;
 			this.moveDialog = true;
 		},
 		submitMove() {
@@ -697,12 +777,92 @@ export default defineComponent({
 				this.$q.notify({ type: "warning", message: "Enter a file path" });
 				return;
 			}
+			if (this.moveToPrivate) {
+				this.moveAcrossSpaces(destination);
+				return;
+			}
 			this.moveDialog = false;
 			this.runWrite(async () => {
 				await movePublicFile(this.moveSource, destination, this.key);
 				this.$q.notify({ type: "positive", message: "File moved" });
 				await this.refresh();
 			});
+		},
+		/**
+		 * Administrator move into the private space.
+		 *
+		 * Goes through the authenticated route instead of the upload key: that
+		 * route is what enforces the `share/` prefix and charges the
+		 * destination's quota, and the key alone proves nothing about the
+		 * private buckets.
+		 */
+		async moveAcrossSpaces(destination) {
+			if (!this.moveBucket || !publicState.binding) {
+				this.$q.notify({
+					type: "negative",
+					message: "No private bucket is available",
+				});
+				return;
+			}
+			this.moving = true;
+			try {
+				await apiHandler.renameObject(
+					publicState.binding,
+					`${this.publicPrefix}${this.moveSource}`,
+					destination,
+					this.moveBucket,
+				);
+				this.moveDialog = false;
+				this.$q.notify({
+					type: "positive",
+					message: "Moved into the private space",
+				});
+				await this.refresh();
+			} catch (error) {
+				this.notifyError(error);
+			} finally {
+				this.moving = false;
+			}
+		},
+		openCopy(row) {
+			this.copySource = row.key;
+			// Same relative path is the sensible default: a copy keeps its place
+			// in the tree unless the administrator says otherwise.
+			this.copyDestination = row.key;
+			this.copyBucket = this.privateBuckets[0] ?? null;
+			this.copyDialog = true;
+		},
+		async submitCopy() {
+			const destination = this.copyDestination.trim().replace(/^\/+/, "");
+			if (!destination || destination.endsWith("/")) {
+				this.$q.notify({ type: "warning", message: "Enter a file path" });
+				return;
+			}
+			if (!this.copyBucket || !publicState.binding) {
+				this.$q.notify({
+					type: "negative",
+					message: "No private bucket is available",
+				});
+				return;
+			}
+			this.copying = true;
+			try {
+				await apiHandler.copyObject(
+					publicState.binding,
+					`${this.publicPrefix}${this.copySource}`,
+					destination,
+					this.copyBucket,
+				);
+				this.copyDialog = false;
+				this.$q.notify({
+					type: "positive",
+					message: "Copied into the private space",
+				});
+			} catch (error) {
+				this.notifyError(error);
+			} finally {
+				this.copying = false;
+			}
 		},
 		confirmDelete(row) {
 			this.$q

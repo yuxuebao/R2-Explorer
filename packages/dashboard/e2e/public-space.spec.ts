@@ -1,10 +1,13 @@
 import { Buffer } from "node:buffer";
 import { type APIRequestContext, expect, test } from "@playwright/test";
+import { b64Encode } from "./helpers";
 
 // Wrangler listens on 127.0.0.1 only; `localhost` resolves to ::1 first on
 // this machine, where the connection is refused (EACCES).
 const BASE = "http://127.0.0.1:8787";
 const KEY = "share";
+// The private bucket the e2e deployment binds; cross-space tests land here.
+const PRIVATE_BUCKET = "MY_BUCKET";
 
 async function clearSpace(request: APIRequestContext) {
 	// A flat listing: the space is cleaned across folders, not just the root.
@@ -124,10 +127,16 @@ test.describe("public space", () => {
 		await expect(row).toBeVisible();
 		// Actions live in the right-click menu now, as in the private space.
 		await row.click({ button: "right" });
-		await page.locator(".q-menu").last().getByText("Move", { exact: true }).click();
+		await page
+			.locator(".q-menu")
+			.last()
+			.getByText("Move to…", { exact: true })
+			.click();
 
 		const moveDialog = page.locator(".q-dialog");
-		await moveDialog.getByLabel("To").fill("after.txt");
+		// By role: the "Move into the private space" switch also answers to a
+		// substring match on its label.
+		await moveDialog.getByRole("textbox", { name: "To" }).fill("after.txt");
 		await moveDialog.getByRole("button", { name: "Move" }).click();
 
 		await expect(page.getByText("after.txt")).toBeVisible();
@@ -155,7 +164,7 @@ test.describe("public space", () => {
 		await expect(row).toBeVisible();
 
 		// The four inline buttons are gone; only the overflow trigger is left.
-		for (const label of ["Edit", "Download", "Move", "Delete"]) {
+		for (const label of ["Edit", "Download", "Move", "Copy", "Delete"]) {
 			await expect(row.locator(`button[aria-label="${label}"]`)).toHaveCount(
 				0,
 			);
@@ -164,9 +173,92 @@ test.describe("public space", () => {
 
 		await row.click({ button: "right" });
 		const menu = page.locator(".q-menu").last();
-		for (const item of ["Edit", "Download", "Move", "Delete"]) {
+		for (const item of ["Edit", "Download", "Move to…", "Copy to…", "Delete"]) {
 			await expect(menu.getByText(item, { exact: true })).toBeVisible();
 		}
+	});
+
+	test("copies a file into the private space", async ({ page, request }) => {
+		await seedFile(request, "copy-source.txt", "copied-content");
+		await page.addInitScript((key) => {
+			window.localStorage.setItem("r2-explorer-public-key", key);
+		}, KEY);
+		await page.goto("/public");
+
+		const row = page.locator("tbody tr", { hasText: "copy-source.txt" });
+		await expect(row).toBeVisible();
+		await row.click({ button: "right" });
+		await page
+			.locator(".q-menu")
+			.last()
+			.getByText("Copy to…", { exact: true })
+			.click();
+
+		const dialog = page.locator(".q-dialog");
+		await dialog.getByRole("textbox", { name: "To" }).fill("e2e-copied.txt");
+		await dialog.getByRole("button", { name: "Copy" }).click();
+
+		// A copy: the public original stays where it was.
+		await expect(page.locator("tbody tr", { hasText: "copy-source.txt" }))
+			.toBeVisible();
+
+		const key = "e2e-copied.txt";
+		const copied = await request.get(
+			`${BASE}/api/buckets/${PRIVATE_BUCKET}/${encodeURIComponent(b64Encode(key))}`,
+		);
+		expect(copied.status()).toBe(200);
+		expect(await copied.text()).toBe("copied-content");
+
+		await request.post(`${BASE}/api/buckets/${PRIVATE_BUCKET}/delete`, {
+			data: { key: b64Encode(key) },
+		});
+	});
+
+	test("moves a file into the private space", async ({ page, request }) => {
+		await seedFile(request, "move-source.txt", "moved-content");
+		await page.addInitScript((key) => {
+			window.localStorage.setItem("r2-explorer-public-key", key);
+		}, KEY);
+		await page.goto("/public");
+
+		const row = page.locator("tbody tr", { hasText: "move-source.txt" });
+		await expect(row).toBeVisible();
+		await row.click({ button: "right" });
+		await page
+			.locator(".q-menu")
+			.last()
+			.getByText("Move to…", { exact: true })
+			.click();
+
+		const dialog = page.locator(".q-dialog");
+		await dialog.getByText("Move into the private space").click();
+		await dialog.getByRole("textbox", { name: "To" }).fill("e2e-moved.txt");
+		await dialog.getByRole("button", { name: "Move" }).click();
+
+		// Unpublished from the space, present in the private bucket.
+		await expect(page.locator("tbody tr", { hasText: "move-source.txt" }))
+			.toHaveCount(0);
+
+		const key = "e2e-moved.txt";
+		const moved = await request.get(
+			`${BASE}/api/buckets/${PRIVATE_BUCKET}/${encodeURIComponent(b64Encode(key))}`,
+		);
+		expect(moved.status()).toBe(200);
+		expect(await moved.text()).toBe("moved-content");
+
+		await request.post(`${BASE}/api/buckets/${PRIVATE_BUCKET}/delete`, {
+			data: { key: b64Encode(key) },
+		});
+	});
+
+	test("offers a way back to the private space", async ({ page }) => {
+		await page.goto("/public");
+
+		const home = page.getByRole("button", { name: "Home", exact: true });
+		await expect(home).toBeVisible();
+		await home.click();
+
+		await expect(page).toHaveURL(new RegExp(`/${PRIVATE_BUCKET}/files$`));
 	});
 
 	test("creates and edits a note in the space", async ({ page }) => {
