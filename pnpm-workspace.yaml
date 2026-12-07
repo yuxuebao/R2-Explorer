@@ -3,6 +3,13 @@ packages:
   - "packages/*"
   - "packages/worker/dev"
 
+# pnpm runs scripts through cmd.exe on Windows, which has no `&&`, no `$VAR`
+# and a mkdir that rejects -p. The emulator is pnpm's own POSIX shell: it makes
+# the same script text behave the same on Windows, macOS and Linux without
+# requiring bash to be installed. It does not support control flow (for/while),
+# which is why anything more complex belongs in a Node script.
+shellEmulator: true
+
 allowBuilds:
   '@biomejs/biome': true
   '@parcel/watcher': true
