@@ -1,6 +1,7 @@
 import { OpenAPIRoute } from "chanfana";
 import { listR2Buckets } from "../../foundation/buckets";
 import {
+	PUBLIC_PREFIX,
 	getPublicBucket,
 	publicBucketBinding,
 } from "../../foundation/publicSpace";
@@ -48,6 +49,9 @@ export class GetInfo extends OpenAPIRoute {
 			publicSpace: {
 				enabled: publicEnabled,
 				binding: publicEnabled ? publicBinding : null,
+				// The prefix a key needs when the authenticated move/copy route
+				// targets this space: that route speaks in real object keys.
+				prefix: publicEnabled ? PUBLIC_PREFIX : null,
 			},
 		};
 	}

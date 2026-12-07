@@ -44,6 +44,7 @@ import {
 import { putPublicObject } from "./modules/public/putPublicObject";
 import { GetInfo } from "./modules/server/getInfo";
 import { getPublicConfig } from "./modules/server/getPublicConfig";
+import { getPublicSession } from "./modules/server/getPublicSession";
 import type {
 	AppContext,
 	AppEnv,
@@ -200,6 +201,10 @@ export function R2Explorer(config?: R2ExplorerConfig) {
 	// remainder of the path, which the document generator cannot express, and
 	// their contract is documented in guides/public-space.md instead.
 	app.get("/public/config", getPublicConfig);
+	// Answers 200 either way: it is how the page learns whether to show the
+	// administration entries, and a 401 here would make browsers prompt every
+	// anonymous visitor for dashboard credentials.
+	app.get("/public/session", getPublicSession);
 	app.get("/pub", listPublicObjects);
 	// Registered before the wildcard routes for clarity; only POST reaches it,
 	// so a file that happens to be named "move" still downloads normally.
