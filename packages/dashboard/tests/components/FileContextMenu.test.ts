@@ -89,7 +89,7 @@ describe("FileContextMenu", () => {
 		const items = wrapper.findAllComponents({ name: "QItem" });
 		const copyItem = items.find((item) => item.text().includes("Copy to…"));
 		expect(copyItem).toBeTruthy();
-		await copyItem!.trigger("click");
+		await copyItem?.trigger("click");
 
 		expect(wrapper.emitted("copyObject")).toEqual([[folderProp.row]]);
 	});
@@ -131,7 +131,8 @@ describe("FileContextMenu", () => {
 		// Find the QItem stub containing "Open" and click it
 		const items = wrapper.findAllComponents({ name: "QItem" });
 		const openItem = items.find((i) => i.text().includes("Open"));
-		await openItem!.trigger("click");
+		expect(openItem).toBeTruthy();
+		await openItem?.trigger("click");
 
 		expect(wrapper.emitted("openObject")).toBeTruthy();
 	});
@@ -144,7 +145,8 @@ describe("FileContextMenu", () => {
 
 		const items = wrapper.findAllComponents({ name: "QItem" });
 		const deleteItem = items.find((i) => i.text().includes("Delete"));
-		await deleteItem!.trigger("click");
+		expect(deleteItem).toBeTruthy();
+		await deleteItem?.trigger("click");
 
 		expect(wrapper.emitted("deleteObject")).toBeTruthy();
 	});
@@ -180,7 +182,7 @@ describe("FileContextMenu", () => {
 		const items = wrapper.findAllComponents({ name: "QItem" });
 		const copyItem = items.find((item) => item.text().includes("Copy to…"));
 		expect(copyItem).toBeTruthy();
-		await copyItem!.trigger("click");
+		await copyItem?.trigger("click");
 
 		expect(wrapper.emitted("copyObject")).toEqual([[fileProp.row]]);
 	});

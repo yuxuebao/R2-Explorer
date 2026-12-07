@@ -188,9 +188,19 @@ export class GetShareLink extends OpenAPIRoute {
 
 			if (shareObject) {
 				try {
-					shareMetadata = JSON.parse(await shareObject.text()) as ShareMetadata;
-					bucket = currentBucket;
-					break;
+					const parsed: unknown = JSON.parse(await shareObject.text());
+					// The record has to be an object that at least names a key.
+					// Anything else was written by hand or by a broken writer,
+					// and reading it would crash on `shareMetadata.key`.
+					if (
+						parsed !== null &&
+						typeof parsed === "object" &&
+						typeof (parsed as ShareMetadata).key === "string"
+					) {
+						shareMetadata = parsed as ShareMetadata;
+						bucket = currentBucket;
+						break;
+					}
 				} catch {
 					// A record written by an older version, or truncated by a
 					// failed write, cannot be served. Treat it as a miss rather

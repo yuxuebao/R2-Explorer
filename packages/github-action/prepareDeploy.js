@@ -71,27 +71,29 @@ workers_dev = true
 }
 
 for (const rawBucket of R2EXPLORER_BUCKETS.split("\n")) {
-  const bucket = rawBucket.trim();
-  if (!bucket) continue; // skip empty lines
-  const split = bucket.split(":");
-  if (split.length !== 2 && split.length !== 3) {
-    console.error("R2EXPLORER_BUCKETS is not set correctly!");
-    console.error(`"${bucket}" is not in the correct format => ALIAS:BUCKET_NAME[:JURISDICTION]`);
-    process.exit(1);
-  }
+	const bucket = rawBucket.trim();
+	if (!bucket) continue; // skip empty lines
+	const split = bucket.split(":");
+	if (split.length !== 2 && split.length !== 3) {
+		console.error("R2EXPLORER_BUCKETS is not set correctly!");
+		console.error(
+			`"${bucket}" is not in the correct format => ALIAS:BUCKET_NAME[:JURISDICTION]`,
+		);
+		process.exit(1);
+	}
 
-  const [alias, bucketName, jurisdiction] = split;
+	const [alias, bucketName, jurisdiction] = split;
 
-  wranglerConfig += `
+	wranglerConfig += `
 [[r2_buckets]]
 binding = '${alias}'
 bucket_name = '${bucketName}'
 preview_bucket_name = '${bucketName}'
 `;
-  if (jurisdiction) {
-    wranglerConfig += `jurisdiction = '${jurisdiction}'
+	if (jurisdiction) {
+		wranglerConfig += `jurisdiction = '${jurisdiction}'
 `;
-  }
+	}
 }
 
 fs.writeFileSync(`${baseDir}/wrangler.toml`, wranglerConfig);

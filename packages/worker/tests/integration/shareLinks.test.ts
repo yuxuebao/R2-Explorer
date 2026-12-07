@@ -346,6 +346,23 @@ describe("Share Links Endpoints", () => {
 			await response.text();
 		});
 
+		it("answers 404 for a record that parses but has no key", async () => {
+			// Valid JSON without the fields the endpoint reads would otherwise
+			// crash on `shareMetadata.key` and answer 500 on a public URL.
+			await MY_TEST_BUCKET_1.put(
+				".r2-explorer/sharable-links/empty.json",
+				JSON.stringify({ foo: 1 }),
+			);
+
+			const request = new Request("http://localhost/share/empty", {
+				method: "GET",
+			});
+			const response = await app.fetch(request, env, createExecutionContext());
+
+			expect(response.status).toBe(404);
+			await response.text();
+		});
+
 		it("does not serve a share that points at an application-internal object", async () => {
 			// Records written before the prefix guard existed can still name an
 			// internal key. Serving one would expose a password hash or inbox

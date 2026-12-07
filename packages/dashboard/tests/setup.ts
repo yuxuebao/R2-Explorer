@@ -1,6 +1,6 @@
-import { beforeEach, vi } from "vitest";
 import { config } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
+import { beforeEach, vi } from "vitest";
 
 // Mock quasar — avoid importing the full framework, provide only what components need
 vi.mock("quasar", () => ({
@@ -81,8 +81,7 @@ for (const name of quasarComponentNames) {
 	stubs[name] = {
 		name,
 		props: ["label", "modelValue"],
-		template:
-			'<div><slot />{{ label }}<slot name="loading" /></div>',
+		template: '<div><slot />{{ label }}<slot name="loading" /></div>',
 	};
 }
 

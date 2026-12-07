@@ -62,7 +62,8 @@ describe("PublicFileContextMenu", () => {
 
 		const items = wrapper.findAllComponents({ name: "QItem" });
 		const copyItem = items.find((item) => item.text().includes("Copy to…"));
-		await copyItem!.trigger("click");
+		expect(copyItem).toBeTruthy();
+		await copyItem?.trigger("click");
 
 		expect(wrapper.emitted("copy")).toEqual([[fileRow]]);
 	});
@@ -87,12 +88,12 @@ describe("PublicFileContextMenu", () => {
 		});
 
 		const items = wrapper.findAllComponents({ name: "QItem" });
-		await items
-			.find((item) => item.text().includes("Move to…"))!
-			.trigger("click");
-		await items
-			.find((item) => item.text().includes("Delete"))!
-			.trigger("click");
+		const moveItem = items.find((item) => item.text().includes("Move to…"));
+		const deleteItem = items.find((item) => item.text().includes("Delete"));
+		expect(moveItem).toBeTruthy();
+		expect(deleteItem).toBeTruthy();
+		await moveItem?.trigger("click");
+		await deleteItem?.trigger("click");
 
 		expect(wrapper.emitted("move")).toEqual([[folderRow]]);
 		expect(wrapper.emitted("delete")).toEqual([[folderRow]]);

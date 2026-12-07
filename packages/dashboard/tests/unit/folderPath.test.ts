@@ -1,5 +1,11 @@
+import {
+	folderPath,
+	joinFolder,
+	nameOf,
+	parentOf,
+	trimPath,
+} from "src/folderPath";
 import { describe, expect, it } from "vitest";
-import { folderPath, joinFolder, nameOf, parentOf, trimPath } from "src/folderPath";
 
 describe("folder paths", () => {
 	it("splits a key into its parent and its name", () => {

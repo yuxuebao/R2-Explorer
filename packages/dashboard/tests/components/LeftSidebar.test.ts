@@ -1,8 +1,8 @@
 import { flushPromises } from "@vue/test-utils";
-import { describe, it, expect, vi, beforeEach } from "vitest";
 import LeftSidebar from "components/main/LeftSidebar.vue";
 import { clearPublicSessionHint, publicState } from "src/publicState";
 import { useMainStore } from "stores/main-store";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mountWithContext } from "../helpers";
 
 describe("LeftSidebar", () => {
@@ -102,7 +102,8 @@ describe("LeftSidebar", () => {
 		const publicButton = wrapper
 			.findAllComponents({ name: "QBtn" })
 			.find((button) => button.props("label") === "Public");
-		await publicButton!.trigger("click");
+		expect(publicButton).toBeTruthy();
+		await publicButton?.trigger("click");
 		await flushPromises();
 
 		expect(push).toHaveBeenCalledWith("/public");

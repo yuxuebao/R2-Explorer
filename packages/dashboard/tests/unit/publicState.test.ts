@@ -1,10 +1,10 @@
-import { beforeEach, describe, expect, it } from "vitest";
 import {
 	clearPublicSessionHint,
 	publicState,
 	rememberPrivateSession,
 	setPublicSession,
 } from "src/publicState";
+import { beforeEach, describe, expect, it } from "vitest";
 
 describe("publicState", () => {
 	beforeEach(() => {
@@ -46,14 +46,22 @@ describe("publicState", () => {
 		rememberPrivateSession({
 			apiReadonly: false,
 			buckets: [{ name: "private-bucket" }],
-			publicSpace: { enabled: true, binding: "PUBLIC_BUCKET", prefix: "share/" },
+			publicSpace: {
+				enabled: true,
+				binding: "PUBLIC_BUCKET",
+				prefix: "share/",
+			},
 		} as any);
 
 		setPublicSession({
 			admin: true,
 			readonly: false,
 			buckets: ["new-bucket"],
-			publicSpace: { enabled: true, binding: "PUBLIC_BUCKET", prefix: "share/" },
+			publicSpace: {
+				enabled: true,
+				binding: "PUBLIC_BUCKET",
+				prefix: "share/",
+			},
 		});
 
 		expect(publicState.buckets).toEqual(["new-bucket"]);
@@ -63,7 +71,11 @@ describe("publicState", () => {
 		rememberPrivateSession({
 			apiReadonly: false,
 			buckets: [{ name: "private-bucket" }],
-			publicSpace: { enabled: true, binding: "PUBLIC_BUCKET", prefix: "share/" },
+			publicSpace: {
+				enabled: true,
+				binding: "PUBLIC_BUCKET",
+				prefix: "share/",
+			},
 		} as any);
 
 		clearPublicSessionHint();

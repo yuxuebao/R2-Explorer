@@ -74,16 +74,18 @@ test.describe("public space", () => {
 		await expect(items.filter({ hasText: "New Note" })).toHaveCount(0);
 	});
 
-	test("sends a hand-typed /public/notes to the space, not the login form", async ({
+	test("sends a hand-typed /public/notes to the notes view, not the login form", async ({
 		page,
 	}) => {
 		// `/:bucket/notes` would otherwise match with bucket="public" and open
 		// the private notes app, which requires a session.
 		await page.goto("/public/notes");
 
-		await expect(page.getByText("Public files")).toBeVisible();
+		await expect(
+			page.getByRole("button", { name: "Notes", exact: true }),
+		).toBeVisible();
 		await expect(page).not.toHaveURL(/\/auth\/login/);
-		await expect(page).toHaveURL(/\/public$/);
+		await expect(page).toHaveURL(/\/public\?view=notes$/);
 	});
 
 	test("does not let a note URL reach the file browser", async ({

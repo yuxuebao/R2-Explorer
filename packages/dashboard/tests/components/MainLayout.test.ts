@@ -1,9 +1,9 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
 import { flushPromises } from "@vue/test-utils";
 import { api } from "boot/axios";
 import MainLayout from "layouts/MainLayout.vue";
 import { useMainStore } from "stores/main-store";
-import { mountWithContext, mockServerConfig } from "../helpers";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { mockServerConfig, mountWithContext } from "../helpers";
 
 describe("MainLayout", () => {
 	beforeEach(() => {

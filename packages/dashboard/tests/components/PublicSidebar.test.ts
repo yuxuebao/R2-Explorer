@@ -1,11 +1,11 @@
 import { flushPromises } from "@vue/test-utils";
-import { beforeEach, describe, expect, it, vi } from "vitest";
 import PublicSidebar from "components/public/PublicSidebar.vue";
 import {
 	clearPublicSessionHint,
 	publicState,
 	setPublicSession,
 } from "src/publicState";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mountWithContext } from "../helpers";
 
 function resetPublicState() {
@@ -38,7 +38,11 @@ describe("PublicSidebar", () => {
 			admin: true,
 			readonly: false,
 			buckets: ["my-bucket"],
-			publicSpace: { enabled: true, binding: "PUBLIC_BUCKET", prefix: "share/" },
+			publicSpace: {
+				enabled: true,
+				binding: "PUBLIC_BUCKET",
+				prefix: "share/",
+			},
 		});
 
 		const wrapper = await mountWithContext(PublicSidebar);
@@ -51,7 +55,11 @@ describe("PublicSidebar", () => {
 			admin: true,
 			readonly: false,
 			buckets: ["my-bucket"],
-			publicSpace: { enabled: true, binding: "PUBLIC_BUCKET", prefix: "share/" },
+			publicSpace: {
+				enabled: true,
+				binding: "PUBLIC_BUCKET",
+				prefix: "share/",
+			},
 		});
 
 		const wrapper = await mountWithContext(PublicSidebar, {
@@ -61,7 +69,8 @@ describe("PublicSidebar", () => {
 		const home = wrapper
 			.findAllComponents({ name: "QBtn" })
 			.find((candidate) => candidate.props("label") === "Home");
-		await home!.trigger("click");
+		expect(home).toBeTruthy();
+		await home?.trigger("click");
 		await flushPromises();
 
 		expect(wrapper.vm.$router.currentRoute.value.path).toBe("/my-bucket/files");
@@ -72,7 +81,11 @@ describe("PublicSidebar", () => {
 			admin: true,
 			readonly: false,
 			buckets: [],
-			publicSpace: { enabled: true, binding: "PUBLIC_BUCKET", prefix: "share/" },
+			publicSpace: {
+				enabled: true,
+				binding: "PUBLIC_BUCKET",
+				prefix: "share/",
+			},
 		});
 
 		const wrapper = await mountWithContext(PublicSidebar, {
@@ -82,7 +95,8 @@ describe("PublicSidebar", () => {
 		const home = wrapper
 			.findAllComponents({ name: "QBtn" })
 			.find((candidate) => candidate.props("label") === "Home");
-		await home!.trigger("click");
+		expect(home).toBeTruthy();
+		await home?.trigger("click");
 
 		expect(wrapper.vm.$router.currentRoute.value.path).toBe("/public");
 	});

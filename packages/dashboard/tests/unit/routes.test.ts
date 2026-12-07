@@ -111,6 +111,25 @@ describe("routes", () => {
 			expect(router.currentRoute.value.params.bucket).toBeUndefined();
 			expect(router.currentRoute.value.query.view).toBe("notes");
 		});
+
+		it("maps a bare /public/notes to the notes view", async () => {
+			const router = createTestRouter();
+			await router.push("/public/notes");
+			await router.isReady();
+
+			expect(router.currentRoute.value.name).toBe("public-space");
+			expect(router.currentRoute.value.query.view).toBe("notes");
+		});
+
+		it("keeps /public sub-paths on the file browser view", async () => {
+			const router = createTestRouter();
+			await router.push("/public/docs?folder=docs");
+			await router.isReady();
+
+			expect(router.currentRoute.value.name).toBe("public-space");
+			expect(router.currentRoute.value.query.view).toBeUndefined();
+			expect(router.currentRoute.value.query.folder).toBe("docs");
+		});
 	});
 
 	describe("backward-compat redirects", () => {

@@ -1,6 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
 import { flushPromises } from "@vue/test-utils";
 import FilesFolderPage from "pages/files/FilesFolderPage.vue";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mountWithContext } from "../helpers";
 
 // Mock the apiHandler
@@ -27,7 +27,8 @@ import { apiHandler } from "src/appUtils";
 const QTableStub = {
 	name: "QTable",
 	props: ["rows", "columns", "loading"],
-	template: '<div class="q-table"><slot name="body" /><slot name="no-data" /><slot name="loading" /><slot /></div>',
+	template:
+		'<div class="q-table"><slot name="body" /><slot name="no-data" /><slot name="loading" /><slot /></div>',
 	methods: {
 		sort: vi.fn(),
 	},
@@ -40,11 +41,19 @@ async function mountPage(route = "/my-bucket/files") {
 			stubs: {
 				QTable: QTableStub,
 				// Stub child components that have complex templates
-				FilePreview: { name: "FilePreview", template: "<div />", methods: { openFile: vi.fn() } },
+				FilePreview: {
+					name: "FilePreview",
+					template: "<div />",
+					methods: { openFile: vi.fn() },
+				},
 				FileContextMenu: true,
 				FileOptions: true,
 				DragAndDrop: { name: "DragAndDrop", template: "<div><slot /></div>" },
-				ShareFile: { name: "ShareFile", template: "<div />", methods: { openManageShares: vi.fn(), openCreateShare: vi.fn() } },
+				ShareFile: {
+					name: "ShareFile",
+					template: "<div />",
+					methods: { openManageShares: vi.fn(), openCreateShare: vi.fn() },
+				},
 			},
 		},
 	});
@@ -64,9 +73,7 @@ describe("FilesFolderPage", () => {
 		const wrapper = await mountPage();
 		await flushPromises();
 
-		expect(wrapper.vm.breadcrumbs).toEqual([
-			{ name: "my-bucket", path: "/" },
-		]);
+		expect(wrapper.vm.breadcrumbs).toEqual([{ name: "my-bucket", path: "/" }]);
 	});
 
 	it("renders empty state text when no files", async () => {

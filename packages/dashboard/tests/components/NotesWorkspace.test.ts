@@ -1,8 +1,8 @@
 import { flushPromises } from "@vue/test-utils";
-import { beforeEach, describe, expect, it, vi } from "vitest";
 import NotesWorkspace, {
 	noteTextFromResponse,
 } from "components/notes/NotesWorkspace.vue";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mountWithContext } from "../helpers";
 
 function makeBackend(overrides: Record<string, any> = {}) {

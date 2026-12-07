@@ -1,8 +1,8 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { setActivePinia, createPinia } from "pinia";
+import { api } from "boot/axios";
+import { createPinia, setActivePinia } from "pinia";
 import { useAuthStore } from "stores/auth-store";
 import { useMainStore } from "stores/main-store";
-import { api } from "boot/axios";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockServerConfig } from "../helpers";
 
 describe("auth-store", () => {
@@ -31,7 +31,10 @@ describe("auth-store", () => {
 			};
 
 			Object.defineProperty(window, "location", {
-				value: { href: "http://localhost/auth/login", origin: "http://localhost" },
+				value: {
+					href: "http://localhost/auth/login",
+					origin: "http://localhost",
+				},
 				writable: true,
 			});
 
@@ -62,7 +65,10 @@ describe("auth-store", () => {
 			};
 
 			Object.defineProperty(window, "location", {
-				value: { href: "http://localhost/auth/login", origin: "http://localhost" },
+				value: {
+					href: "http://localhost/auth/login",
+					origin: "http://localhost",
+				},
 				writable: true,
 			});
 
@@ -92,7 +98,10 @@ describe("auth-store", () => {
 			};
 
 			Object.defineProperty(window, "location", {
-				value: { href: "http://localhost/auth/login", origin: "http://localhost" },
+				value: {
+					href: "http://localhost/auth/login",
+					origin: "http://localhost",
+				},
 				writable: true,
 			});
 
@@ -105,9 +114,7 @@ describe("auth-store", () => {
 			// `btoa` alone would have thrown on these characters. The token is
 			// the UTF-8 bytes of "user:password" in base64.
 			const expectedToken = btoa(
-				String.fromCharCode(
-					...new TextEncoder().encode("管理员:密码🔒"),
-				),
+				String.fromCharCode(...new TextEncoder().encode("管理员:密码🔒")),
 			);
 			expect(api.defaults.headers.common.Authorization).toBe(
 				`Basic ${expectedToken}`,
@@ -145,10 +152,9 @@ describe("auth-store", () => {
 				currentRoute: { value: { fullPath: "/" } },
 			};
 
-			const result = await authStore.CheckLoginInStorage(
-				mockRouter as any,
-				{ notify: vi.fn() },
-			);
+			const result = await authStore.CheckLoginInStorage(mockRouter as any, {
+				notify: vi.fn(),
+			});
 
 			expect(result).toBe(false);
 			expect(api.get).not.toHaveBeenCalled();
@@ -206,9 +212,7 @@ describe("auth-store", () => {
 
 			// Tokens written by older builds are dropped, not honoured.
 			expect(result).toBe(false);
-			expect(
-				api.defaults.headers.common["Authorization"],
-			).toBeUndefined();
+			expect(api.defaults.headers.common["Authorization"]).toBeUndefined();
 			expect(localStorage.getItem("r2_explorer_session_token")).toBeNull();
 		});
 
@@ -229,10 +233,9 @@ describe("auth-store", () => {
 				currentRoute: { value: { fullPath: "/my-bucket/files" } },
 			};
 
-			const result = await authStore.CheckLoginInStorage(
-				mockRouter as any,
-				{ notify: vi.fn() },
-			);
+			const result = await authStore.CheckLoginInStorage(mockRouter as any, {
+				notify: vi.fn(),
+			});
 
 			expect(result).toBe(false);
 			expect(api.defaults.headers.common["Authorization"]).toBeUndefined();
