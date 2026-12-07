@@ -122,7 +122,9 @@ test.describe("public space", () => {
 
 		const row = page.locator("tbody tr", { hasText: "before.txt" });
 		await expect(row).toBeVisible();
-		await row.locator('button[aria-label="Move"]').click();
+		// Actions live in the right-click menu now, as in the private space.
+		await row.click({ button: "right" });
+		await page.locator(".q-menu").last().getByText("Move", { exact: true }).click();
 
 		const moveDialog = page.locator(".q-dialog");
 		await moveDialog.getByLabel("To").fill("after.txt");
@@ -132,13 +134,39 @@ test.describe("public space", () => {
 		await expect(page.getByText("before.txt")).toHaveCount(0);
 
 		const movedRow = page.locator("tbody tr", { hasText: "after.txt" });
-		await movedRow.locator('button[aria-label="Delete"]').click();
+		await movedRow.click({ button: "right" });
+		await page.locator(".q-menu").last().getByText("Delete", { exact: true }).click();
 		await page
 			.locator(".q-dialog")
 			.getByRole("button", { name: "Delete" })
 			.click();
 
 		await expect(page.getByText("after.txt")).toHaveCount(0);
+	});
+
+	test("keeps row actions out of the row and in the context menu", async ({
+		page,
+		request,
+	}) => {
+		await seedFile(request, "actions.txt", "content");
+		await page.goto("/public");
+
+		const row = page.locator("tbody tr", { hasText: "actions.txt" });
+		await expect(row).toBeVisible();
+
+		// The four inline buttons are gone; only the overflow trigger is left.
+		for (const label of ["Edit", "Download", "Move", "Delete"]) {
+			await expect(row.locator(`button[aria-label="${label}"]`)).toHaveCount(
+				0,
+			);
+		}
+		await expect(row.locator('button[aria-label="More"]')).toHaveCount(1);
+
+		await row.click({ button: "right" });
+		const menu = page.locator(".q-menu").last();
+		for (const item of ["Edit", "Download", "Move", "Delete"]) {
+			await expect(menu.getByText(item, { exact: true })).toBeVisible();
+		}
 	});
 
 	test("creates and edits a note in the space", async ({ page }) => {
@@ -165,8 +193,8 @@ test.describe("public space", () => {
 
 		await page
 			.locator("tbody tr", { hasText: "meeting.md" })
-			.locator('button[aria-label="Edit"]')
-			.click();
+			.click({ button: "right" });
+		await page.locator(".q-menu").last().getByText("Edit", { exact: true }).click();
 		await expect(page.locator(".q-dialog textarea")).toHaveValue(
 			"# Meeting notes\nhello",
 		);
@@ -225,6 +253,19 @@ test.describe("public space", () => {
 		await writes.fill("200");
 		await page.getByRole("button", { name: "Save" }).click();
 		await expect(page.getByText("Settings saved")).toBeVisible();
+	});
+
+	test("settings page has no copy-to-private action", async ({ page }) => {
+		await page.goto("/settings");
+		await expect(page.getByText("Public space", { exact: true })).toBeVisible();
+
+		// The action moved nowhere: it was removed as redundant.
+		await expect(
+			page.getByRole("button", { name: "Copy to private space" }),
+		).toHaveCount(0);
+		await expect(
+			page.getByRole("button", { name: "Clear public space" }),
+		).toBeVisible();
 	});
 
 	test("downloads a file with the space path", async ({ request }) => {

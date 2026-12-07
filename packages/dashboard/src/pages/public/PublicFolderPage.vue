@@ -52,16 +52,46 @@
             <q-icon :name="prop.row.icon" size="sm" :color="prop.row.color" class="q-mr-xs" />
             <span class="ellipsis">{{ prop.row.name }}</span>
           </td>
+          <q-menu touch-position context-menu>
+            <public-file-context-menu
+              :row="prop.row"
+              @open="openFolder(prop.row.key)"
+              @edit="openEditor"
+              @download="download"
+              @move="openMove"
+              @delete="confirmDelete"
+            />
+          </q-menu>
+        </template>
+
+        <template v-slot:body-cell="prop">
+          <q-td :props="prop">{{ prop.value }}</q-td>
+          <q-menu touch-position context-menu>
+            <public-file-context-menu
+              :row="prop.row"
+              @open="openFolder(prop.row.key)"
+              @edit="openEditor"
+              @download="download"
+              @move="openMove"
+              @delete="confirmDelete"
+            />
+          </q-menu>
         </template>
 
         <template v-slot:body-cell-options="prop">
           <td class="text-right" @click.stop>
-            <template v-if="prop.row.type === 'file'">
-              <q-btn v-if="prop.row.editable" flat dense round icon="edit" aria-label="Edit" @click="openEditor(prop.row)" />
-              <q-btn flat dense round icon="download" aria-label="Download" @click="download(prop.row)" />
-              <q-btn flat dense round icon="drive_file_move" aria-label="Move" @click="openMove(prop.row)" />
-              <q-btn flat dense round icon="delete" aria-label="Delete" @click="confirmDelete(prop.row)" />
-            </template>
+            <q-btn flat dense round icon="more_vert" size="sm" aria-label="More">
+              <q-menu>
+                <public-file-context-menu
+                  :row="prop.row"
+                  @open="openFolder(prop.row.key)"
+                  @edit="openEditor"
+                  @download="download"
+                  @move="openMove"
+                  @delete="confirmDelete"
+                />
+              </q-menu>
+            </q-btn>
           </td>
         </template>
       </q-table>
@@ -169,6 +199,7 @@
 </template>
 
 <script>
+import PublicFileContextMenu from "components/public/PublicFileContextMenu.vue";
 import { bytesToSize, timeSince } from "src/appUtils";
 import { setPublicConfig } from "src/publicState";
 import {
@@ -192,6 +223,7 @@ import { defineComponent } from "vue";
 
 export default defineComponent({
 	name: "PublicFolderPage",
+	components: { PublicFileContextMenu },
 	data: () => ({
 		config: {},
 		loading: false,

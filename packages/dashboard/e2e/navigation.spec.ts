@@ -69,6 +69,30 @@ test.describe("Navigation", () => {
 });
 
 test.describe("Sidebar", () => {
+	test("navigates out of settings to Files, Notes and Email", async ({
+		page,
+	}) => {
+		// /settings has no :bucket param; the buttons used to push a route with an
+		// undefined required param, which the router aborts silently.
+		await page.goto("/settings");
+		await page.getByRole("button", { name: "Files", exact: true }).click();
+		await expect(page).toHaveURL(new RegExp(`/${BUCKET}/files`), {
+			timeout: 10_000,
+		});
+
+		await page.goto("/settings");
+		await page.getByRole("button", { name: "Notes", exact: true }).click();
+		await expect(page).toHaveURL(new RegExp(`/${BUCKET}/notes`), {
+			timeout: 10_000,
+		});
+
+		await page.goto("/settings");
+		await page.getByRole("button", { name: "Email", exact: true }).click();
+		await expect(page).toHaveURL(new RegExp(`/${BUCKET}/email`), {
+			timeout: 10_000,
+		});
+	});
+
 	test("opens info dialog", async ({ page }) => {
 		await page.goto(`/${BUCKET}/files`);
 

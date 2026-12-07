@@ -123,6 +123,9 @@ export default defineComponent({
 			if (this.selectedApp !== "notes") this.changeApp("notes");
 		},
 		changeApp: function (app) {
+			// Without a bucket there is nowhere to go; the buttons stay inert
+			// instead of pushing a route the router will reject.
+			if (!this.selectedBucket) return;
 			this.$router.push({
 				name: `${app}-home`,
 				params: { bucket: this.selectedBucket },
@@ -149,7 +152,11 @@ export default defineComponent({
 	},
 	computed: {
 		selectedBucket: function () {
-			return this.$route.params.bucket;
+			// Routes like /settings and / carry no :bucket param. Pushing a named
+			// route whose required param is undefined is aborted by the router,
+			// which made the Files/Notes/Email buttons silently dead there. Fall
+			// back to the first bucket the server listed.
+			return this.$route.params.bucket ?? this.mainStore.buckets[0]?.name;
 		},
 		selectedApp: function () {
 			return this.$route.name?.split("-")[0] || "files";

@@ -62,10 +62,9 @@
         <q-card-section>
           <div class="text-subtitle1">Maintenance</div>
           <div class="text-caption text-grey q-mb-md">
-            Copying keeps the files where they are; clearing removes them permanently.
+            Clearing removes every file in the public space permanently.
           </div>
-          <q-btn color="secondary" icon="content_copy" label="Copy to private space" :loading="copying" @click="copyToPrivate" />
-          <q-btn color="negative" icon="delete_sweep" label="Clear public space" class="q-ml-sm" :loading="clearing" @click="confirmClear" />
+          <q-btn color="negative" icon="delete_sweep" label="Clear public space" :loading="clearing" @click="confirmClear" />
           <div v-if="actionResult" class="text-caption q-mt-sm">{{ actionResult }}</div>
         </q-card-section>
       </q-card>
@@ -92,7 +91,6 @@ export default defineComponent({
 		fixed: {},
 		usage: { usedBytes: null },
 		saving: false,
-		copying: false,
 		clearing: false,
 		actionResult: "",
 	}),
@@ -171,31 +169,6 @@ export default defineComponent({
 				await this.load();
 			} catch (error) {
 				this.notifyError(error);
-			}
-		},
-		async copyToPrivate() {
-			this.copying = true;
-			this.actionResult = "";
-			let copied = 0;
-			let skipped = 0;
-			try {
-				// The worker copies a dozen files per call to stay inside the
-				// Free plan's subrequest budget, so repeat until nothing is left.
-				for (let round = 0; round < 500; round++) {
-					const response = await apiHandler.copyPublicSpaceToPrivate({
-						limit: 12,
-					});
-					const result = response.data;
-					copied += result.copied;
-					skipped += result.skipped;
-					if (!result.hasMore) break;
-				}
-				this.actionResult = `Copied ${copied}, skipped ${skipped} existing.`;
-				await this.load();
-			} catch (error) {
-				this.notifyError(error);
-			} finally {
-				this.copying = false;
 			}
 		},
 		confirmClear() {
