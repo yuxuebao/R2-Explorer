@@ -90,27 +90,47 @@ function cursorField(cursor) {
  * Run a paged folder operation to the end.
  *
  * The worker handles one page per request, because a folder can hold more
- * objects than a single Workers request may touch. Each call passes back a
- * cursor and says whether another page exists; this loop keeps asking until it
- * does not, and reports how much has been handled so the caller can show
- * progress on a large folder.
+ * objects than a single Workers request may touch. Each call says whether
+ * another page exists; this loop keeps asking until it does not, and reports
+ * how much has been handled so the caller can show progress on a large folder.
+ *
+ * Two shapes exist. Copy and the cross-bucket routes leave their source alone,
+ * so they hand back a cursor to resume from. Move and delete remove the page
+ * they just listed, which makes a cursor point into a range that no longer
+ * exists: they answer `restart` instead, and the next call starts from the head.
  */
 export async function runFolderBatches(makeRequest, onProgress) {
 	let cursor = null;
 	let objects = 0;
 	let bytes = 0;
+	let stalled = 0;
 
 	for (let round = 0; round < 10_000; round++) {
 		const { data } = await makeRequest(cursor);
-		objects += data.count ?? 0;
+		const count = data.count ?? 0;
+		objects += count;
 		bytes += data.bytes ?? 0;
 		if (onProgress) onProgress(objects);
 
-		// A page with nothing on it and no cursor would loop forever; the
-		// worker only sets `hasMore` when it also returns a cursor, but trusting
-		// that here is cheaper than debugging a hung dialog later.
-		if (!data.hasMore || !data.cursor) break;
-		cursor = data.cursor;
+		if (!data.hasMore) break;
+
+		if (data.cursor) {
+			cursor = data.cursor;
+			stalled = 0;
+			continue;
+		}
+
+		if (data.restart) {
+			// Nothing was handled twice running: the listing is not moving, and
+			// asking again would repeat the same page forever.
+			stalled = count === 0 ? stalled + 1 : 0;
+			if (stalled >= 2) break;
+			cursor = null;
+			continue;
+		}
+
+		// `hasMore` without a way to resume would only repeat the same page.
+		break;
 	}
 
 	return { objects, bytes };
@@ -290,11 +310,12 @@ export const apiHandler = {
 	 * Folder counterparts of the three object routes above. Each returns one
 	 * page; wrap them in `runFolderBatches` to finish a whole folder.
 	 */
-	moveFolder: (bucket, sourceKey, destinationKey, cursor) => {
+	moveFolder: (bucket, sourceKey, destinationKey) => {
+		// No cursor: a move deletes the page it listed, so the route restarts
+		// from the head and says so with `restart`.
 		return api.post(`/buckets/${bucket}/folder/move`, {
 			key: encode(sourceKey),
 			destination: encode(destinationKey),
-			...cursorField(cursor),
 		});
 	},
 	copyFolder: (
@@ -311,10 +332,10 @@ export const apiHandler = {
 			...cursorField(cursor),
 		});
 	},
-	deleteFolder: (bucket, key, cursor) => {
+	deleteFolder: (bucket, key) => {
+		// Same as moveFolder: the deleted page is gone, so there is no cursor.
 		return api.post(`/buckets/${bucket}/folder/delete`, {
 			key: encode(key),
-			...cursorField(cursor),
 		});
 	},
 	updateMetadata: async (bucket, key, customMetadata, httpMetadata = {}) => {

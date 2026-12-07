@@ -44,10 +44,6 @@ export class MoveFolder extends OpenAPIRoute {
 							destination: z
 								.string()
 								.describe("base64 encoded destination folder key"),
-							cursor: z
-								.string()
-								.nullish()
-								.describe("Cursor returned by the previous call"),
 							limit: z
 								.number()
 								.int()
@@ -99,7 +95,6 @@ export class MoveFolder extends OpenAPIRoute {
 			prefix: isPublic ? PUBLIC_PREFIX : undefined,
 			sourcePrefix,
 			destinationPrefix,
-			cursor: data.body.cursor,
 			limit: data.body.limit,
 		});
 	}

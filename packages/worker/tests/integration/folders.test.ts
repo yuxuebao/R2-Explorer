@@ -135,35 +135,35 @@ describe("folder operations", () => {
 		}
 		await seed(bucket1, keys);
 
-		let cursor: string | null = null;
 		let rounds = 0;
 		let count = 0;
+		let hasMore = true;
 
 		do {
 			const response = await call(
 				app,
 				`/api/buckets/${SOURCE}/folder/move`,
 				"POST",
-				// A cursor is only sent once one exists: the schema takes a
-				// string, and `null` is not "absent".
-				{
-					key: b64("big/"),
-					destination: b64("moved/"),
-					...(cursor ? { cursor } : {}),
-				},
+				{ key: b64("big/"), destination: b64("moved/") },
 			);
 			expect(response.status).toBe(200);
 			const body = (await response.json()) as {
 				count: number;
 				hasMore: boolean;
 				cursor: string | null;
+				restart?: boolean;
 			};
 			count += body.count;
-			cursor = body.cursor;
+			hasMore = body.hasMore;
 			rounds++;
-			// A page that reports more work must also say where to resume.
-			if (body.hasMore) expect(body.cursor).toBeTruthy();
-		} while (cursor && rounds < 20);
+			// A move deletes the page it listed, so the next call starts from the
+			// head: no cursor is involved, and the answer says `restart` to make
+			// that explicit rather than leaving the client to guess.
+			if (body.hasMore) {
+				expect(body.cursor).toBeNull();
+				expect(body.restart).toBe(true);
+			}
+		} while (hasMore && rounds < 20);
 
 		expect(rounds).toBeGreaterThan(1);
 		expect(count).toBe(12);
@@ -335,6 +335,48 @@ describe("folder operations", () => {
 
 		// The marker is gone too, and nothing outside the folder was touched.
 		expect(await keysOf(bucket1)).toEqual(["other.txt"]);
+	});
+
+	it("walks a folder larger than one page when deleting", async () => {
+		const keys: Record<string, string> = { "big/": "" };
+		for (let index = 0; index < 11; index++) {
+			keys[`big/file-${String(index).padStart(2, "0")}.txt`] = `body-${index}`;
+		}
+		keys["keep.txt"] = "keep";
+		await seed(bucket1, keys);
+
+		let rounds = 0;
+		let count = 0;
+		let hasMore = true;
+
+		do {
+			const response = await call(
+				app,
+				`/api/buckets/${SOURCE}/folder/delete`,
+				"POST",
+				{ key: b64("big/") },
+			);
+			expect(response.status).toBe(200);
+			const body = (await response.json()) as {
+				count: number;
+				hasMore: boolean;
+				cursor: string | null;
+				restart?: boolean;
+			};
+			count += body.count;
+			hasMore = body.hasMore;
+			rounds++;
+			if (body.hasMore) {
+				expect(body.cursor).toBeNull();
+				expect(body.restart).toBe(true);
+			}
+		} while (hasMore && rounds < 20);
+
+		expect(rounds).toBeGreaterThan(1);
+		expect(count).toBe(12);
+		// Every page removed what it listed, so nothing is left behind and the
+		// file outside the folder survived.
+		expect(await keysOf(bucket1)).toEqual(["keep.txt"]);
 	});
 
 	describe("public space", () => {

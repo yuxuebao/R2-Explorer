@@ -33,10 +33,6 @@ export class DeleteFolder extends OpenAPIRoute {
 					"application/json": {
 						schema: z.object({
 							key: z.string().describe("base64 encoded folder key"),
-							cursor: z
-								.string()
-								.nullish()
-								.describe("Cursor returned by the previous call"),
 							limit: z
 								.number()
 								.int()
@@ -75,7 +71,6 @@ export class DeleteFolder extends OpenAPIRoute {
 			bucketName,
 			prefix: isPublic ? PUBLIC_PREFIX : undefined,
 			sourcePrefix,
-			cursor: data.body.cursor,
 			limit: data.body.limit,
 		});
 	}

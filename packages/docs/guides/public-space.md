@@ -164,8 +164,13 @@ budget as well as the per-file limit.
 The three folder routes (`/folder/move`, `/folder/copy`, `/folder/delete`) work
 one page of a folder per call — eight objects, because each costs up to four
 subrequests and a Workers Free request allows fifty. Each returns
-`{"count": n, "bytes": n, "hasMore": true, "cursor": "…"}`; the caller repeats
-with `cursor` until `hasMore` is false. None of them is atomic: a page that
+`{"count": n, "bytes": n, "hasMore": true, …}`; the caller repeats until
+`hasMore` is false. A copy leaves its source in place and resumes from `cursor`.
+A move or a delete removes the page it just listed, so a cursor would point into
+a key range that no longer exists — and R2 documents cursors as opaque rather
+than stable across writes, so resuming from one can skip objects that shifted
+into the gap. Those two answer `cursor: null` with `restart: true` instead, and
+the next call lists from the head. None of the three is atomic: a page that
 fails midway leaves what it already did in place, which is why a move always
 writes before it deletes and a copy never deletes at all.
 
@@ -187,8 +192,11 @@ fails halfway. Each call may name `keys`, or omit them to sweep `share/` in
 listing order.
 
 `/api/public/clear` deletes at most 20,000 objects per call and reports
-`more: true` when the space is still not empty. It only touches `share/`: the
-settings object, which holds the upload-key hash, survives.
+`more: true` when the space is still not empty. The dashboard repeats the call
+while `more` is true and stops after fifty of them; if it stops with `more` still
+set it says so, rather than reporting a clean sweep over a space that still holds
+files. It only touches `share/`: the settings object, which holds the
+upload-key hash, survives.
 
 
 Downloads are served as `application/octet-stream` with `Content-Disposition:

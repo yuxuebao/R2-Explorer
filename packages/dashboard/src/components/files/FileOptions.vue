@@ -263,12 +263,11 @@ export default defineComponent({
 			try {
 				if (isFolder) {
 					await runFolderBatches(
-						(cursor) =>
+						() =>
 							apiHandler.moveFolder(
 								this.selectedBucket,
 								this.row.key,
 								destination,
-								cursor,
 							),
 						(count) => notif({ caption: `${count} objects` }),
 					);
@@ -537,8 +536,7 @@ export default defineComponent({
 					// key by key from here left the marker behind and each round
 					// trip only removed one object.
 					await runFolderBatches(
-						(cursor) =>
-							apiHandler.deleteFolder(this.selectedBucket, folderKey, cursor),
+						() => apiHandler.deleteFolder(this.selectedBucket, folderKey),
 						(count) => notif({ caption: `${count} objects` }),
 					);
 

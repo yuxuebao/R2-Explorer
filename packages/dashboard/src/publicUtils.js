@@ -184,21 +184,22 @@ export function movePublicFile(source, destination, key) {
 /**
  * Folder counterparts. Each call handles one page of the folder and reports
  * whether more remains, so the caller loops with `runFolderBatches`.
+ *
+ * Move and delete take no cursor: they remove the page they listed, so the
+ * next call starts from the head and the answer says `restart` to mean it.
  */
-export function movePublicFolder(source, destination, key, cursor) {
+export function movePublicFolder(source, destination, key) {
 	return publicApi.post(
 		"/pub/folder/move",
-		// The cursor is left out on the first call: the worker's schema takes a
-		// string, and null is not "absent" to it.
-		cursor ? { source, destination, cursor } : { source, destination },
+		{ source, destination },
 		{ headers: { "X-Upload-Key": key } },
 	);
 }
 
-export function deletePublicFolder(path, key, cursor) {
+export function deletePublicFolder(path, key) {
 	return publicApi.post(
 		"/pub/folder/delete",
-		cursor ? { path, cursor } : { path },
+		{ path },
 		{ headers: { "X-Upload-Key": key } },
 	);
 }

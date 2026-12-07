@@ -186,13 +186,26 @@ export default defineComponent({
 			this.clearing = true;
 			this.actionResult = "";
 			let deleted = 0;
+			let more = false;
 			try {
+				// One call removes at most 20,000 objects (twenty rounds of a
+				// thousand). Fifty calls is a million — far past what the free
+				// plan can hold, but the loop still needs a ceiling so a stuck
+				// listing cannot spin forever. Hitting it must be said out loud:
+				// a sweep that stopped early and reported success is how a space
+				// looks empty while still charging for what is left.
 				for (let round = 0; round < 50; round++) {
 					const response = await apiHandler.clearPublicSpace();
 					deleted += response.data.deleted;
-					if (!response.data.more) break;
+					more = Boolean(response.data.more);
+					// A round that removed nothing will not remove anything on
+					// the next one either; it would only spend the allowance.
+					if (!more || !response.data.deleted) break;
 				}
-				this.actionResult = `Deleted ${deleted} file${deleted === 1 ? "" : "s"}.`;
+
+				this.actionResult = more
+					? `Deleted ${deleted} files. Some files remain — run it again to finish.`
+					: `Deleted ${deleted} file${deleted === 1 ? "" : "s"}.`;
 				await this.load();
 			} catch (error) {
 				this.notifyError(error);

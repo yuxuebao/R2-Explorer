@@ -28,7 +28,7 @@ export async function deletePublicFolder(c: AppContext) {
 
 	await requireUploadKey(c, settings);
 
-	let payload: { path?: unknown; cursor?: unknown; limit?: unknown };
+	let payload: { path?: unknown; limit?: unknown };
 	try {
 		payload = await c.req.json();
 	} catch {
@@ -56,7 +56,6 @@ export async function deletePublicFolder(c: AppContext) {
 		bucketName: binding,
 		prefix: PUBLIC_PREFIX,
 		sourcePrefix,
-		cursor: typeof payload.cursor === "string" ? payload.cursor : undefined,
 		limit: typeof payload.limit === "number" ? payload.limit : undefined,
 	});
 

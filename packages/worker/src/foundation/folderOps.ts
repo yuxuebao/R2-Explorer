@@ -39,6 +39,16 @@ export type FolderBatch = {
 	bytes: number;
 	hasMore: boolean;
 	cursor: string | null;
+	/**
+	 * The next call must list from the head instead of resuming from a cursor.
+	 *
+	 * Set by the operations that remove what they listed. A cursor names a
+	 * position inside a key range that the previous page has just deleted, and
+	 * R2 documents it as opaque: it is not promised to survive writes. Resuming
+	 * from it can therefore skip objects that shifted into the gap, which shows
+	 * up as a move that reports success while files remain in the source.
+	 */
+	restart?: boolean;
 };
 
 /** Ledger scope of a destination, e.g. the public space's `share/` prefix. */
@@ -113,6 +123,10 @@ function planFrom(
  * time. Both prefixes belong to the same bucket, so the total stays where it
  * was; only a destination that already held a file changes it, and that
  * replacement is charged to the ledger as what it is — a loss.
+ *
+ * There is no cursor. Each page deletes the objects it listed, so listing from
+ * the head again lands on what is left; see `FolderBatch.restart` for why a
+ * cursor is the wrong tool here.
  */
 export async function moveFolderObjects(options: {
 	bucket: R2Bucket;
@@ -121,13 +135,11 @@ export async function moveFolderObjects(options: {
 	prefix?: string;
 	sourcePrefix: string;
 	destinationPrefix: string;
-	cursor?: string;
 	limit?: number;
 }): Promise<FolderBatch> {
 	const limit = clampLimit(options.limit);
 	const listed = await options.bucket.list({
 		prefix: options.sourcePrefix,
-		cursor: options.cursor,
 		limit,
 	});
 
@@ -195,7 +207,8 @@ export async function moveFolderObjects(options: {
 		count,
 		bytes,
 		hasMore: listed.truncated,
-		cursor: listed.truncated ? (listed.cursor ?? null) : null,
+		cursor: null,
+		restart: listed.truncated,
 	};
 }
 
@@ -317,19 +330,20 @@ export async function copyFolderObjects(options: {
  *
  * The folder marker is part of the listing and goes with the rest, so an empty
  * folder disappears instead of being left behind as a zero-byte key.
+ *
+ * Like a move, this removes what it listed, so the next page starts from the
+ * head rather than from a cursor that points into the deleted range.
  */
 export async function deleteFolderObjects(options: {
 	bucket: R2Bucket;
 	bucketName: string;
 	prefix?: string;
 	sourcePrefix: string;
-	cursor?: string;
 	limit?: number;
 }): Promise<FolderBatch> {
 	const limit = clampLimit(options.limit);
 	const listed = await options.bucket.list({
 		prefix: options.sourcePrefix,
-		cursor: options.cursor,
 		limit,
 	});
 
@@ -349,6 +363,7 @@ export async function deleteFolderObjects(options: {
 		count: keys.length,
 		bytes,
 		hasMore: listed.truncated,
-		cursor: listed.truncated ? (listed.cursor ?? null) : null,
+		cursor: null,
+		restart: listed.truncated,
 	};
 }

@@ -1012,13 +1012,7 @@ export default defineComponent({
 				try {
 					if (isFolder) {
 						await runFolderBatches(
-							(cursor) =>
-								movePublicFolder(
-									this.moveSource,
-									destination,
-									this.key,
-									cursor,
-								),
+							() => movePublicFolder(this.moveSource, destination, this.key),
 							(count) => notif({ caption: `${count} objects` }),
 						);
 					} else {
@@ -1169,7 +1163,7 @@ export default defineComponent({
 							});
 							try {
 								await runFolderBatches(
-									(cursor) => deletePublicFolder(row.key, this.key, cursor),
+									() => deletePublicFolder(row.key, this.key),
 									(count) => notif({ caption: `${count} objects` }),
 								);
 								notif({

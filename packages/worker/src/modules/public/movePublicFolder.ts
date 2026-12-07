@@ -36,7 +36,6 @@ export async function movePublicFolder(c: AppContext) {
 	let payload: {
 		source?: unknown;
 		destination?: unknown;
-		cursor?: unknown;
 		limit?: unknown;
 	};
 	try {
@@ -83,7 +82,6 @@ export async function movePublicFolder(c: AppContext) {
 		prefix: PUBLIC_PREFIX,
 		sourcePrefix,
 		destinationPrefix,
-		cursor: typeof payload.cursor === "string" ? payload.cursor : undefined,
 		limit: typeof payload.limit === "number" ? payload.limit : undefined,
 	});
 
