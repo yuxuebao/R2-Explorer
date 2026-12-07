@@ -76,6 +76,46 @@ export async function retryWithBackoff(
 	throw lastError || new Error("Unexpected error in retryWithBackoff");
 }
 
+/**
+ * The `cursor` field of a paged folder request.
+ *
+ * Omitted rather than sent as null on the first call: the worker's schema takes
+ * a string, and `null` is not "absent" to it.
+ */
+function cursorField(cursor) {
+	return cursor ? { cursor } : {};
+}
+
+/**
+ * Run a paged folder operation to the end.
+ *
+ * The worker handles one page per request, because a folder can hold more
+ * objects than a single Workers request may touch. Each call passes back a
+ * cursor and says whether another page exists; this loop keeps asking until it
+ * does not, and reports how much has been handled so the caller can show
+ * progress on a large folder.
+ */
+export async function runFolderBatches(makeRequest, onProgress) {
+	let cursor = null;
+	let objects = 0;
+	let bytes = 0;
+
+	for (let round = 0; round < 10_000; round++) {
+		const { data } = await makeRequest(cursor);
+		objects += data.count ?? 0;
+		bytes += data.bytes ?? 0;
+		if (onProgress) onProgress(objects);
+
+		// A page with nothing on it and no cursor would loop forever; the
+		// worker only sets `hasMore` when it also returns a cursor, but trusting
+		// that here is cheaper than debugging a hung dialog later.
+		if (!data.hasMore || !data.cursor) break;
+		cursor = data.cursor;
+	}
+
+	return { objects, bytes };
+}
+
 export const timeSince = (date) => {
 	const seconds = Math.floor((new Date() - date) / 1000);
 
@@ -245,6 +285,37 @@ export const apiHandler = {
 			body.destinationBucket = destinationBucket;
 		}
 		return api.post(`/buckets/${bucket}/copy`, body);
+	},
+	/**
+	 * Folder counterparts of the three object routes above. Each returns one
+	 * page; wrap them in `runFolderBatches` to finish a whole folder.
+	 */
+	moveFolder: (bucket, sourceKey, destinationKey, cursor) => {
+		return api.post(`/buckets/${bucket}/folder/move`, {
+			key: encode(sourceKey),
+			destination: encode(destinationKey),
+			...cursorField(cursor),
+		});
+	},
+	copyFolder: (
+		bucket,
+		sourceKey,
+		destinationKey,
+		destinationBucket,
+		cursor,
+	) => {
+		return api.post(`/buckets/${bucket}/folder/copy`, {
+			key: encode(sourceKey),
+			destination: encode(destinationKey),
+			destinationBucket,
+			...cursorField(cursor),
+		});
+	},
+	deleteFolder: (bucket, key, cursor) => {
+		return api.post(`/buckets/${bucket}/folder/delete`, {
+			key: encode(key),
+			...cursorField(cursor),
+		});
 	},
 	updateMetadata: async (bucket, key, customMetadata, httpMetadata = {}) => {
 		let prefix = "";

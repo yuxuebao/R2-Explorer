@@ -193,18 +193,17 @@
         <q-card-section class="text-h6">Move to…</q-card-section>
         <q-card-section class="q-pt-none">
           <q-input :model-value="moveSource" label="From" dense outlined readonly class="q-mb-sm" />
-          <q-select v-if="moveToPrivate && privateBuckets.length > 1" v-model="moveBucket" :options="privateBuckets" label="Private bucket" dense outlined class="q-mb-sm" />
           <q-input
             v-model="moveDestination"
             label="To"
             dense
             outlined
-            :hint="moveToPrivate ? 'Path inside the private space' : 'Path inside the public space'"
+            :hint="moveHint"
             @keyup.enter="submitMove"
           />
-          <q-toggle v-if="canManage && privateBuckets.length" v-model="moveToPrivate" label="Move into the private space" />
           <div class="text-caption text-grey">
-            A file already at the destination is replaced. Moving out of the public space unpublishes it.
+            A move stays inside the public space. Whatever is already at the destination is
+            replaced.
           </div>
         </q-card-section>
         <q-card-actions align="right">
@@ -220,9 +219,10 @@
         <q-card-section class="q-pt-none">
           <q-input :model-value="copySource" label="From" dense outlined readonly class="q-mb-sm" />
           <q-select v-if="privateBuckets.length > 1" v-model="copyBucket" :options="privateBuckets" label="Private bucket" dense outlined class="q-mb-sm" />
-          <q-input v-model="copyDestination" label="To" dense outlined hint="Path inside the private space" @keyup.enter="submitCopy" />
+          <q-input v-model="copyDestination" label="To" dense outlined :hint="copyHint" @keyup.enter="submitCopy" />
           <div class="text-caption text-grey">
-            The public copy stays where it is; a file already at the destination is replaced.
+            The public copy stays where it is. Copying only goes to the private space; a file
+            already at the destination is replaced.
           </div>
         </q-card-section>
         <q-card-actions align="right">
@@ -236,7 +236,12 @@
 
 <script>
 import PublicFileContextMenu from "components/public/PublicFileContextMenu.vue";
-import { apiHandler, bytesToSize, timeSince } from "src/appUtils";
+import {
+	apiHandler,
+	bytesToSize,
+	runFolderBatches,
+	timeSince,
+} from "src/appUtils";
 import {
 	publicState,
 	setPublicConfig,
@@ -246,11 +251,13 @@ import {
 	MAX_PUBLIC_EDIT_BYTES,
 	createPublicFolder,
 	deletePublicFile,
+	deletePublicFolder,
 	fetchPublicConfig,
 	fetchPublicSession,
 	isEditablePublicFile,
 	listPublicObjects,
 	movePublicFile,
+	movePublicFolder,
 	publicDownloadUrl,
 	publicErrorMessage,
 	publicStatus,
@@ -261,6 +268,11 @@ import {
 	uploadPublicFile,
 } from "src/publicUtils";
 import { defineComponent } from "vue";
+
+/** Trailing slash is what makes a key a folder; accept the typed path either way. */
+function asFolderPath(path) {
+	return path.endsWith("/") ? path : `${path}/`;
+}
 
 export default defineComponent({
 	name: "PublicFolderPage",
@@ -298,9 +310,8 @@ export default defineComponent({
 		moveSource: "",
 		moveDestination: "",
 		moving: false,
-		/** Administrator only: send the file to the private space instead. */
-		moveToPrivate: false,
-		moveBucket: null,
+		/** The row being moved or copied; a folder needs its type, not just its key. */
+		target: null,
 		copyDialog: false,
 		copySource: "",
 		copyDestination: "",
@@ -361,6 +372,17 @@ export default defineComponent({
 		 */
 		publicPrefix() {
 			return publicState.prefix ?? "";
+		},
+		/** Both dialogs accept a path; only a folder keeps a trailing slash. */
+		moveHint() {
+			return this.target?.type === "folder"
+				? "Folder path inside the public space, e.g. archive/2026/"
+				: "File path inside the public space, e.g. reports/q1.pdf";
+		},
+		copyHint() {
+			return this.target?.type === "folder"
+				? "Folder path inside the private space, e.g. archive/2026/"
+				: "File path inside the private space, e.g. reports/q1.pdf";
 		},
 		breadcrumbs() {
 			const segments = this.folder.split("/").filter(Boolean);
@@ -764,67 +786,98 @@ export default defineComponent({
 			});
 		},
 		openMove(row) {
+			this.target = row;
 			this.moveSource = row.key;
 			const withoutFolder = row.key.slice(this.folder.length);
 			this.moveDestination = `${this.folder}${withoutFolder}`;
-			this.moveToPrivate = false;
-			this.moveBucket = this.privateBuckets[0] ?? null;
 			this.moveDialog = true;
 		},
+		/**
+		 * Rename within the public space, file or folder.
+		 *
+		 * Both ends stay under `share/`: leaving the space is what the private
+		 * page's move does, and it needs the dashboard credentials, not the
+		 * upload key this dialog runs on.
+		 */
 		submitMove() {
-			const destination = this.moveDestination.trim().replace(/^\/+/, "");
-			if (!destination || destination.endsWith("/")) {
+			const typed = this.moveDestination.trim().replace(/^\/+/, "");
+			if (!typed) {
+				this.$q.notify({
+					type: "warning",
+					message: "Enter a destination path",
+				});
+				return;
+			}
+
+			const isFolder = this.target?.type === "folder";
+			const destination = isFolder ? asFolderPath(typed) : typed;
+
+			if (!isFolder && destination.endsWith("/")) {
 				this.$q.notify({ type: "warning", message: "Enter a file path" });
 				return;
 			}
-			if (this.moveToPrivate) {
-				this.moveAcrossSpaces(destination);
+			if (destination === this.moveSource) {
+				this.$q.notify({
+					type: "warning",
+					message: "The destination is already the current path",
+				});
 				return;
 			}
-			this.moveDialog = false;
+			if (isFolder && destination.startsWith(this.moveSource)) {
+				this.$q.notify({
+					type: "warning",
+					message: "A folder cannot be moved into itself",
+				});
+				return;
+			}
+
 			this.runWrite(async () => {
-				await movePublicFile(this.moveSource, destination, this.key);
-				this.$q.notify({ type: "positive", message: "File moved" });
-				await this.refresh();
+				this.moving = true;
+				const notif = isFolder
+					? this.$q.notify({
+							group: false,
+							spinner: true,
+							message: "Moving folder...",
+							caption: "0 objects",
+							timeout: 0,
+						})
+					: null;
+				try {
+					if (isFolder) {
+						await runFolderBatches(
+							(cursor) =>
+								movePublicFolder(
+									this.moveSource,
+									destination,
+									this.key,
+									cursor,
+								),
+							(count) => notif({ caption: `${count} objects` }),
+						);
+					} else {
+						await movePublicFile(this.moveSource, destination, this.key);
+					}
+
+					this.moveDialog = false;
+					if (notif) {
+						notif({
+							icon: "done",
+							spinner: false,
+							caption: destination,
+							message: "Folder moved",
+							timeout: 2500,
+						});
+					} else {
+						this.$q.notify({ type: "positive", message: "File moved" });
+					}
+					await this.refresh();
+				} finally {
+					this.moving = false;
+				}
 			});
 		},
-		/**
-		 * Administrator move into the private space.
-		 *
-		 * Goes through the authenticated route instead of the upload key: that
-		 * route is what enforces the `share/` prefix and charges the
-		 * destination's quota, and the key alone proves nothing about the
-		 * private buckets.
-		 */
-		async moveAcrossSpaces(destination) {
-			if (!this.moveBucket || !publicState.binding) {
-				this.$q.notify({
-					type: "negative",
-					message: "No private bucket is available",
-				});
-				return;
-			}
-			this.moving = true;
-			try {
-				await apiHandler.renameObject(
-					publicState.binding,
-					`${this.publicPrefix}${this.moveSource}`,
-					destination,
-					this.moveBucket,
-				);
-				this.moveDialog = false;
-				this.$q.notify({
-					type: "positive",
-					message: "Moved into the private space",
-				});
-				await this.refresh();
-			} catch (error) {
-				this.notifyError(error);
-			} finally {
-				this.moving = false;
-			}
-		},
 		openCopy(row) {
+			this.target = row;
 			this.copySource = row.key;
 			// Same relative path is the sensible default: a copy keeps its place
 			// in the tree unless the administrator says otherwise.
@@ -832,9 +885,27 @@ export default defineComponent({
 			this.copyBucket = this.privateBuckets[0] ?? null;
 			this.copyDialog = true;
 		},
+		/**
+		 * Administrator copy into the private space.
+		 *
+		 * Goes through the authenticated route: it charges the destination's
+		 * quota and enforces the `share/` prefix on the source, neither of which
+		 * the upload key proves anything about.
+		 */
 		async submitCopy() {
-			const destination = this.copyDestination.trim().replace(/^\/+/, "");
-			if (!destination || destination.endsWith("/")) {
+			const typed = this.copyDestination.trim().replace(/^\/+/, "");
+			if (!typed) {
+				this.$q.notify({
+					type: "warning",
+					message: "Enter a destination path",
+				});
+				return;
+			}
+
+			const isFolder = this.target?.type === "folder";
+			const destination = isFolder ? asFolderPath(typed) : typed;
+
+			if (!isFolder && destination.endsWith("/")) {
 				this.$q.notify({ type: "warning", message: "Enter a file path" });
 				return;
 			}
@@ -845,37 +916,102 @@ export default defineComponent({
 				});
 				return;
 			}
+
 			this.copying = true;
+			const notif = isFolder
+				? this.$q.notify({
+						group: false,
+						spinner: true,
+						message: "Copying folder...",
+						caption: "0 objects",
+						timeout: 0,
+					})
+				: null;
 			try {
-				await apiHandler.copyObject(
-					publicState.binding,
-					`${this.publicPrefix}${this.copySource}`,
-					destination,
-					this.copyBucket,
-				);
+				if (isFolder) {
+					await runFolderBatches(
+						(cursor) =>
+							apiHandler.copyFolder(
+								publicState.binding,
+								`${this.publicPrefix}${this.copySource}`,
+								destination,
+								this.copyBucket,
+								cursor,
+							),
+						(count) => notif({ caption: `${count} objects` }),
+					);
+				} else {
+					await apiHandler.copyObject(
+						publicState.binding,
+						`${this.publicPrefix}${this.copySource}`,
+						destination,
+						this.copyBucket,
+					);
+				}
+
 				this.copyDialog = false;
-				this.$q.notify({
-					type: "positive",
-					message: "Copied into the private space",
-				});
+				if (notif) {
+					notif({
+						icon: "done",
+						spinner: false,
+						caption: destination,
+						message: "Folder copied into the private space",
+						timeout: 2500,
+					});
+				} else {
+					this.$q.notify({
+						type: "positive",
+						message: "Copied into the private space",
+					});
+				}
 			} catch (error) {
+				if (notif) notif();
 				this.notifyError(error);
 			} finally {
 				this.copying = false;
 			}
 		},
 		confirmDelete(row) {
+			const isFolder = row.type === "folder";
 			this.$q
 				.dialog({
-					title: "Delete file",
-					message: `Delete "${row.name}" permanently? There is no undo.`,
+					title: isFolder ? "Delete folder" : "Delete file",
+					message: isFolder
+						? `Delete "${row.name}" and everything inside it? There is no undo.`
+						: `Delete "${row.name}" permanently? There is no undo.`,
 					cancel: true,
 					ok: { color: "negative", label: "Delete" },
 				})
 				.onOk(() => {
 					this.runWrite(async () => {
-						await deletePublicFile(row.key, this.key);
-						this.$q.notify({ type: "positive", message: "File deleted" });
+						if (!isFolder) {
+							await deletePublicFile(row.key, this.key);
+							this.$q.notify({ type: "positive", message: "File deleted" });
+						} else {
+							const notif = this.$q.notify({
+								group: false,
+								spinner: true,
+								message: "Deleting folder...",
+								caption: "0 objects",
+								timeout: 0,
+							});
+							try {
+								await runFolderBatches(
+									(cursor) => deletePublicFolder(row.key, this.key, cursor),
+									(count) => notif({ caption: `${count} objects` }),
+								);
+								notif({
+									icon: "done",
+									spinner: false,
+									caption: row.key,
+									message: "Folder deleted",
+									timeout: 2500,
+								});
+							} catch (error) {
+								notif();
+								throw error;
+							}
+						}
 						await this.refresh();
 					});
 				});

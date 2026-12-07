@@ -1,5 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
 import PublicFileContextMenu from "components/public/PublicFileContextMenu.vue";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mountWithContext } from "../helpers";
 
 const fileRow = {
@@ -32,7 +32,6 @@ describe("PublicFileContextMenu", () => {
 		expect(wrapper.text()).toContain("Move to…");
 		expect(wrapper.text()).toContain("Another folder in this space");
 	});
-
 	it("hides Copy to… from a visitor", async () => {
 		const wrapper = await mountWithContext(PublicFileContextMenu, {
 			props: { row: fileRow, canManage: false },
@@ -49,7 +48,11 @@ describe("PublicFileContextMenu", () => {
 
 		expect(wrapper.text()).toContain("Copy to…");
 		expect(wrapper.text()).toContain("Copy into the private space");
-		expect(wrapper.text()).toContain("Another folder, or the private space");
+		// A move never leaves this space, so the caption must not promise it.
+		expect(wrapper.text()).toContain("Another folder in this space");
+		expect(wrapper.text()).not.toContain(
+			"Another folder, or the private space",
+		);
 	});
 
 	it("emits copy when the entry is clicked", async () => {
@@ -64,14 +67,42 @@ describe("PublicFileContextMenu", () => {
 		expect(wrapper.emitted("copy")).toEqual([[fileRow]]);
 	});
 
-	it("keeps a folder to Open only", async () => {
+	it("offers a folder the same entries minus the file-only ones", async () => {
 		const wrapper = await mountWithContext(PublicFileContextMenu, {
 			props: { row: folderRow, canManage: true },
 		});
 
-		expect(wrapper.text()).toContain("Open");
-		expect(wrapper.text()).not.toContain("Move to…");
+		const text = wrapper.text();
+		expect(text).toContain("Open");
+		expect(text).toContain("Move to…");
+		expect(text).toContain("Copy to…");
+		expect(text).toContain("Delete");
+		expect(text).not.toContain("Edit");
+		expect(text).not.toContain("Download");
+	});
+
+	it("emits move and delete for a folder", async () => {
+		const wrapper = await mountWithContext(PublicFileContextMenu, {
+			props: { row: folderRow, canManage: false },
+		});
+
+		const items = wrapper.findAllComponents({ name: "QItem" });
+		await items
+			.find((item) => item.text().includes("Move to…"))!
+			.trigger("click");
+		await items
+			.find((item) => item.text().includes("Delete"))!
+			.trigger("click");
+
+		expect(wrapper.emitted("move")).toEqual([[folderRow]]);
+		expect(wrapper.emitted("delete")).toEqual([[folderRow]]);
+	});
+
+	it("hides Copy to… for a folder from a visitor", async () => {
+		const wrapper = await mountWithContext(PublicFileContextMenu, {
+			props: { row: folderRow, canManage: false },
+		});
+
 		expect(wrapper.text()).not.toContain("Copy to…");
-		expect(wrapper.text()).not.toContain("Delete");
 	});
 });

@@ -1,4 +1,5 @@
 import axios from "axios";
+import { sessionAuthorization } from "src/sessionToken";
 
 /**
  * Client for the anonymous space.
@@ -71,7 +72,15 @@ export async function fetchPublicConfig() {
  * administrator.
  */
 export async function fetchPublicSession() {
-	const response = await publicApi.get("/public/session");
+	// The dashboard's own token, when this browser has one. Without it the
+	// worker has no way to tell an administrator from a visitor and answers
+	// `admin: false`, which hides Home, Move into the private space and the
+	// copy entry even for a signed-in administrator.
+	const authorization = sessionAuthorization();
+	const response = await publicApi.get(
+		"/public/session",
+		authorization ? { headers: { Authorization: authorization } } : {},
+	);
 	return response.data;
 }
 
@@ -146,6 +155,28 @@ export function movePublicFile(source, destination, key) {
 	return publicApi.post(
 		"/pub/move",
 		{ source, destination },
+		{ headers: { "X-Upload-Key": key } },
+	);
+}
+
+/**
+ * Folder counterparts. Each call handles one page of the folder and reports
+ * whether more remains, so the caller loops with `runFolderBatches`.
+ */
+export function movePublicFolder(source, destination, key, cursor) {
+	return publicApi.post(
+		"/pub/folder/move",
+		// The cursor is left out on the first call: the worker's schema takes a
+		// string, and null is not "absent" to it.
+		cursor ? { source, destination, cursor } : { source, destination },
+		{ headers: { "X-Upload-Key": key } },
+	);
+}
+
+export function deletePublicFolder(path, key, cursor) {
+	return publicApi.post(
+		"/pub/folder/delete",
+		cursor ? { path, cursor } : { path },
 		{ headers: { "X-Upload-Key": key } },
 	);
 }

@@ -1,0 +1,123 @@
+import { type APIRequestContext, expect, test } from "@playwright/test";
+import { BUCKET, b64Encode, uploadFile } from "./helpers";
+
+const BASE = "http://127.0.0.1:8787";
+const PUBLIC_KEY = "share";
+
+/** Remove a folder through the API, which is what the UI calls too. */
+async function dropFolder(request: APIRequestContext, prefix: string) {
+	await request.post(`${BASE}/api/buckets/${BUCKET}/folder/delete`, {
+		data: { key: b64Encode(prefix) },
+	});
+}
+
+/** Right-click a row's name cell and pick an entry from its menu. */
+async function openRowMenu(
+	page: import("@playwright/test").Page,
+	name: string,
+) {
+	const row = page.locator("tbody tr", { hasText: name });
+	await expect(row).toBeVisible({ timeout: 10_000 });
+	// The name cell has its own slot, so it once had no menu at all: right-
+	// clicking a name is the natural gesture and has to work.
+	await row.locator("td").first().click({ button: "right" });
+	return page.locator(".q-menu").last();
+}
+
+/**
+ * Folder operations in the private space.
+ *
+ * A folder is a prefix, so each case checks the children and not just the
+ * marker: moving only the marker would leave the files behind under the old
+ * path, which is exactly what a "looks right" assertion would miss.
+ */
+test.describe("private folder operations", () => {
+	test.afterAll(async ({ request }) => {
+		for (const prefix of ["e2e-dir/", "e2e-moved/", "e2e-gone/", "e2e-dup/"]) {
+			await dropFolder(request, prefix);
+		}
+		await request.post(`${BASE}/pub/folder/delete`, {
+			data: { path: "e2e-folder/" },
+			headers: { "X-Upload-Key": PUBLIC_KEY },
+		});
+	});
+
+	test("moves a folder, nested files included", async ({ page, request }) => {
+		await uploadFile(request, "e2e-dir/a.txt", "a");
+		await uploadFile(request, "e2e-dir/sub/b.txt", "b");
+		await page.goto(`/${BUCKET}/files`);
+
+		const menu = await openRowMenu(page, "e2e-dir");
+		await menu.getByText("Move to…", { exact: true }).click();
+
+		const dialog = page.locator(".q-dialog");
+		await dialog.getByRole("textbox", { name: "Path" }).fill("e2e-moved");
+		await dialog.getByRole("button", { name: "Move" }).click();
+
+		await expect(page.locator("tbody tr", { hasText: "e2e-dir" })).toHaveCount(
+			0,
+			{ timeout: 10_000 },
+		);
+
+		const moved = await request.get(
+			`${BASE}/api/buckets/${BUCKET}/${encodeURIComponent(b64Encode("e2e-moved/sub/b.txt"))}`,
+		);
+		expect(moved.status()).toBe(200);
+		expect(await moved.text()).toBe("b");
+	});
+
+	test("copies a folder into the public space", async ({ page, request }) => {
+		await uploadFile(request, "e2e-dup/a.txt", "a");
+		await uploadFile(request, "e2e-dup/sub/b.txt", "b");
+		await page.goto(`/${BUCKET}/files`);
+
+		const menu = await openRowMenu(page, "e2e-dup");
+		await menu.getByText("Copy to…", { exact: true }).click();
+
+		const dialog = page.locator(".q-dialog");
+		await dialog.getByRole("textbox", { name: "Path" }).fill("e2e-folder");
+		await dialog.getByRole("button", { name: "Copy" }).click();
+
+		// The private original stays where it was.
+		await expect(
+			page.locator("tbody tr", { hasText: "e2e-dup" }),
+		).toBeVisible();
+
+		const published = await request.get(`${BASE}/pub/e2e-folder/sub/b.txt`);
+		expect(published.status()).toBe(200);
+		expect(await published.text()).toBe("b");
+	});
+
+	test("deletes a folder with its contents", async ({ page, request }) => {
+		await uploadFile(request, "e2e-gone/one.txt", "1");
+		await uploadFile(request, "e2e-gone/nested/two.txt", "2");
+		await page.goto(`/${BUCKET}/files`);
+
+		const menu = await openRowMenu(page, "e2e-gone");
+		await menu.getByText("Delete", { exact: true }).click();
+		await page
+			.locator(".q-dialog")
+			.getByRole("button", { name: "Delete" })
+			.click();
+
+		await expect(page.locator("tbody tr", { hasText: "e2e-gone" })).toHaveCount(
+			0,
+			{ timeout: 10_000 },
+		);
+
+		const leftover = await request.get(
+			`${BASE}/api/buckets/${BUCKET}/${encodeURIComponent(b64Encode("e2e-gone/nested/two.txt"))}`,
+		);
+		expect(leftover.status()).toBe(404);
+	});
+
+	test("offers no Duplicate entry for a folder", async ({ page, request }) => {
+		await uploadFile(request, "e2e-dup/keep.txt", "keep");
+		await page.goto(`/${BUCKET}/files`);
+
+		const menu = await openRowMenu(page, "e2e-dup");
+		await expect(menu.getByText("Move to…", { exact: true })).toBeVisible();
+		await expect(menu.getByText("Copy to…", { exact: true })).toBeVisible();
+		await expect(menu.getByText("Duplicate", { exact: true })).toHaveCount(0);
+	});
+});

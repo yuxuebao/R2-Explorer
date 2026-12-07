@@ -1,8 +1,11 @@
 import { api } from "boot/axios";
 import { defineStore } from "pinia";
+import {
+	clearSessionToken,
+	readSessionToken,
+	storeSessionToken,
+} from "src/sessionToken";
 import { useMainStore } from "stores/main-store";
-
-const SESSION_KEY = "r2_explorer_session_token";
 
 /**
  * Encode credentials for HTTP Basic auth.
@@ -44,15 +47,14 @@ export const useAuthStore = defineStore("auth", {
 			// The token is `base64(user:password)`, i.e. the password itself. It is kept
 			// in sessionStorage only: localStorage would persist it on disk after the
 			// browser closes, where any script reaching this origin could read it.
-			sessionStorage.setItem(SESSION_KEY, token);
-			localStorage.removeItem(SESSION_KEY);
+			storeSessionToken(token);
 		},
 		async CheckLoginInStorage(router, q) {
-			const token = sessionStorage.getItem(SESSION_KEY);
+			const token = readSessionToken();
 
 			if (!token) {
 				// Drop tokens written by older builds that used localStorage.
-				localStorage.removeItem(SESSION_KEY);
+				clearSessionToken();
 				return false;
 			}
 
@@ -62,15 +64,14 @@ export const useAuthStore = defineStore("auth", {
 			const authed = await mainStore.loadServerConfigs(router, q, true);
 			if (!authed) {
 				delete api.defaults.headers.common["Authorization"];
-				sessionStorage.removeItem(SESSION_KEY);
+				clearSessionToken();
 				return false;
 			}
 
 			return true;
 		},
 		async LogOut(router) {
-			localStorage.removeItem(SESSION_KEY);
-			sessionStorage.removeItem(SESSION_KEY);
+			clearSessionToken();
 
 			await router.replace({ name: "login" });
 		},

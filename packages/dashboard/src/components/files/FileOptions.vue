@@ -69,14 +69,14 @@
     </q-card>
   </q-dialog>
   <q-dialog v-model="moveModal" @hide="reset">
-    <q-card style="min-width: 360px;">
+    <q-card style="min-width: 380px;">
       <q-card-section class="row column" v-if="row">
         <q-avatar class="q-mb-md" icon="drive_file_move" color="teal" text-color="white" />
         <div class="q-mb-sm">Move <code>{{row.name}}</code> to</div>
-        <q-input v-model="moveDestination" label="Path" dense outlined hint="e.g. reports/q1.pdf" />
-        <q-toggle v-if="mainStore.publicSpace?.enabled" v-model="moveToPublic" label="Move into the public space" />
+        <q-input v-model="moveDestination" label="Path" dense outlined :hint="moveHint" @keyup.enter="moveConfirm" />
         <div class="text-caption text-grey">
-          Files moved there are published at /public and subject to that space's limits.
+          Moving stays inside <code>{{selectedBucket}}</code>. Whatever is already at the
+          destination is replaced.
         </div>
       </q-card-section>
 
@@ -87,14 +87,14 @@
     </q-card>
   </q-dialog>
   <q-dialog v-model="copyModal" @hide="reset">
-    <q-card style="min-width: 360px;">
+    <q-card style="min-width: 380px;">
       <q-card-section class="row column" v-if="row">
         <q-avatar class="q-mb-md" icon="content_copy" color="teal" text-color="white" />
         <div class="q-mb-sm">Copy <code>{{row.name}}</code> to the public space</div>
-        <q-input v-model="copyDestination" label="Path" dense outlined hint="e.g. reports/q1.pdf" />
+        <q-input v-model="copyDestination" label="Path" dense outlined :hint="copyHint" @keyup.enter="copyConfirm" />
         <div class="text-caption text-grey">
-          The original stays here. A file already at the destination is replaced, and the
-          public space's own size limits apply.
+          The original stays here. Copying only goes to the public space; a file already at
+          the destination is replaced and that space's own limits apply.
         </div>
       </q-card-section>
 
@@ -108,9 +108,20 @@
 
 <script>
 import { useQuasar } from "quasar";
-import { ROOT_FOLDER, apiHandler, decode, encode } from "src/appUtils";
+import {
+	ROOT_FOLDER,
+	apiHandler,
+	decode,
+	encode,
+	runFolderBatches,
+} from "src/appUtils";
 import { useMainStore } from "stores/main-store";
 import { defineComponent } from "vue";
+
+/** Trailing slash is what makes a key a folder; accept the typed path either way. */
+function asFolderPath(path) {
+	return path.endsWith("/") ? path : `${path}/`;
+}
 
 export default defineComponent({
 	name: "FileOptions",
@@ -122,7 +133,6 @@ export default defineComponent({
 		updateMetadataModal: false,
 		moveModal: false,
 		moveDestination: "",
-		moveToPublic: false,
 		copyModal: false,
 		copyDestination: "",
 		deleteFolderInnerFilesCount: null,
@@ -146,46 +156,103 @@ export default defineComponent({
 			}
 		},
 		openMove: function (row) {
-			if (!row || row.type !== "file") return;
+			if (!row) return;
 			this.row = row;
 			this.moveDestination = row.key;
-			this.moveToPublic = false;
 			this.moveModal = true;
 		},
+		/**
+		 * Move within the current bucket, file or folder.
+		 *
+		 * The path names the destination key; a folder keeps its trailing slash
+		 * and everything under it travels along, one page at a time.
+		 */
 		moveConfirm: async function () {
-			const destination = this.moveDestination.trim().replace(/^\/+/, "");
-			if (!destination || destination.endsWith("/")) {
+			const typed = this.moveDestination.trim().replace(/^\/+/, "");
+			if (!typed) {
+				this.q.notify({
+					type: "warning",
+					message: "Enter a destination path",
+				});
+				return;
+			}
+
+			const isFolder = this.row.type === "folder";
+			const destination = isFolder ? asFolderPath(typed) : typed;
+
+			if (!isFolder && destination.endsWith("/")) {
 				this.q.notify({
 					type: "warning",
 					message: "Enter a file path, not a folder",
 				});
 				return;
 			}
-
-			const intoPublic = this.moveToPublic;
-			const destinationBucket = intoPublic
-				? this.mainStore.publicSpace.binding
-				: this.selectedBucket;
-			// The public space is one prefix of its bucket, so the destination
-			// key has to say so; the worker refuses anything else.
-			const newKey = intoPublic ? `share/${destination}` : destination;
-
-			this.loading = true;
-			try {
-				await apiHandler.renameObject(
-					this.selectedBucket,
-					this.row.key,
-					newKey,
-					destinationBucket,
-				);
-				this.moveModal = false;
+			if (destination === this.row.key) {
 				this.q.notify({
-					icon: "done",
-					message: intoPublic ? "Moved to the public space" : "File moved",
+					type: "warning",
+					message: "The destination is already the current path",
 					timeout: 2500,
 				});
+				return;
+			}
+			if (isFolder && destination.startsWith(this.row.key)) {
+				this.q.notify({
+					type: "warning",
+					message: "A folder cannot be moved into itself",
+				});
+				return;
+			}
+
+			this.loading = true;
+			const notif = isFolder
+				? this.q.notify({
+						group: false,
+						spinner: true,
+						message: "Moving folder...",
+						caption: "0 objects",
+						timeout: 0,
+					})
+				: null;
+
+			try {
+				if (isFolder) {
+					await runFolderBatches(
+						(cursor) =>
+							apiHandler.moveFolder(
+								this.selectedBucket,
+								this.row.key,
+								destination,
+								cursor,
+							),
+						(count) => notif({ caption: `${count} objects` }),
+					);
+				} else {
+					await apiHandler.renameObject(
+						this.selectedBucket,
+						this.row.key,
+						destination,
+					);
+				}
+
+				this.moveModal = false;
+				if (notif) {
+					notif({
+						icon: "done",
+						spinner: false,
+						caption: destination,
+						message: "Folder moved",
+						timeout: 2500,
+					});
+				} else {
+					this.q.notify({
+						icon: "done",
+						message: "File moved",
+						timeout: 2500,
+					});
+				}
 				this.$bus.emit("fetchFiles");
 			} catch (error) {
+				if (notif) notif();
 				this.q.notify({
 					type: "negative",
 					message:
@@ -199,7 +266,7 @@ export default defineComponent({
 			}
 		},
 		/**
-		 * Copy into the public space.
+		 * Copy into the public space, file or folder.
 		 *
 		 * The dialog asks for a path inside that space; the worker wants the
 		 * real key, which is the path with the space's prefix in front. The
@@ -207,18 +274,29 @@ export default defineComponent({
 		 * round-trips.
 		 */
 		openCopy: function (row) {
-			if (!row || row.type !== "file") return;
+			if (!row) return;
 			this.row = row;
 			this.copyDestination = row.key;
 			this.copyModal = true;
 		},
 		copyConfirm: async function () {
 			const prefix = this.mainStore.publicSpace?.prefix ?? "";
-			let destination = this.copyDestination.trim().replace(/^\/+/, "");
-			if (prefix && destination.startsWith(prefix)) {
-				destination = destination.slice(prefix.length);
+			let typed = this.copyDestination.trim().replace(/^\/+/, "");
+			if (prefix && typed.startsWith(prefix)) {
+				typed = typed.slice(prefix.length);
 			}
-			if (!destination || destination.endsWith("/")) {
+			if (!typed) {
+				this.q.notify({
+					type: "warning",
+					message: "Enter a destination path",
+				});
+				return;
+			}
+
+			const isFolder = this.row.type === "folder";
+			const destination = isFolder ? asFolderPath(typed) : typed;
+
+			if (!isFolder && destination.endsWith("/")) {
 				this.q.notify({
 					type: "warning",
 					message: "Enter a file path, not a folder",
@@ -236,20 +314,56 @@ export default defineComponent({
 			}
 
 			this.loading = true;
+			const notif = isFolder
+				? this.q.notify({
+						group: false,
+						spinner: true,
+						message: "Copying folder...",
+						caption: "0 objects",
+						timeout: 0,
+					})
+				: null;
+
 			try {
-				await apiHandler.copyObject(
-					this.selectedBucket,
-					this.row.key,
-					`${prefix}${destination}`,
-					binding,
-				);
+				if (isFolder) {
+					await runFolderBatches(
+						(cursor) =>
+							apiHandler.copyFolder(
+								this.selectedBucket,
+								this.row.key,
+								`${prefix}${destination}`,
+								binding,
+								cursor,
+							),
+						(count) => notif({ caption: `${count} objects` }),
+					);
+				} else {
+					await apiHandler.copyObject(
+						this.selectedBucket,
+						this.row.key,
+						`${prefix}${destination}`,
+						binding,
+					);
+				}
+
 				this.copyModal = false;
-				this.q.notify({
-					icon: "done",
-					message: "Copied to the public space",
-					timeout: 2500,
-				});
+				if (notif) {
+					notif({
+						icon: "done",
+						spinner: false,
+						caption: `${prefix}${destination}`,
+						message: "Folder copied to the public space",
+						timeout: 2500,
+					});
+				} else {
+					this.q.notify({
+						icon: "done",
+						message: "Copied to the public space",
+						timeout: 2500,
+					});
+				}
 			} catch (error) {
+				if (notif) notif();
 				this.q.notify({
 					type: "negative",
 					message: error?.response?.data?.msg ?? error.message,
@@ -281,74 +395,6 @@ export default defineComponent({
 					},
 				);
 			}
-		},
-		generateCopyName: (key, isFolder) => {
-			if (isFolder) {
-				const base = key.replace(/\/$/, "");
-				return `${base} (copy)/`;
-			}
-			const lastDot = key.lastIndexOf(".");
-			const lastSlash = key.lastIndexOf("/");
-			if (lastDot > lastSlash + 1) {
-				return `${key.substring(0, lastDot)} (copy)${key.substring(lastDot)}`;
-			}
-			return `${key} (copy)`;
-		},
-		duplicateObject: async function (row) {
-			if (row.type === "folder") {
-				const folderContents = await apiHandler.fetchFile(
-					this.selectedBucket,
-					row.key,
-					"",
-				);
-
-				const sourcePrefix = row.key;
-				const destPrefix = this.generateCopyName(sourcePrefix, true);
-
-				const notif = this.q.notify({
-					group: false,
-					spinner: true,
-					message: "Duplicating folder...",
-					caption: "0%",
-					timeout: 0,
-				});
-
-				await apiHandler.createFolder(destPrefix, this.selectedBucket);
-
-				for (const [i, innerFile] of folderContents.entries()) {
-					if (innerFile.key && !innerFile.key.endsWith("/")) {
-						const newKey = innerFile.key.replace(sourcePrefix, destPrefix);
-						await apiHandler.copyObject(
-							this.selectedBucket,
-							innerFile.key,
-							newKey,
-						);
-					}
-					notif({
-						caption: `${Number.parseInt((i * 100) / folderContents.length)}%`,
-					});
-				}
-
-				notif({
-					icon: "done",
-					spinner: false,
-					caption: "100%",
-					message: "Folder duplicated!",
-					timeout: 2500,
-				});
-			} else {
-				const destKey = this.generateCopyName(row.key, false);
-				await apiHandler.copyObject(this.selectedBucket, row.key, destKey);
-				this.q.notify({
-					group: false,
-					icon: "done",
-					spinner: false,
-					message: "File duplicated!",
-					timeout: 2500,
-				});
-			}
-
-			this.$bus.emit("fetchFiles");
 		},
 		renameConfirm: async function () {
 			if (this.renameInput.length === 0) {
@@ -411,39 +457,45 @@ export default defineComponent({
 		},
 		deleteConfirm: async function () {
 			if (this.row.type === "folder") {
-				// When deleting folders, first must copy the objects, because the popup close forces a reset on properties
-				const originalFolder = { ...this.row };
-				const folderContents = [...this.deleteFolderContents];
-				const folderContentsCount = this.deleteFolderInnerFilesCount;
+				// The dialog close resets `row`, so the key has to be captured
+				// before the modal goes away.
+				const folderKey = this.row.key;
 
 				this.deleteModal = false;
 
 				const notif = this.q.notify({
 					group: false,
 					spinner: true,
-					message: "Deleting files...",
-					caption: "0%",
+					message: "Deleting folder...",
+					caption: "0 objects",
 					timeout: 0,
 				});
 
-				for (const [i, innerFile] of folderContents.entries()) {
-					if (innerFile.key) {
-						await apiHandler.deleteObject(innerFile.key, this.selectedBucket);
-					}
+				try {
+					// One page per request, the folder marker included: deleting
+					// key by key from here left the marker behind and each round
+					// trip only removed one object.
+					await runFolderBatches(
+						(cursor) =>
+							apiHandler.deleteFolder(this.selectedBucket, folderKey, cursor),
+						(count) => notif({ caption: `${count} objects` }),
+					);
+
 					notif({
-						caption: `${Number.parseInt((i * 100) / (folderContentsCount + 1))}%`, // +1 because still needs to delete the folder
+						icon: "done",
+						spinner: false,
+						caption: folderKey,
+						message: "Folder deleted",
+						timeout: 2500,
+					});
+				} catch (error) {
+					notif();
+					this.q.notify({
+						type: "negative",
+						message: error?.response?.data?.msg ?? error.message,
+						timeout: 6000,
 					});
 				}
-
-				await apiHandler.deleteObject(originalFolder.key, this.selectedBucket);
-
-				notif({
-					icon: "done", // we add an icon
-					spinner: false, // we reset the spinner setting so the icon can be displayed
-					caption: "100%",
-					message: "Folder deleted!",
-					timeout: 2500, // we will timeout it in 2.5s
-				});
 			} else {
 				this.deleteModal = false;
 				await apiHandler.deleteObject(this.row.key, this.selectedBucket);
@@ -466,6 +518,7 @@ export default defineComponent({
 			this.updateMetadataModal = false;
 			this.moveModal = false;
 			this.copyModal = false;
+			this.moveDestination = "";
 			this.copyDestination = "";
 			this.renameInput = "";
 			this.updateCustomMetadata = [];
@@ -487,6 +540,17 @@ export default defineComponent({
 		},
 	},
 	computed: {
+		/** Both dialogs accept a path; only a folder keeps a trailing slash. */
+		moveHint: function () {
+			return this.row?.type === "folder"
+				? "Folder path, e.g. archive/2026/"
+				: "File path, e.g. reports/q1.pdf";
+		},
+		copyHint: function () {
+			return this.row?.type === "folder"
+				? "Folder path inside the public space, e.g. archive/2026/"
+				: "File path inside the public space, e.g. reports/q1.pdf";
+		},
 		selectedBucket: function () {
 			return this.$route.params.bucket;
 		},

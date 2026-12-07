@@ -147,7 +147,7 @@ test.describe("File operations", () => {
 		});
 	});
 
-	test.describe("Move into the public space", () => {
+	test.describe("Move and copy across spaces", () => {
 		test.beforeEach(async ({ request }) => {
 			await uploadFile(request, "e2e-publish-me.txt", "published");
 		});
@@ -159,7 +159,7 @@ test.describe("File operations", () => {
 			});
 		});
 
-		test("publishes a file through the move dialog", async ({
+		test("publishes a file through the copy dialog", async ({
 			page,
 			request,
 		}) => {
@@ -169,19 +169,43 @@ test.describe("File operations", () => {
 			});
 
 			await page.locator("text=e2e-publish-me.txt").click({ button: "right" });
-			await page.locator(".q-menu").getByText("Move to").click();
+			await page.locator(".q-menu").last().getByText("Copy to…").click();
 
 			const dialog = page.locator(".q-dialog");
-			await dialog.getByText("Move into the public space").click();
-			await dialog.getByRole("button", { name: "Move" }).click();
+			await dialog
+				.getByRole("textbox", { name: "Path" })
+				.fill("e2e-publish-me.txt");
+			await dialog.getByRole("button", { name: "Copy" }).click();
 
-			await expect(page.locator("text=e2e-publish-me.txt")).toHaveCount(0);
+			// A copy: the private original stays, the public side gained a file.
+			// Scoped to the table: the closed dialog keeps its own copy of the name.
+			await expect(
+				page.locator("tbody tr", { hasText: "e2e-publish-me.txt" }),
+			).toBeVisible();
 
 			const published = await request.get(
 				"http://127.0.0.1:8787/pub/e2e-publish-me.txt",
 			);
 			expect(published.status()).toBe(200);
 			expect(await published.text()).toBe("published");
+		});
+
+		test("keeps the move dialog inside the bucket", async ({ page }) => {
+			await page.goto(`/${BUCKET}/files`);
+			await expect(page.locator("text=e2e-publish-me.txt")).toBeVisible({
+				timeout: 10_000,
+			});
+
+			await page.locator("text=e2e-publish-me.txt").click({ button: "right" });
+			await page.locator(".q-menu").last().getByText("Move to…").click();
+
+			// Moving a file out of the bucket is what the copy entry is for; the
+			// move dialog must not offer it any more.
+			const dialog = page.locator(".q-dialog");
+			await expect(dialog.getByText("Move into the public space")).toHaveCount(
+				0,
+			);
+			await expect(dialog.getByText(/Moving stays inside/)).toBeVisible();
 		});
 	});
 

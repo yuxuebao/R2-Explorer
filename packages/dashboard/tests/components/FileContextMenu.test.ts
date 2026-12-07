@@ -1,6 +1,6 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
 import FileContextMenu from "pages/files/FileContextMenu.vue";
 import { useMainStore } from "stores/main-store";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mountWithContext } from "../helpers";
 
 const fileProp = {
@@ -53,10 +53,45 @@ describe("FileContextMenu", () => {
 		const text = wrapper.text();
 		expect(text).toContain("Open");
 		expect(text).toContain("Delete");
+		// A folder moves and is deleted like a file; only Rename, Download,
+		// metadata and share links are file-only.
+		expect(text).toContain("Move to…");
 		expect(text).not.toContain("Download");
 		expect(text).not.toContain("Rename");
 		expect(text).not.toContain("Update Metadata");
 		expect(text).not.toContain("Create Share Link");
+	});
+
+	it("no longer offers Duplicate for a folder", async () => {
+		const wrapper = await mountWithContext(FileContextMenu, {
+			props: { prop: folderProp },
+			initialRoute: "/my-bucket/files",
+		});
+
+		expect(wrapper.text()).not.toContain("Duplicate");
+		expect(wrapper.emitted("duplicateObject")).toBeUndefined();
+	});
+
+	it("offers a folder Copy to… when the public space exists", async () => {
+		const wrapper = await mountWithContext(FileContextMenu, {
+			props: { prop: folderProp },
+			initialRoute: "/my-bucket/files",
+		});
+
+		const store = useMainStore();
+		store.publicSpace = {
+			enabled: true,
+			binding: "PUBLIC_BUCKET",
+			prefix: "share/",
+		} as any;
+		await wrapper.vm.$nextTick();
+
+		const items = wrapper.findAllComponents({ name: "QItem" });
+		const copyItem = items.find((item) => item.text().includes("Copy to…"));
+		expect(copyItem).toBeTruthy();
+		await copyItem!.trigger("click");
+
+		expect(wrapper.emitted("copyObject")).toEqual([[folderProp.row]]);
 	});
 
 	it("shows Copy Public URL when bucket has publicUrl", async () => {

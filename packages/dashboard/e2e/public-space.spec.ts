@@ -134,8 +134,6 @@ test.describe("public space", () => {
 			.click();
 
 		const moveDialog = page.locator(".q-dialog");
-		// By role: the "Move into the private space" switch also answers to a
-		// substring match on its label.
 		await moveDialog.getByRole("textbox", { name: "To" }).fill("after.txt");
 		await moveDialog.getByRole("button", { name: "Move" }).click();
 
@@ -144,7 +142,11 @@ test.describe("public space", () => {
 
 		const movedRow = page.locator("tbody tr", { hasText: "after.txt" });
 		await movedRow.click({ button: "right" });
-		await page.locator(".q-menu").last().getByText("Delete", { exact: true }).click();
+		await page
+			.locator(".q-menu")
+			.last()
+			.getByText("Delete", { exact: true })
+			.click();
 		await page
 			.locator(".q-dialog")
 			.getByRole("button", { name: "Delete" })
@@ -165,9 +167,7 @@ test.describe("public space", () => {
 
 		// The four inline buttons are gone; only the overflow trigger is left.
 		for (const label of ["Edit", "Download", "Move", "Copy", "Delete"]) {
-			await expect(row.locator(`button[aria-label="${label}"]`)).toHaveCount(
-				0,
-			);
+			await expect(row.locator(`button[aria-label="${label}"]`)).toHaveCount(0);
 		}
 		await expect(row.locator('button[aria-label="More"]')).toHaveCount(1);
 
@@ -199,8 +199,9 @@ test.describe("public space", () => {
 		await dialog.getByRole("button", { name: "Copy" }).click();
 
 		// A copy: the public original stays where it was.
-		await expect(page.locator("tbody tr", { hasText: "copy-source.txt" }))
-			.toBeVisible();
+		await expect(
+			page.locator("tbody tr", { hasText: "copy-source.txt" }),
+		).toBeVisible();
 
 		const key = "e2e-copied.txt";
 		const copied = await request.get(
@@ -214,16 +215,17 @@ test.describe("public space", () => {
 		});
 	});
 
-	test("moves a file into the private space", async ({ page, request }) => {
-		await seedFile(request, "move-source.txt", "moved-content");
+	test("moves a folder inside the space", async ({ page, request }) => {
+		await seedFile(request, "folder-move/a.txt", "folder-content");
 		await page.addInitScript((key) => {
 			window.localStorage.setItem("r2-explorer-public-key", key);
 		}, KEY);
 		await page.goto("/public");
 
-		const row = page.locator("tbody tr", { hasText: "move-source.txt" });
-		await expect(row).toBeVisible();
-		await row.click({ button: "right" });
+		// The folder shows up from its children alone, with no marker key.
+		const folder = page.locator("tbody tr", { hasText: "folder-move" });
+		await expect(folder).toBeVisible();
+		await folder.click({ button: "right" });
 		await page
 			.locator(".q-menu")
 			.last()
@@ -231,23 +233,86 @@ test.describe("public space", () => {
 			.click();
 
 		const dialog = page.locator(".q-dialog");
-		await dialog.getByText("Move into the private space").click();
-		await dialog.getByRole("textbox", { name: "To" }).fill("e2e-moved.txt");
+		await dialog.getByRole("textbox", { name: "To" }).fill("renamed-folder");
 		await dialog.getByRole("button", { name: "Move" }).click();
 
-		// Unpublished from the space, present in the private bucket.
-		await expect(page.locator("tbody tr", { hasText: "move-source.txt" }))
-			.toHaveCount(0);
+		// The whole subtree travelled, and the old path is gone.
+		await expect(
+			page.locator("tbody tr", { hasText: "folder-move" }),
+		).toHaveCount(0, { timeout: 10_000 });
+		const moved = await request.get(`${BASE}/pub/renamed-folder/a.txt`);
+		expect(moved.status()).toBe(200);
+		expect(await moved.text()).toBe("folder-content");
+	});
 
-		const key = "e2e-moved.txt";
-		const moved = await request.get(
+	test("deletes a folder with everything inside it", async ({
+		page,
+		request,
+	}) => {
+		await seedFile(request, "folder-delete/a.txt", "a");
+		await seedFile(request, "folder-delete/sub/b.txt", "b");
+		await page.addInitScript((key) => {
+			window.localStorage.setItem("r2-explorer-public-key", key);
+		}, KEY);
+		await page.goto("/public");
+
+		const folder = page.locator("tbody tr", { hasText: "folder-delete" });
+		await expect(folder).toBeVisible();
+		await folder.click({ button: "right" });
+		await page
+			.locator(".q-menu")
+			.last()
+			.getByText("Delete", { exact: true })
+			.click();
+
+		await page
+			.locator(".q-dialog")
+			.getByRole("button", { name: "Delete" })
+			.click();
+
+		await expect(
+			page.locator("tbody tr", { hasText: "folder-delete" }),
+		).toHaveCount(0, { timeout: 10_000 });
+		// The children went with it, not just the marker.
+		expect(
+			(await request.get(`${BASE}/pub/folder-delete/sub/b.txt`)).status(),
+		).toBe(404);
+	});
+
+	test("copies a folder into the private space", async ({ page, request }) => {
+		await seedFile(request, "folder-copy/a.txt", "folder-copy-content");
+		await page.addInitScript((key) => {
+			window.localStorage.setItem("r2-explorer-public-key", key);
+		}, KEY);
+		await page.goto("/public");
+
+		const folder = page.locator("tbody tr", { hasText: "folder-copy" });
+		await expect(folder).toBeVisible();
+		await folder.click({ button: "right" });
+		await page
+			.locator(".q-menu")
+			.last()
+			.getByText("Copy to…", { exact: true })
+			.click();
+
+		const dialog = page.locator(".q-dialog");
+		await dialog.getByRole("textbox", { name: "To" }).fill("e2e-folder-copied");
+		await dialog.getByRole("button", { name: "Copy" }).click();
+
+		// The public original stays, and the private side has the subtree.
+		await expect(
+			page.locator("tbody tr", { hasText: "folder-copy" }),
+		).toBeVisible();
+
+		const key = "e2e-folder-copied/a.txt";
+		const copied = await request.get(
 			`${BASE}/api/buckets/${PRIVATE_BUCKET}/${encodeURIComponent(b64Encode(key))}`,
 		);
-		expect(moved.status()).toBe(200);
-		expect(await moved.text()).toBe("moved-content");
+		expect(copied.status()).toBe(200);
+		expect(await copied.text()).toBe("folder-copy-content");
 
-		await request.post(`${BASE}/api/buckets/${PRIVATE_BUCKET}/delete`, {
-			data: { key: b64Encode(key) },
+		await request.post(`${BASE}/api/buckets/${PRIVATE_BUCKET}/folder/delete`, {
+			data: { key: b64Encode("e2e-folder-copied/") },
 		});
 	});
 
@@ -286,7 +351,11 @@ test.describe("public space", () => {
 		await page
 			.locator("tbody tr", { hasText: "meeting.md" })
 			.click({ button: "right" });
-		await page.locator(".q-menu").last().getByText("Edit", { exact: true }).click();
+		await page
+			.locator(".q-menu")
+			.last()
+			.getByText("Edit", { exact: true })
+			.click();
 		await expect(page.locator(".q-dialog textarea")).toHaveValue(
 			"# Meeting notes\nhello",
 		);

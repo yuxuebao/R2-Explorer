@@ -70,26 +70,22 @@
               <q-icon :name="prop.row.icon" size="sm" :color="prop.row.color" class="q-mr-xs" />
               {{prop.row.name}}
             </td>
+            <!-- The name cell has its own slot, so it needs its own menu:
+                 right-clicking a row's name is how anyone reaches the actions. -->
+            <file-row-menu :prop="prop" context :handlers="rowMenu" />
           </template>
 
           <template v-slot:body-cell="prop">
             <q-td :props="prop">
               {{prop.value}}
             </q-td>
-            <q-menu
-              touch-position
-              context-menu
-            >
-              <FileContextMenu :prop="prop" @openObject="openObject" @deleteObject="$refs.options.deleteObject" @renameObject="$refs.options.renameObject" @duplicateObject="$refs.options.duplicateObject" @moveObject="$refs.options.openMove" @copyObject="$refs.options.openCopy" @updateMetadataObject="$refs.options.updateMetadataObject" @createShareLink="$refs.shareFile.openCreateShare" />
-            </q-menu>
+            <file-row-menu :prop="prop" context :handlers="rowMenu" />
           </template>
 
           <template v-slot:body-cell-options="prop">
             <td class="text-right">
               <q-btn round flat icon="more_vert" size="sm">
-                <q-menu>
-                  <FileContextMenu :prop="prop" @openObject="openObject" @deleteObject="$refs.options.deleteObject" @renameObject="$refs.options.renameObject" @duplicateObject="$refs.options.duplicateObject" @moveObject="$refs.options.openMove" @copyObject="$refs.options.openCopy" @updateMetadataObject="$refs.options.updateMetadataObject" @createShareLink="$refs.shareFile.openCreateShare" />
-                </q-menu>
+                <file-row-menu :prop="prop" :handlers="rowMenu" />
               </q-btn>
             </td>
           </template>
@@ -119,7 +115,7 @@ import FileOptions from "components/files/FileOptions.vue";
 import ShareFile from "components/files/ShareFile.vue";
 import FilePreview from "components/preview/FilePreview.vue";
 import DragAndDrop from "components/utils/DragAndDrop.vue";
-import FileContextMenu from "pages/files/FileContextMenu.vue";
+import FileRowMenu from "pages/files/FileRowMenu.vue";
 import { useQuasar } from "quasar";
 import { useMainStore } from "stores/main-store";
 import { defineComponent } from "vue";
@@ -128,7 +124,7 @@ import { ROOT_FOLDER, apiHandler, decode, encode } from "../../appUtils";
 export default defineComponent({
 	name: "FilesIndexPage",
 	components: {
-		FileContextMenu,
+		FileRowMenu,
 		FileOptions,
 		DragAndDrop,
 		FilePreview,
@@ -238,6 +234,19 @@ export default defineComponent({
 					path: "/",
 				},
 			];
+		},
+		/** One event map, shared by the three places a row opens its menu. */
+		rowMenu: function () {
+			return {
+				openObject: this.openObject,
+				deleteObject: (row) => this.$refs.options?.deleteObject(row),
+				renameObject: (row) => this.$refs.options?.renameObject(row),
+				moveObject: (row) => this.$refs.options?.openMove(row),
+				copyObject: (row) => this.$refs.options?.openCopy(row),
+				updateMetadataObject: (row) =>
+					this.$refs.options?.updateMetadataObject(row),
+				createShareLink: (row) => this.$refs.shareFile?.openCreateShare(row),
+			};
 		},
 	},
 	watch: {

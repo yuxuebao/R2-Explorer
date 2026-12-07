@@ -9,25 +9,22 @@
     <q-item clickable v-close-popup @click="renameObject" v-if="prop.row.type === 'file'">
       <q-item-section>Rename</q-item-section>
     </q-item>
-    <q-item clickable v-close-popup @click="moveObject" v-if="prop.row.type === 'file'">
+    <q-item clickable v-close-popup @click="moveObject">
       <q-item-section>
         <q-item-label>Move to…</q-item-label>
-        <q-item-label caption>Another folder, or the public space</q-item-label>
+        <q-item-label caption>Another folder in this bucket</q-item-label>
       </q-item-section>
     </q-item>
     <q-item
       clickable
       v-close-popup
       @click="copyObject"
-      v-if="prop.row.type === 'file' && mainStore.publicSpace?.enabled"
+      v-if="mainStore.publicSpace?.enabled"
     >
       <q-item-section>
         <q-item-label>Copy to…</q-item-label>
         <q-item-label caption>Copy into the public space</q-item-label>
       </q-item-section>
-    </q-item>
-    <q-item clickable v-close-popup @click="duplicateObject" v-if="prop.row.type !== 'file'">
-      <q-item-section>Duplicate</q-item-section>
     </q-item>
     <q-item clickable v-close-popup @click="updateMetadataObject" v-if="prop.row.type === 'file'">
       <q-item-section>Update Metadata</q-item-section>
@@ -90,9 +87,6 @@ export default {
 	methods: {
 		renameObject: function () {
 			this.$emit("renameObject", this.prop.row);
-		},
-		duplicateObject: function () {
-			this.$emit("duplicateObject", this.prop.row);
 		},
 		moveObject: function () {
 			this.$emit("moveObject", this.prop.row);
