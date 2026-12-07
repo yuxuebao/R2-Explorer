@@ -1,9 +1,22 @@
 <template>
   <q-page class="public-page">
-    <div class="q-pa-md" :class="{ 'drag-over': dragging }" @dragenter.prevent="dragging = true" @dragover.prevent @dragleave.prevent="dragging = false" @drop.prevent="onDrop">
+    <div class="q-pa-sm">
+      <q-banner v-if="view === 'notes' && !config.enabled" dense class="bg-orange-2 q-mb-sm">
+        The public space is not configured on this deployment.
+      </q-banner>
+      <q-banner v-else-if="view === 'notes' && loadError" dense class="bg-red-2 q-mb-sm">
+        {{ loadError }}
+        <template v-slot:action>
+          <q-btn flat dense label="Retry" @click="refresh" />
+        </template>
+      </q-banner>
+    </div>
+
+    <NotesWorkspace v-if="view === 'notes'" :backend="notesBackend" />
+
+    <div v-else class="q-pa-md" :class="{ 'drag-over': dragging }" @dragenter.prevent="dragging = true" @dragover.prevent @dragleave.prevent="dragging = false" @drop.prevent="onDrop">
       <div class="flex items-center q-mb-md">
-        <div v-if="view === 'notes'" class="col text-subtitle1">Notes</div>
-        <q-breadcrumbs v-else class="col">
+        <q-breadcrumbs class="col">
           <q-breadcrumbs-el label="Public" style="cursor: pointer" @click="openFolder('')" />
           <q-breadcrumbs-el v-for="crumb in breadcrumbs" :key="crumb.path" :label="crumb.name" style="cursor: pointer" @click="openFolder(crumb.path)" />
         </q-breadcrumbs>
@@ -12,10 +25,6 @@
       </div>
 
       <div v-if="config.enabled && usageLabel" class="text-caption text-grey q-mb-sm">{{ usageLabel }}</div>
-
-      <q-banner v-if="!config.enabled" dense class="bg-orange-2 q-mb-md">
-        The public space is not configured on this deployment.
-      </q-banner>
 
       <q-banner v-else-if="loadError" dense class="bg-red-2 q-mb-md">
         {{ loadError }}
@@ -43,7 +52,7 @@
 
         <template v-slot:no-data>
           <div v-if="!loading" class="full-width q-my-lg text-center text-grey">
-            {{ view === "notes" ? "No notes yet. Use New → New Note." : "This folder is empty. Drop files here or use New → Upload Files." }}
+            This folder is empty. Drop files here or use New → Upload Files.
           </div>
         </template>
 
@@ -105,7 +114,7 @@
       <div v-if="loadingMore" class="q-pa-md text-center">
         <q-spinner color="primary" size="md" />
       </div>
-      <div v-else-if="truncated && view === 'files'" class="q-pa-md text-center">
+      <div v-else-if="truncated" class="q-pa-md text-center">
         <q-btn flat label="Load more" @click="loadMore" />
       </div>
 
@@ -145,19 +154,6 @@
         <q-card-actions align="right">
           <q-btn flat label="Cancel" v-close-popup />
           <q-btn color="primary" label="Create" :disable="!newFolderName" @click="createFolder" />
-        </q-card-actions>
-      </q-card>
-    </q-dialog>
-
-    <q-dialog v-model="newNoteDialog">
-      <q-card style="min-width: 320px">
-        <q-card-section class="text-h6">New note</q-card-section>
-        <q-card-section class="q-pt-none">
-          <q-input v-model="newNoteName" label="Name" dense outlined autofocus hint=".md is added when missing" @keyup.enter="createNote" />
-        </q-card-section>
-        <q-card-actions align="right">
-          <q-btn flat label="Cancel" v-close-popup />
-          <q-btn color="primary" label="Create" :disable="!newNoteName" @click="createNote" />
         </q-card-actions>
       </q-card>
     </q-dialog>
@@ -270,6 +266,7 @@
 </template>
 
 <script>
+import NotesWorkspace from "components/notes/NotesWorkspace.vue";
 import PublicFileContextMenu from "components/public/PublicFileContextMenu.vue";
 import {
 	apiHandler,
@@ -290,6 +287,7 @@ import {
 	deletePublicFolder,
 	fetchPublicConfig,
 	fetchPublicSession,
+	headPublicFile,
 	isEditablePublicFile,
 	listPublicObjects,
 	movePublicFile,
@@ -307,7 +305,7 @@ import { defineComponent } from "vue";
 
 export default defineComponent({
 	name: "PublicFolderPage",
-	components: { PublicFileContextMenu },
+	components: { NotesWorkspace, PublicFileContextMenu },
 	data: () => ({
 		config: {},
 		loading: false,
@@ -325,18 +323,20 @@ export default defineComponent({
 		keyInput: "",
 		keyError: "",
 		pendingWrite: null,
+		pendingOptions: {},
+		pendingResolve: null,
+		pendingReject: null,
 
 		newFolderDialog: false,
 		newFolderName: "",
 
-		newNoteDialog: false,
-		newNoteName: "",
 		newFileDialog: false,
 		newFileName: "",
 		editorDialog: false,
 		editorPath: "",
 		editorText: "",
 		savingNote: false,
+		publicCreateRequest: 0,
 		moveDialog: false,
 		moveSource: "",
 		moveDestination: "",
@@ -390,6 +390,68 @@ export default defineComponent({
 		folder() {
 			const value = this.$route.query.folder;
 			return typeof value === "string" ? value.replace(/^\/+/, "") : "";
+		},
+		selectedNote() {
+			const note = this.$route.query.note;
+			return typeof note === "string" && note ? note : null;
+		},
+		/**
+		 * The shared notes editor reads and writes through this adapter: public
+		 * notes use the upload key and flat object keys, while private notes use
+		 * the dashboard API and a fixed prefix.
+		 */
+		notesBackend() {
+			return {
+				enabled: this.config.enabled === true,
+				canWrite: this.config.enabled !== false,
+				loading: this.loading,
+				selectedKey: this.selectedNote,
+				createRequest: this.publicCreateRequest,
+				notes: this.notes.map((object) => {
+					const date = new Date(object.uploaded);
+					return {
+						key: object.key,
+						title: object.key.replace(/\.(md|txt|markdown)$/i, ""),
+						caption: Number.isNaN(date.getTime()) ? "" : timeSince(date),
+					};
+				}),
+				listNotes: () => this.loadNotes(),
+				readNote: (key) => readPublicText(key),
+				writeNote: (key, content) =>
+					this.runWrite(
+						async () => {
+							await savePublicText(key, content, this.key);
+							await this.loadConfig();
+						},
+						{ rethrow: true, silent: true },
+					),
+				deleteNote: (key) =>
+					this.runWrite(
+						async () => {
+							await deletePublicFile(key, this.key);
+							await this.loadConfig();
+						},
+						{ rethrow: true, silent: true },
+					),
+				noteExists: async (key) => {
+					try {
+						await headPublicFile(key);
+						return true;
+					} catch (error) {
+						if (publicStatus(error) === 404) return false;
+						throw error;
+					}
+				},
+				openNote: (key) =>
+					this.$router.push({
+						path: "/public",
+						query: { view: "notes", note: key },
+					}),
+				closeNote: () =>
+					this.$router.push({ path: "/public", query: { view: "notes" } }),
+				invalidNote: () =>
+					this.$router.replace({ path: "/public", query: { view: "notes" } }),
+			};
 		},
 		/**
 		 * Cross-space entries need both the dashboard credentials and a writable
@@ -450,24 +512,6 @@ export default defineComponent({
 			}));
 		},
 		rows() {
-			if (this.view === "notes") {
-				return this.notes.map((object) => {
-					const date = new Date(object.uploaded);
-					return {
-						key: object.key,
-						// The whole path is the name here: the view spans folders.
-						name: object.key,
-						type: "file",
-						icon: "sticky_note_2",
-						color: "orange",
-						uploaded: Number.isNaN(date.getTime()) ? "--" : timeSince(date),
-						size: bytesToSize(object.size),
-						sizeRaw: object.size,
-						editable: true,
-					};
-				});
-			}
-
 			const folders = this.prefixes
 				.filter((prefix) => !this.folder || prefix !== this.folder)
 				.map((prefix) => ({
@@ -514,8 +558,9 @@ export default defineComponent({
 		folder() {
 			this.refresh();
 		},
-		view() {
-			this.refresh();
+		view(view) {
+			// The notes workspace loads its own list when it mounts.
+			if (view === "files") this.refresh();
 		},
 	},
 	async created() {
@@ -527,7 +572,7 @@ export default defineComponent({
 		this.$bus.on("public:new-folder", this.openNewFolder);
 		await this.loadConfig();
 		await this.loadSession();
-		await this.refresh();
+		if (this.view === "files") await this.refresh();
 	},
 	beforeUnmount() {
 		this.$bus.off("public:upload", this.pickUpload);
@@ -579,6 +624,10 @@ export default defineComponent({
 			this.loading = true;
 			this.notes = [];
 			this.loadError = "";
+			if (!this.config.enabled) {
+				this.loading = false;
+				return;
+			}
 			try {
 				// One flat listing of the whole space: notes live wherever the
 				// visitor put them, so the folder plays no part in this view.
@@ -627,10 +676,6 @@ export default defineComponent({
 			});
 		},
 		onRowClick(evt, row) {
-			if (this.view === "notes" && row.type === "file") {
-				this.openEditor(row);
-				return;
-			}
 			if (row.type === "folder") this.openFolder(row.key);
 		},
 		download(row) {
@@ -648,9 +693,13 @@ export default defineComponent({
 			// one of those was why the Upload button did nothing at all.
 			this.$refs.filePicker?.click();
 		},
-		openNewNote() {
-			this.newNoteName = "";
-			this.newNoteDialog = true;
+		async openNewNote() {
+			// Match the private Notes page: the sidebar entry opens the shared
+			// editor, not a file-creation dialog in the current folder.
+			if (this.view !== "notes") {
+				await this.$router.push({ path: "/public", query: { view: "notes" } });
+			}
+			this.publicCreateRequest++;
 		},
 		openNewFile() {
 			this.newFileName = "";
@@ -660,42 +709,79 @@ export default defineComponent({
 			this.newFolderName = "";
 			this.newFolderDialog = true;
 		},
-		/** Run a write, asking for the upload key first when there is none. */
-		async runWrite(action) {
-			if (!this.key) {
-				this.pendingWrite = action;
-				this.keyInput = "";
-				this.keyError = "";
-				this.keyDialog = true;
-				return;
-			}
+		/**
+		 * Run a write, asking for the upload key first when there is none.
+		 *
+		 * The returned promise settles only after a pending key has been
+		 * supplied, so callers such as the notes editor can keep their busy
+		 * state accurate across the prompt. `rethrow` is reserved for those
+		 * callers; ordinary file actions keep the old notify-and-continue style.
+		 */
+		runWrite(action, options = {}) {
+			if (!this.key) return this.promptForWrite(action, options);
+			return this.executeWrite(action, options);
+		},
+		promptForWrite(action, options, keyError = "") {
+			this.pendingWrite = action;
+			this.pendingOptions = options;
+			this.keyInput = "";
+			this.keyError = keyError;
+			this.keyDialog = true;
+			return new Promise((resolve, reject) => {
+				this.pendingResolve = resolve;
+				this.pendingReject = reject;
+			});
+		},
+		async executeWrite(action, options) {
 			try {
-				await action();
+				return await action();
 			} catch (error) {
 				if (publicStatus(error) === 401) {
 					rememberPublicKey("");
 					this.key = "";
-					this.pendingWrite = action;
-					this.keyInput = "";
-					this.keyError = "That key was rejected.";
-					this.keyDialog = true;
-					return;
+					return this.promptForWrite(action, options, "That key was rejected.");
 				}
-				this.notifyError(error);
+				if (!options.silent) this.notifyError(error);
+				if (options.rethrow) throw error;
+				return undefined;
 			}
 		},
 		async submitKey() {
 			this.key = this.keyInput;
 			rememberPublicKey(this.key);
 			const action = this.pendingWrite;
+			const options = this.pendingOptions;
+			const resolve = this.pendingResolve;
+			const reject = this.pendingReject;
 			this.pendingWrite = null;
+			this.pendingOptions = {};
+			this.pendingResolve = null;
+			this.pendingReject = null;
 			this.keyDialog = false;
-			if (action) await this.runWrite(action);
+			if (!action) {
+				resolve?.();
+				return;
+			}
+			try {
+				const result = await this.executeWrite(action, options);
+				resolve?.(result);
+			} catch (error) {
+				if (reject) reject(error);
+				else resolve?.();
+			}
 		},
 		cancelKey() {
+			const options = this.pendingOptions;
+			const resolve = this.pendingResolve;
+			const reject = this.pendingReject;
 			this.pendingWrite = null;
+			this.pendingOptions = {};
+			this.pendingResolve = null;
+			this.pendingReject = null;
 			this.keyError = "";
 			this.keyInput = "";
+			if (options.rethrow && reject) reject(new Error("Upload key required"));
+			else resolve?.();
 		},
 		async onPickFiles(event) {
 			const files = Array.from(event.target.files ?? []);
@@ -776,27 +862,6 @@ export default defineComponent({
 			this.runWrite(async () => {
 				await createPublicFolder(`${this.folder}${name}`, this.key);
 				await this.refresh();
-			});
-		},
-		createNote() {
-			const typed = this.newNoteName.trim().replace(/^\/+/, "");
-			if (!typed || typed.includes("/")) {
-				this.$q.notify({
-					type: "warning",
-					message: "Enter a file name without /",
-				});
-				return;
-			}
-			const name = /\.(txt|md|markdown)$/i.test(typed) ? typed : `${typed}.md`;
-			const path = `${this.folder}${name}`;
-			this.newNoteDialog = false;
-			this.newNoteName = "";
-			this.runWrite(async () => {
-				await savePublicText(path, "", this.key);
-				await this.refresh();
-				this.editorPath = path;
-				this.editorText = "";
-				this.editorDialog = true;
 			});
 		},
 		createEmptyFile() {

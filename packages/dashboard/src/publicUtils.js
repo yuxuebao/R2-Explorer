@@ -117,6 +117,11 @@ export async function readPublicText(path) {
 		: String(response.data);
 }
 
+/** Resolve for an existing note; rejects with 404 when it is free. */
+export function headPublicFile(path) {
+	return publicApi.head(`/pub/${encodePublicPath(path)}`);
+}
+
 export function savePublicText(path, text, key) {
 	return publicApi.put(`/pub/${encodePublicPath(path)}`, text, {
 		headers: {

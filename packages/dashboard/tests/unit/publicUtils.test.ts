@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchPublicSession, publicApi } from "src/publicUtils";
+import { fetchPublicSession, headPublicFile, publicApi } from "src/publicUtils";
 import {
 	clearSessionToken,
 	readSessionToken,
@@ -70,5 +70,15 @@ describe("fetchPublicSession", () => {
 		await fetchPublicSession();
 
 		expect(get).toHaveBeenCalledWith("/public/session", {});
+	});
+});
+
+describe("headPublicFile", () => {
+	it("head-checks an encoded note path", async () => {
+		const head = vi.spyOn(publicApi, "head").mockResolvedValue({ status: 200 });
+
+		await headPublicFile("reports/my note.md");
+
+		expect(head).toHaveBeenCalledWith("/pub/reports/my%20note.md");
 	});
 });

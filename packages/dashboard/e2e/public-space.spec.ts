@@ -351,7 +351,9 @@ test.describe("public space", () => {
 		).toBeVisible();
 	});
 
-	test("creates and edits a note in the space", async ({ page }) => {
+	test("creates and edits a note in the shared notes editor", async ({
+		page,
+	}) => {
 		await page.addInitScript((key) => {
 			window.localStorage.setItem("r2-explorer-public-key", key);
 		}, KEY);
@@ -359,31 +361,26 @@ test.describe("public space", () => {
 
 		await page.getByRole("button", { name: "New", exact: true }).click();
 		await page.locator(".q-menu").getByText("New Note").click();
-		const createDialog = page.locator(".q-dialog");
-		await createDialog.locator("input").fill("meeting");
-		await createDialog.getByRole("button", { name: "Create" }).click();
 
-		const editor = page.locator(".q-dialog").locator("textarea");
+		// New Note switches to the Notes view, just like the private sidebar.
+		await expect(page).toHaveURL(/view=notes/);
+		await page.getByTestId("new-note-name").fill("meeting");
+		await page.getByTestId("create-note-btn").click();
+
+		await expect(page.getByTestId("note-title")).toHaveText("meeting");
+		const editor = page.getByTestId("note-textarea");
 		await expect(editor).toBeVisible();
 		await editor.fill("# Meeting notes\nhello");
-		await page.getByRole("button", { name: "Save" }).click();
+		await page.getByTestId("save-note-btn").click();
+		await expect(page.locator(".q-notification")).toContainText("Note saved");
 
-		// Closed dialogs stay in the DOM, so scope the check to the table.
-		await expect(
-			page.locator("tbody tr", { hasText: "meeting.md" }),
-		).toBeVisible({ timeout: 10000 });
-
-		await page
-			.locator("tbody tr", { hasText: "meeting.md" })
-			.click({ button: "right" });
-		await page
-			.locator(".q-menu")
-			.last()
-			.getByText("Edit", { exact: true })
-			.click();
-		await expect(page.locator(".q-dialog textarea")).toHaveValue(
+		// Reload the deep link to prove the note was saved, not just shown.
+		await page.goto("/public?view=notes&note=meeting.md");
+		await expect(page.getByTestId("note-textarea")).toHaveValue(
 			"# Meeting notes\nhello",
 		);
+		await page.getByRole("button", { name: "Preview", exact: true }).click();
+		await expect(page.getByTestId("note-preview")).toContainText("Meeting notes");
 	});
 
 	test("lists notes from every folder in the notes view", async ({
@@ -399,22 +396,44 @@ test.describe("public space", () => {
 		await page.getByRole("button", { name: "Notes", exact: true }).click();
 
 		await expect(page).toHaveURL(/view=notes/);
-		// Notes span folders, so the nested one is listed by its full path.
+		// Notes span folders, so the nested one keeps its path in the title.
 		await expect(
-			page.locator("tbody tr", { hasText: "readme.md" }),
+			page.getByTestId("note-item").filter({ hasText: "readme" }),
 		).toBeVisible();
 		await expect(
-			page.locator("tbody tr", { hasText: "reports/q1.md" }),
+			page.getByTestId("note-item").filter({ hasText: "reports/q1" }),
 		).toBeVisible();
 		await expect(
-			page.locator("tbody tr", { hasText: "photo.txt" }),
+			page.getByTestId("note-item").filter({ hasText: "photo" }),
 		).toBeVisible();
 		await expect(
-			page.locator("tbody tr", { hasText: "image.png" }),
+			page.getByTestId("note-item").filter({ hasText: "image" }),
 		).toHaveCount(0);
 
-		await page.locator("tbody tr", { hasText: "reports/q1.md" }).click();
-		await expect(page.locator(".q-dialog textarea")).toHaveValue("# two");
+		await page.getByTestId("note-item").filter({ hasText: "reports/q1" }).click();
+		await expect(page.getByTestId("note-textarea")).toHaveValue("# two");
+	});
+
+	test("deletes a note from the shared notes editor", async ({
+		page,
+		request,
+	}) => {
+		await page.addInitScript((key) => {
+			window.localStorage.setItem("r2-explorer-public-key", key);
+		}, KEY);
+		await seedFile(request, "remove-me.md", "# goodbye");
+
+		await page.goto("/public?view=notes&note=remove-me.md");
+		await expect(page.getByTestId("note-textarea")).toHaveValue("# goodbye");
+
+		await page.getByTestId("delete-note-btn").click();
+		await page.locator(".q-dialog").getByRole("button", { name: "OK" }).click();
+
+		await expect(page.locator(".q-notification")).toContainText("Note deleted");
+		await expect(page).toHaveURL(/\/public(\?view=notes)?$/);
+		await expect(
+			page.getByTestId("note-item").filter({ hasText: "remove-me" }),
+		).toHaveCount(0);
 	});
 
 	test("settings page edits the four limits", async ({ page }) => {
