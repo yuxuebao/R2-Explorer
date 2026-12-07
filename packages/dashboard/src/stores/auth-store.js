@@ -1,5 +1,6 @@
 import { api } from "boot/axios";
 import { defineStore } from "pinia";
+import { clearPublicSessionHint } from "src/publicState";
 import {
 	clearSessionToken,
 	readSessionToken,
@@ -72,6 +73,9 @@ export const useAuthStore = defineStore("auth", {
 		},
 		async LogOut(router) {
 			clearSessionToken();
+			// Do not let the public page keep showing Home/Copy to… from the
+			// hint we carried when this tab left the private space.
+			clearPublicSessionHint();
 
 			await router.replace({ name: "login" });
 		},

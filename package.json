@@ -9,6 +9,7 @@
 		"build-worker": "pnpm run --filter r2-explorer build",
 		"test": "pnpm run --filter r2-explorer test && pnpm run --filter r2-explorer-dashboard test",
 		"test:e2e": "pnpm build-dashboard && pnpm exec playwright test --config packages/dashboard/playwright.config.ts",
+		"test:e2e:auth": "pnpm build-dashboard && pnpm exec playwright test --config packages/dashboard/playwright.auth.config.ts",
 		"verify": "bash scripts/verify.sh",
 		"verify:quick": "bash scripts/verify.sh --quick",
 		"verify:e2e": "bash scripts/verify.sh --e2e-only",

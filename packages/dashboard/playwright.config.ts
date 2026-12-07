@@ -5,6 +5,9 @@ const rootDir = path.resolve(__dirname, "../..");
 
 export default defineConfig({
 	testDir: "./e2e",
+	// The authenticated navigation spec runs against a separate Basic Auth
+	// worker on port 8788; see playwright.auth.config.ts.
+	testIgnore: "auth-navigation.spec.ts",
 	fullyParallel: false,
 	forbidOnly: !!process.env.CI,
 	retries: process.env.CI ? 1 : 0,

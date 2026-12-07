@@ -68,6 +68,8 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
       - name: Run E2E tests
         run: pnpm test:e2e 2>&1 | tee e2e.log
+      - name: Run authenticated navigation E2E
+        run: pnpm test:e2e:auth
       # Failure annotations are readable without repo access, unlike job logs.
       - name: Surface E2E failures
         if: ${{ failure() }}

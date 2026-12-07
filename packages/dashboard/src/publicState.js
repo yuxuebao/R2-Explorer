@@ -28,13 +28,60 @@ export function setPublicConfig(config) {
 	publicState.loaded = true;
 }
 
-export function setPublicSession(session) {
-	const admin = Boolean(session?.admin);
+/**
+ * Answer carried over from a page that was already authenticated.
+ *
+ * A tab that signed in through the browser's own Basic Auth challenge holds
+ * the credentials at the browser level, not in `sessionStorage`. The public
+ * page's separate axios client therefore cannot attach them, and
+ * `/public/session` honestly answers `admin: false`. The private page already
+ * proved this visitor is an administrator, so that answer is kept until logout
+ * instead of hiding Home and Copy to… on the way into the public space.
+ */
+let privateHint = null;
+
+export function rememberPrivateSession(mainStore) {
+	const publicSpace = mainStore?.publicSpace ?? {};
+	const binding = publicSpace.binding ?? null;
+	const buckets = (mainStore?.buckets ?? [])
+		.map((bucket) => (typeof bucket === "string" ? bucket : bucket?.name))
+		.filter((name) => typeof name === "string" && name && name !== binding);
+
+	privateHint = {
+		admin: true,
+		readonly: Boolean(mainStore?.apiReadonly),
+		buckets,
+		publicSpace: {
+			enabled: Boolean(publicSpace.enabled),
+			binding,
+			prefix: publicSpace.prefix ?? null,
+		},
+	};
+
+	// Apply at once: the sidebar is rendered before the page's async boot ends.
+	setPublicSession(privateHint);
+}
+
+export function clearPublicSessionHint() {
+	privateHint = null;
+	setPublicSession({ admin: false, readonly: false });
+}
+
+export function setPublicSession(config) {
+	let answer = config;
+	if (privateHint && !config?.admin) {
+		answer = {
+			...privateHint,
+			readonly: config?.readonly ?? privateHint.readonly,
+		};
+	}
+
+	const admin = Boolean(answer?.admin);
 	publicState.admin = admin;
-	publicState.readonly = Boolean(session?.readonly);
+	publicState.readonly = Boolean(answer?.readonly);
 	// The worker only reveals the private layout to an administrator, so an
 	// anonymous visitor keeps empty lists no matter what the response holds.
-	publicState.buckets = admin ? [...(session?.buckets ?? [])] : [];
-	publicState.binding = admin ? (session?.publicSpace?.binding ?? null) : null;
-	publicState.prefix = admin ? (session?.publicSpace?.prefix ?? null) : null;
+	publicState.buckets = admin ? [...(answer?.buckets ?? [])] : [];
+	publicState.binding = admin ? (answer?.publicSpace?.binding ?? null) : null;
+	publicState.prefix = admin ? (answer?.publicSpace?.prefix ?? null) : null;
 }

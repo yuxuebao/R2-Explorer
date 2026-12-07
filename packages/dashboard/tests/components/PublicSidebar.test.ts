@@ -1,7 +1,11 @@
 import { flushPromises } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import PublicSidebar from "components/public/PublicSidebar.vue";
-import { publicState, setPublicSession } from "src/publicState";
+import {
+	clearPublicSessionHint,
+	publicState,
+	setPublicSession,
+} from "src/publicState";
 import { mountWithContext } from "../helpers";
 
 function resetPublicState() {
@@ -19,6 +23,7 @@ function resetPublicState() {
 describe("PublicSidebar", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		clearPublicSessionHint();
 		resetPublicState();
 	});
 

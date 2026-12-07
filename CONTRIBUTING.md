@@ -71,6 +71,7 @@ pnpm verify:quick  # 快速：lint + unit + build
 - Worker/R2 改动：补 `packages/worker/tests/integration/` 用例。
 - Dashboard 改动：补 `packages/dashboard/tests/unit/` 或组件测试；**任何 UI 改动必须补 E2E**（`packages/dashboard/e2e/`）。
 - 公共空间、跨桶搬运、目录操作：至少覆盖 `public-space`、`cross-space`、`folders` 三套 E2E。
+- 认证态导航另有 `auth-navigation` E2E（`pnpm test:e2e:auth`），覆盖浏览器缓存 Basic 凭据但 dashboard 没有 session token 的场景。
 - CI `.github/workflows/build.yml` 执行同一组四步；`changeset-check.yml` 校验变更集；二者全绿才算可交付。
 - 本地 `pnpm check:changeset` 对比 `origin/main`（没有该 ref 时用 `origin/develop`）；git < 2.3x 不支持 `--no-relative`，此时退化为变更集存在性检查，CI 仍做完整校验。
 

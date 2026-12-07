@@ -1,11 +1,14 @@
+import { flushPromises } from "@vue/test-utils";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import LeftSidebar from "components/main/LeftSidebar.vue";
+import { clearPublicSessionHint, publicState } from "src/publicState";
 import { useMainStore } from "stores/main-store";
 import { mountWithContext } from "../helpers";
 
 describe("LeftSidebar", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
+		clearPublicSessionHint();
 		vi.spyOn(globalThis, "fetch").mockResolvedValue({
 			ok: false,
 		} as Response);
@@ -74,6 +77,38 @@ describe("LeftSidebar", () => {
 		});
 
 		expect(wrapper.text()).toContain("Files");
+	});
+
+	it("carries the authenticated answer into the public space", async () => {
+		const wrapper = await mountWithContext(LeftSidebar, {
+			initialRoute: "/my-bucket/files",
+		});
+		const store = useMainStore();
+		store.configLoaded = true;
+		store.apiReadonly = false;
+		store.buckets = [{ name: "my-bucket" }] as any;
+		store.publicSpace = {
+			enabled: true,
+			binding: "PUBLIC_BUCKET",
+			prefix: "share/",
+		} as any;
+		await flushPromises();
+
+		// Stub the navigation: the real /public route lazily imports a page that
+		// expects `window`, which is absent in this node-based unit environment.
+		const push = vi
+			.spyOn(wrapper.vm.$router, "push")
+			.mockResolvedValue(undefined as any);
+		const publicButton = wrapper
+			.findAllComponents({ name: "QBtn" })
+			.find((button) => button.props("label") === "Public");
+		await publicButton!.trigger("click");
+		await flushPromises();
+
+		expect(push).toHaveBeenCalledWith("/public");
+		expect(publicState.admin).toBe(true);
+		expect(publicState.buckets).toEqual(["my-bucket"]);
+		expect(publicState.prefix).toBe("share/");
 	});
 
 	it("shows Email nav when emailRouting is enabled", async () => {

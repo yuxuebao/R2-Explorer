@@ -97,6 +97,8 @@ quick)
 e2e)
 	step 'e2e tests (dashboard)'
 	pnpm test:e2e
+	step 'e2e tests (dashboard, authenticated navigation)'
+	pnpm test:e2e:auth
 	;;
 changeset)
 	check_changeset
@@ -110,6 +112,8 @@ full)
 	pnpm build
 	step 'e2e tests (dashboard)'
 	pnpm test:e2e
+	step 'e2e tests (dashboard, authenticated navigation)'
+	pnpm test:e2e:auth
 	;;
 esac
 
