@@ -1,5 +1,7 @@
 # R2-Explorer Agent Guide
 
+> 协作与交付以 [`CONTRIBUTING.md`](CONTRIBUTING.md) 和 [`DELIVERY.md`](DELIVERY.md) 为准：分支、提交、变更集、测试门禁、发布与回滚规则均在那两份文件中维护。
+
 ## Project Overview
 
 R2-Explorer is a Google Drive-like interface for Cloudflare R2 storage buckets, built as a serverless application on Cloudflare Workers. It provides an intuitive web-based UI for managing R2 object storage with features like drag-and-drop uploads, file previews, folder management, and email integration.

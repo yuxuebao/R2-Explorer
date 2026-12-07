@@ -1,0 +1,36 @@
+## 变更目的
+
+<!-- 关联 Issue，例如 Closes #123；说明用户可感知的变化 -->
+
+Closes #
+
+## 影响范围
+
+- [ ] `packages/worker`（API / R2 / 鉴权 / 配额）
+- [ ] `packages/dashboard`（UI / 路由 / store）
+- [ ] `packages/docs` 或文档内容
+- [ ] CI / 工具链 / 依赖
+- [ ] 其他：
+
+## 实现说明
+
+<!-- 关键设计、边界条件、分页/subrequest 预算、兼容处理 -->
+
+## 验证
+
+- [ ] `pnpm verify` 全绿（lint + unit + build + E2E）
+- [ ] 新增/修改了测试：`______`
+- [ ] 涉及 UI 的改动已补 E2E
+- [ ] 涉及公共空间/跨桶的改动已覆盖 anonymous / admin / readonly
+- [ ] 手动冒烟：认证、公开会话、Range、目标功能路径
+
+## 交付项
+
+- [ ] 已生成 changeset（`pnpm changeset` 或 `pnpm changeset --empty`）
+- [ ] 文档已同步（README / AGENTS / packages/docs）
+- [ ] 无凭据与本地运行时产物进入提交
+- [ ] 回滚 SHA 已记录：`______`
+
+## 评审关注点
+
+<!-- 希望评审者重点确认的地方，例如权限判断、缓存头、错误处理 -->

@@ -1,0 +1,123 @@
+# R2-Explorer 交付流程
+
+协作规范见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。本文描述从需求到上线的完整链路，适用于本 fork 的 `develop` 集成节奏。
+
+## 分支与产物对应
+
+| 阶段 | 分支/动作 | 产物 |
+| --- | --- | --- |
+| 开发 | `develop` 及功能分支 | 提交、变更集、测试 |
+| 预发布 | `workflow_dispatch` 触发 Deploy（`ref=develop`） | 独立 Worker 部署，供冒烟验证 |
+| 发布候选 | `main` | changesets 版本 PR |
+| 正式发布 | `publish.yml` | npm 包 `r2-explorer@x.y.z` + GitHub Release |
+| 回退 | Deploy（`ref=<已验证 SHA>`） | Worker 回滚到指定提交 |
+
+本 fork 的两个重要约束：
+
+- `.github/workflows/deploy.yml` **只手动触发**，push 到 `main`/`develop` 不会自动覆盖线上 Worker。
+- `.github/workflows/publish.yml` 仅在 `G4brym/R2-Explorer` 上游仓库执行；fork 中推送 `main` 会被跳过。
+
+## 一次交付的六个步骤
+
+### 1. 需求入账
+
+每个需求或缺陷先建 Issue（使用 `.github/ISSUE_TEMPLATE/` 模板），写清复现步骤、期望行为、影响空间（私有/公共/跨桶）。大改动先拆成可独立验证的子任务。
+
+### 2. 开发与本地验证
+
+按 `CONTRIBUTING.md` 从 `develop` 开分支。完成前执行：
+
+```bash
+pnpm verify:quick   # lint + unit + build
+pnpm verify         # 再加 E2E，交付前必跑
+```
+
+麒麟 V10 SP1 主机用 `scripts/dev-env.sh install` 准备环境，脚本自带 `NODE_OPTIONS` 隔离。
+
+### 3. 集成到 develop
+
+将功能分支并入 `develop` 后再次跑 `pnpm verify`。**全绿后直接 `git push origin develop`，不再逐次确认**；CI 会重复跑 `build.yml` 与 `changeset-check.yml`。
+
+### 4. 预发布部署与冒烟
+
+在 GitHub Actions 页面手动运行 **Deploy**，或用 CLI：
+
+```bash
+gh workflow run deploy.yml -f ref=develop
+```
+
+部署使用仓库自身构建（不是 npm 上的旧包），变量来自 `R2EXPLORER_*` 与 `CF_API_TOKEN` Secrets。部署完成后冒烟：
+
+```bash
+export WORKER_URL=https://<你的 worker 域名>
+export R2_USER=admin R2_PASS=<从密钥管理器读取>
+
+# 1) 认证：有效口令 200，错误口令 401
+curl -u "$R2_USER:$R2_PASS" -s -o /dev/null -w "%{http_code}\n" "$WORKER_URL/api/buckets"
+curl -u "$R2_USER:wrong" -s -o /dev/null -w "%{http_code}\n" "$WORKER_URL/api/buckets"
+
+# 2) 公开会话：带 admin token 与匿名各一次，确认 no-store / Vary
+curl -s -D - -o /dev/null -H "Authorization: Basic <admin-token>" "$WORKER_URL/public/session" | grep -iE 'HTTP/|cache-control|vary'
+curl -s -o /dev/null -w "%{http_code}\n" "$WORKER_URL/public/session"
+
+# 3) Range 读取：应返回 206 与 content-range
+curl -u "$R2_USER:$R2_PASS" -r 0-99 -s -o /dev/null -D - \
+  "$WORKER_URL/api/buckets/<bucket>/<base64-key>" | grep -iE 'HTTP/|content-range|content-length'
+```
+
+涉及公共空间的改动必须额外检查：`/public` 列表可见、匿名只能在本桶移动、admin 可见 HOME 与 Copy to…、`/public/session` 不会串身份。
+
+### 5. 合入 main 并发布
+
+```bash
+git fetch origin
+git switch main && git pull --ff-only origin main
+git merge --no-ff develop -m "chore: release develop to main"
+git push origin main
+```
+
+推送后 `publish.yml` 执行：lint → build → `publint` → `changesets/action`。有未消费的 changeset 时先生成 `chore: version packages` PR，合并后再发包；发布成功则创建 `vX.Y.Z` GitHub Release。
+
+若本 fork 需要走上游发布流程，先在上游开 PR，由维护者合并，不在 fork 内手工 `npm publish`。
+
+### 6. 发布后检查
+
+- [ ] npm 上 `r2-explorer@<version>` 可安装，`publint` 无错
+- [ ] GitHub Release `v<version>` 存在且 notes 正确
+- [ ] `template/package.json` 依赖版本与新版本一致（如本次发布涉及模板）
+- [ ] `packages/docs/` 中受影响的指南已更新
+- [ ] 部署环境冒烟仍通过；如有异常按下方回滚
+
+## 版本规则
+
+由 Changesets 管理，语义沿用 `.changeset/config.json`：
+
+- `patch`：修复缺陷、行为微调、文档错别字
+- `minor`：新功能、新接口、新配置项（向后兼容）
+- `major`：破坏性变更（权限模型、配置字段删除、API 形状变化）
+
+`r2-explorer` 是唯一发布包；dashboard、docs、github-action、dev-worker 不单独发版。
+
+## 回滚
+
+**Worker/部署**：部署工作流支持指定提交，选一个已通过冒烟的 SHA 回退：
+
+```bash
+gh workflow run deploy.yml -f ref=<good-commit-sha>
+```
+
+回退后立即重跑第 4 步冒烟。配置错误（如 `R2EXPLORER_CONFIG`）需恢复上一版 Secret 再部署。
+
+**npm 包**：已发布版本不可变，不执行 unpublish。用新的 `patch` 版本修复并发布，同时在 Issue 中记录受影响版本。
+
+**develop 上的错误提交**：用 `git revert <sha>` 生成新提交并跑完整门禁，不要强推覆盖历史。
+
+## 交付清单（每次发布前逐项确认）
+
+- [ ] Issue/需求已记录，验收标准明确
+- [ ] `pnpm verify` 全绿，CI build + changeset check 全绿
+- [ ] changeset 已生成且版本级别正确
+- [ ] 预发布部署完成，认证/公开会话/Range 冒烟通过
+- [ ] 权限相关改动覆盖 anonymous / admin / readonly 三种情形
+- [ ] 文档与模板版本同步
+- [ ] 回滚 SHA 已记录，可随时 `deploy.yml -f ref=<sha>`

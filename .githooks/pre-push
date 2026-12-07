@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# pre-push — 推送 develop/main 前跑快速门禁，避免未验证代码进入集成分支。
+set -euo pipefail
+
+if [ "${VERIFY_ON_PUSH-1}" = 0 ] || [ "${VERIFY_ON_PUSH-1}" = false ]; then
+	exit 0
+fi
+
+need=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+	[ -n "$remote_ref" ] || continue
+	[[ "$local_sha" =~ ^0+$ ]] && continue
+	case "$remote_ref" in
+	refs/heads/develop | refs/heads/main) need=1 ;;
+	esac
+done
+
+if [ "$need" -eq 0 ]; then
+	exit 0
+fi
+
+ROOT=$(git rev-parse --show-toplevel)
+cd "$ROOT"
+printf '[pre-push] 运行 pnpm verify:quick（VERIFY_ON_PUSH=0 可跳过）\n'
+pnpm verify:quick

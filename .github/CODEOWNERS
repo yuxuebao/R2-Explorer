@@ -1,0 +1,19 @@
+# R2-Explorer 代码归属。新增包或团队后在此追加，勿留空匹配。
+# 默认 owner：维护者；跨包改动请同时通知对应目录 owner。
+
+*                       @yuxuebao
+
+/packages/worker/       @yuxuebao
+/packages/dashboard/    @yuxuebao
+/packages/docs/         @yuxuebao
+/packages/github-action/ @yuxuebao
+/template/              @yuxuebao
+
+/.github/               @yuxuebao
+/scripts/               @yuxuebao
+/package.json           @yuxuebao
+/pnpm-workspace.yaml    @yuxuebao
+/pnpm-lock.yaml         @yuxuebao
+/CONTRIBUTING.md        @yuxuebao
+/DELIVERY.md            @yuxuebao
+/AGENTS.md              @yuxuebao

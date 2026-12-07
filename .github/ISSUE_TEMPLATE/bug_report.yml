@@ -1,0 +1,67 @@
+name: 缺陷报告
+description: 报告一个可复现的行为异常
+title: "fix: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请先搜索已有 Issue。请尽量提供最小复现步骤，不要粘贴口令或密钥。
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 现象
+      description: 实际发生了什么，期望发生什么
+      placeholder: 点击公共空间文件右键的 Move to... 后没有反应
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 影响区域
+      options:
+        - 私有空间
+        - 公共空间
+        - 跨空间搬运/复制
+        - 分享链接
+        - 邮件
+        - API / Worker
+        - CI / 构建
+        - 文档
+    validations:
+      required: true
+  - type: dropdown
+    id: role
+    attributes:
+      label: 身份
+      options:
+        - anonymous
+        - admin
+        - readonly
+        - 未确认
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤
+      description: 编号列出，包含具体路径与参数
+      placeholder: |
+        1. 打开 /public
+        2. 右键文件
+        3. 选择 Move to...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: 版本 / 提交
+      placeholder: develop@4c0af10 或 r2-explorer@1.x.y
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志或截图
+      description: 可贴浏览器控制台、wrangler tail、E2E 失败片段；请脱敏
+      render: shell

@@ -3,7 +3,14 @@ name: Deploy
 on:
   # 此 fork 不自动部署：push 到 main 不再触发，仅保留手动执行，
   # 避免任何一次合并/同步直接覆盖线上 Worker。
+  # 回滚时把 ref 填成已通过冒烟的提交 SHA 即可。
   workflow_dispatch:
+    inputs:
+      ref:
+        description: '要部署的分支或提交 SHA（默认 develop；回滚填已验证 SHA）'
+        required: true
+        default: develop
+        type: string
 
 # Nothing here needs write access to the repository: wrangler authenticates with
 # the Cloudflare API token, not with GITHUB_TOKEN.
@@ -16,6 +23,8 @@ jobs:
     name: Deploy
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
 
       # Deploy the repository's own build instead of the published npm package.
       # The previous flow ran `npm install r2-explorer@latest`, so this fork's

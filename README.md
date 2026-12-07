@@ -115,11 +115,11 @@ We're actively working on these exciting features:
 
 ## Contributing
 
-We welcome contributions! Whether it's bug fixes, new features, or documentation improvements, please feel free to:
+We welcome contributions! Whether it's bug fixes, new features, or documentation improvements:
 
-1. Fork the repository
-2. Create a feature branch
-3. Submit a Pull Request
+1. Read the [协作规范](CONTRIBUTING.md) — branch naming, commit convention, changesets and test gates.
+2. Read the [交付流程](DELIVERY.md) — develop integration, staging smoke tests, release and rollback.
+3. Fork the repository, create a feature branch from `develop`, run `pnpm verify`, then open a Pull Request.
 
 ## Support
 

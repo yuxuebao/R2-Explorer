@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# commit-msg — 校验 Conventional Commits；合并/revert/版本提交放行。
+set -euo pipefail
+
+MSG_FILE=${1:-}
+if [ -z "$MSG_FILE" ] || [ ! -f "$MSG_FILE" ]; then
+	exit 0
+fi
+
+subject=$(head -n 1 "$MSG_FILE")
+
+case "$subject" in
+Merge* | Revert* | revert:* | "chore: version packages"*) exit 0 ;;
+esac
+
+re='^(feat|fix|docs|chore|test|refactor|perf|build|ci)(\([^)]+\))?!?: .+$'
+if [[ ! "$subject" =~ $re ]]; then
+	cat >&2 <<'EOF'
+commit-msg: 提交信息需符合 Conventional Commits
+  格式: <type>(<scope>): <subject>
+  示例: fix(worker): cache public session per caller
+  类型: feat fix docs chore test refactor perf build ci
+EOF
+	exit 1
+fi
