@@ -18,8 +18,10 @@ import type { AppContext, BasicAuthType } from "../../types";
  *
  * Rules, in order:
  *
- * - Cloudflare Access: the edge injects the assertion header on authenticated
- *   requests, and the middleware that normally consumes it only covers `/api/*`.
+ * - Cloudflare Access: only the verdict of the middleware in index.ts counts.
+ *   It verifies the signed assertion (header or `CF_Authorization` cookie); the
+ *   email header alone is a claim, because these routes are outside the
+ *   middleware that injects it.
  * - Basic Auth: the header is compared here with the same constant-time helper
  *   the middleware uses, so a cached browser credential counts.
  * - Neither configured: the API is open, so every visitor already holds the
@@ -29,7 +31,7 @@ function isDashboardAdmin(c: AppContext): boolean {
 	const config = c.get("config");
 
 	if (config.cfAccessTeamName) {
-		return Boolean(c.req.header("cf-access-authenticated-user-email"));
+		return c.get("public_session_admin") === true;
 	}
 
 	const users = (

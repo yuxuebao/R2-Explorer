@@ -116,10 +116,33 @@ export function R2Explorer(config?: R2ExplorerConfig) {
 	}
 
 	if (config.cfAccessTeamName) {
-		app.use("/api/*", cloudflareAccess(config.cfAccessTeamName));
+		// One instance, shared by both callers: the middleware caches the team's
+		// signing keys for an hour, and a second instance would fetch them again.
+		const accessGuard = cloudflareAccess(config.cfAccessTeamName);
+
+		app.use("/api/*", accessGuard);
 		app.use("/api/*", async (c, next) => {
 			c.set("authentication_type", "cloudflare-access");
 			c.set("authentication_username", c.get("accessPayload").email);
+			await next();
+		});
+
+		// `/public/session` is how the anonymous page learns whether this browser
+		// is also the administrator, and it must answer 200 either way. So run the
+		// guard for its verdict only: no assertion, no administrator. Trusting the
+		// `cf-access-authenticated-user-email` header on its own would let anyone
+		// ask for the private bucket names, because these routes are outside the
+		// middleware that verifies it.
+		app.use("/public/session", async (c, next) => {
+			try {
+				const rejected = await accessGuard(c, async () => {});
+				if (!(rejected instanceof Response)) {
+					c.set("public_session_admin", true);
+				}
+			} catch {
+				// Access unreachable or misconfigured. A page that has to stay
+				// public answers as a visitor rather than failing outright.
+			}
 			await next();
 		});
 	}

@@ -218,6 +218,48 @@ describe("folder operations", () => {
 		expect(await (await bucket2.get("kept/docs/sub/b.txt"))?.text()).toBe("b");
 	});
 
+	it("walks a folder larger than one page when copying", async () => {
+		const keys: Record<string, string> = { "big/": "" };
+		for (let index = 0; index < 11; index++) {
+			keys[`big/file-${String(index).padStart(2, "0")}.txt`] = `body-${index}`;
+		}
+		await seed(bucket1, keys);
+
+		let cursor: string | null = null;
+		let rounds = 0;
+		let count = 0;
+
+		do {
+			const response = await call(
+				app,
+				`/api/buckets/${SOURCE}/folder/copy`,
+				"POST",
+				{
+					key: b64("big/"),
+					destination: b64("copy/"),
+					destinationBucket: DESTINATION,
+					...(cursor ? { cursor } : {}),
+				},
+			);
+			expect(response.status).toBe(200);
+			const body = (await response.json()) as {
+				count: number;
+				hasMore: boolean;
+				cursor: string | null;
+			};
+			count += body.count;
+			cursor = body.cursor;
+			rounds++;
+			if (body.hasMore) expect(body.cursor).toBeTruthy();
+		} while (cursor && rounds < 20);
+
+		expect(rounds).toBeGreaterThan(1);
+		expect(count).toBe(12);
+		// A copy leaves the source in place, and every page reaches the copy.
+		expect(await keysOf(bucket1, "big/")).toHaveLength(12);
+		expect(await keysOf(bucket2, "copy/")).toHaveLength(12);
+	});
+
 	it("merges a copied folder into one that already exists", async () => {
 		await seed(bucket1, {
 			"docs/a.txt": "new-a",

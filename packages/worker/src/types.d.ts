@@ -68,5 +68,7 @@ export type AppVariables = {
 	config: R2ExplorerConfig;
 	authentication_type?: string;
 	authentication_username?: string;
+	/** Set by the probe in index.ts when `/public/session` carried a valid assertion. */
+	public_session_admin?: boolean;
 } & CloudflareAccessVariables;
 export type AppContext = Context<{ Bindings: AppEnv; Variables: AppVariables }>;

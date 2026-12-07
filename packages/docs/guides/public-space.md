@@ -178,10 +178,13 @@ name — `Into folder` plus `As` — instead of one path that would silently mea
 
 `/api/public/copy-to-private` keeps the source and copies up to twelve files per
 call (three R2 operations each; a Workers Free request allows fifty
-subrequests). It returns `hasMore` so the dashboard can call it again, skips
-files that already exist unless `overwrite` is true, and checks the destination
-bucket's quota before the first write so a batch never fails halfway. Each call
-may name `keys`, or omit them to sweep `share/` in listing order.
+subrequests). It answers `hasMore` and a `cursor`, and the next call passes that
+cursor back: a copy leaves the source in place, so a caller that restarted from
+the top would keep re-reading the files it had just skipped and never reach the
+tail. Files that already exist are skipped unless `overwrite` is true, and the
+destination bucket's quota is checked before the first write so a batch never
+fails halfway. Each call may name `keys`, or omit them to sweep `share/` in
+listing order.
 
 `/api/public/clear` deletes at most 20,000 objects per call and reports
 `more: true` when the space is still not empty. It only touches `share/`: the
@@ -308,8 +311,8 @@ actions:
 
 - **Copy to private space** keeps the originals and copies the batch into the
   private bucket, root-relative (`share/docs/q1.pdf` becomes `docs/q1.pdf`).
-  Existing files are skipped unless "overwrite" is requested; the dashboard
-  repeats the call while `hasMore` is true.
+  Existing files are skipped unless "overwrite" is requested; a caller repeats
+  the request with the returned `cursor` while `hasMore` is true.
 - **Clear public space** deletes every file under `share/` in batches. The
   upload key and the limits are kept.
 

@@ -609,6 +609,39 @@ describe("Bucket Endpoints", () => {
 		});
 	});
 
+	describe("CopyObject (POST /api/buckets/:bucket/copy)", () => {
+		const BUCKET_NAME = "MY_TEST_BUCKET_1";
+
+		it("should answer a same-key copy without handing back a read stream", async () => {
+			await MY_TEST_BUCKET_1.put("self.txt", "hello");
+
+			const request = createTestRequest(
+				`/api/buckets/${BUCKET_NAME}/copy`,
+				"POST",
+				{ sourceKey: btoa("self.txt"), destinationKey: btoa("self.txt") },
+				{ "Content-Type": "application/json" },
+			);
+			const response = await app.fetch(request, env, createExecutionContext());
+			expect(response.status).toBe(200);
+
+			// An R2ObjectBody returned as-is keeps its stream open, and an open
+			// stream holds an object-store handle until the isolate is recycled.
+			const body = (await response.json()) as {
+				key: string;
+				size: number;
+				unchanged: boolean;
+			};
+			expect(body).toMatchObject({
+				key: "self.txt",
+				size: 5,
+				unchanged: true,
+			});
+
+			const object = await MY_TEST_BUCKET_1.get("self.txt");
+			expect(await object?.text()).toBe("hello");
+		});
+	});
+
 	describe("CreateFolder (POST /api/buckets/:bucket/folder)", () => {
 		const BUCKET_NAME = "MY_TEST_BUCKET_1";
 		const FOLDER_NAME = "my-new-folder"; // Will have / appended by handler

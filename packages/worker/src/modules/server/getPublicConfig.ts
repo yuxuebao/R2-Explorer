@@ -19,6 +19,10 @@ import type { AppContext } from "../../types";
  * `usedBytes` is null when this isolate has no cached total. Computing one here
  * would cost a full listing on an unauthenticated endpoint, which is exactly the
  * amplification this whole area is trying to avoid.
+ *
+ * Whether the upload key is still the default is deliberately absent: it is an
+ * administrator's question, answered by `/api/public/settings`, and telling an
+ * anonymous visitor that the well-known default still works is an invitation.
  */
 export async function getPublicConfig(c: AppContext) {
 	const config = c.get("config");
@@ -38,6 +42,5 @@ export async function getPublicConfig(c: AppContext) {
 		maxUploadBytes: MAX_PUBLIC_OBJECT_BYTES,
 		uploadBytesPerDay: settings.uploadBytesPerDay,
 		notesEnabled: config.apps?.notes?.enabled !== false,
-		hasCustomPassword: settings.passwordHash !== null,
 	});
 }

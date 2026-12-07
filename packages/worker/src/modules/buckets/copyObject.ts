@@ -109,8 +109,18 @@ export class CopyObject extends OpenAPIRoute {
 
 		if (sameBucket && sourceKey === destinationKey) {
 			// A same-key "copy" would rewrite the object onto itself for no gain;
-			// treat it as a no-op instead of creating a new version.
-			return object;
+			// treat it as a no-op instead of creating a new version. The body has
+			// to be released first: `get` hands back a read stream, and one that is
+			// neither read nor cancelled holds an object-store handle until the
+			// isolate is recycled.
+			await object.body?.cancel().catch(() => {});
+			return Response.json({
+				success: true,
+				unchanged: true,
+				key: destinationKey,
+				size: object.size,
+				etag: object.etag,
+			});
 		}
 
 		// Copying onto an existing key replaces it instead of adding storage.

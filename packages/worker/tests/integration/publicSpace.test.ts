@@ -106,6 +106,9 @@ describe("Public space", () => {
 			expect(body).not.toHaveProperty("buckets");
 			expect(body).not.toHaveProperty("config");
 			expect(body).not.toHaveProperty("auth");
+			// Whether the upload key is still the default is the administrator's
+			// business: it tells a visitor the well-known default still works.
+			expect(body).not.toHaveProperty("hasCustomPassword");
 		});
 	});
 
@@ -197,6 +200,22 @@ describe("Public space", () => {
 			expect(stored).not.toBeNull();
 		});
 
+		it("stops an address at its daily upload allowance", async () => {
+			const app = publicApp({
+				publicSpace: { bucket: BINDING, uploadBytesPerDay: 8 },
+			});
+
+			const first = await upload(app, "/pub/one.txt", "12345");
+			expect(first.status).toBe(200);
+			await first.text();
+
+			// Five bytes are spent; four more would pass the eight-byte allowance.
+			const second = await upload(app, "/pub/two.txt", "6789");
+			expect(second.status).toBe(429);
+			expect(second.headers.get("retry-after")).toBeTruthy();
+			await second.text();
+		});
+
 		it("answers 507 when the space is full", async () => {
 			const app = publicApp({
 				publicSpace: { bucket: BINDING, maxBytes: 1024 * 1024 },
@@ -250,6 +269,26 @@ describe("Public space", () => {
 			expect(body.objects.map((object) => object.key)).toEqual([
 				"docs/nested.txt",
 			]);
+		});
+
+		it("treats a prefix without a trailing slash as a folder", async () => {
+			const app = publicApp();
+			await upload(app, "/pub/docs/nested.txt", "nested");
+			await upload(app, "/pub/docs-old/other.txt", "other");
+			await upload(app, "/pub/docs.txt", "a file whose name starts the same");
+
+			const response = await call(app, "/pub?prefix=docs");
+			const body = (await response.json()) as {
+				objects: Array<{ key: string }>;
+				prefixes: string[];
+			};
+
+			// A bare `share/docs` would also match `share/docs-old/` and
+			// `share/docs.txt`, so the page would show a folder nobody opened.
+			expect(body.objects.map((object) => object.key)).toEqual([
+				"docs/nested.txt",
+			]);
+			expect(body.prefixes).toEqual([]);
 		});
 
 		it("counts against the daily write allowance", async () => {
@@ -727,6 +766,50 @@ describe("Public space", () => {
 			expect(await target.get("one.txt")).toBeNull();
 		});
 
+		it("pages through more files than one call copies", async () => {
+			const app = adminApp();
+			const total = 14;
+			for (let index = 0; index < total; index++) {
+				const name = `file-${String(index).padStart(2, "0")}.txt`;
+				await upload(app, `/pub/${name}`, `body-${index}`);
+			}
+
+			// A copy leaves the source in place, so a page that restarts from the
+			// head of the listing would hand back files it has already skipped and
+			// never reach the tail.
+			let copied = 0;
+			let cursor: string | undefined;
+			for (let round = 0; round < 10; round++) {
+				const response = await call(
+					app,
+					"/api/public/copy-to-private",
+					"POST",
+					{
+						destinationBucket: PRIVATE_BINDING,
+						limit: 5,
+						...(cursor ? { cursor } : {}),
+					},
+					{ "Content-Type": "application/json" },
+				);
+				const body = (await response.json()) as {
+					copied: number;
+					hasMore: boolean;
+					cursor: string | null;
+				};
+				expect(response.status).toBe(200);
+				copied += body.copied;
+				if (!body.hasMore) break;
+				expect(body.cursor).toBeTruthy();
+				cursor = body.cursor ?? undefined;
+			}
+
+			expect(copied).toBe(total);
+
+			const target = env[PRIVATE_BINDING] as R2Bucket;
+			const listed = await target.list({ limit: 1000 });
+			expect(listed.objects).toHaveLength(total);
+		});
+
 		it("reports keys that do not exist instead of failing", async () => {
 			const app = adminApp();
 			const response = await call(
@@ -865,200 +948,223 @@ describe("Public space", () => {
 					`/api/buckets/${PUBLIC_BINDING}/move`,
 					"POST",
 					{
-					oldKey: base64(".r2-explorer/public-space.json"),
-					newKey: base64("stolen.json"),
-					destinationBucket: PRIVATE_BINDING,
-				},
-				{ "Content-Type": "application/json" },
-			);
-			expect(response.status).toBe(400);
-			await response.text();
-		});
-	});
-
-	describe("session", () => {
-		it("treats every visitor as the administrator when no auth is configured", async () => {
-			const app = adminApp();
-
-			const response = await call(app, "/public/session");
-			expect(response.status).toBe(200);
-			const body = (await response.json()) as {
-				admin: boolean;
-				readonly: boolean;
-				buckets: string[];
-				publicSpace: { enabled: boolean; binding: string; prefix: string };
-			};
-
-			expect(body.admin).toBe(true);
-			expect(body.readonly).toBe(false);
-			expect(body.buckets).toContain(PRIVATE_BINDING);
-			// The public bucket is its own view, never a second file store.
-			expect(body.buckets).not.toContain(PUBLIC_BINDING);
-			expect(body.publicSpace).toEqual({
-				enabled: true,
-				binding: PUBLIC_BINDING,
-				prefix: "share/",
+						oldKey: base64(".r2-explorer/public-space.json"),
+						newKey: base64("stolen.json"),
+						destinationBucket: PRIVATE_BINDING,
+					},
+					{ "Content-Type": "application/json" },
+				);
+				expect(response.status).toBe(400);
+				await response.text();
 			});
 		});
 
-		it("answers anonymous visitors without a challenge", async () => {
-			const app = adminApp({
-				basicAuth: { username: "admin", password: "pass" },
-			});
+		describe("session", () => {
+			it("treats every visitor as the administrator when no auth is configured", async () => {
+				const app = adminApp();
 
-			const response = await call(app, "/public/session");
-			// A challenge here would make browsers prompt every visitor of the
-			// anonymous page for dashboard credentials.
-			expect(response.status).toBe(200);
-			expect(response.headers.get("www-authenticate")).toBeNull();
+				const response = await call(app, "/public/session");
+				expect(response.status).toBe(200);
+				const body = (await response.json()) as {
+					admin: boolean;
+					readonly: boolean;
+					buckets: string[];
+					publicSpace: { enabled: boolean; binding: string; prefix: string };
+				};
 
-			const body = (await response.json()) as Record<string, unknown>;
-			expect(body.admin).toBe(false);
-			expect(body.readonly).toBe(false);
-			// Nothing about the private layout may leak to a visitor.
-			expect(body).not.toHaveProperty("buckets");
-			expect(body).not.toHaveProperty("publicSpace");
-		});
-
-		it("recognises the dashboard credentials", async () => {
-			const app = adminApp({
-				basicAuth: { username: "admin", password: "pass" },
-			});
-
-			const response = await call(app, "/public/session", "GET", undefined, {
-				Authorization: `Basic ${base64("admin:pass")}`,
-			});
-			const body = (await response.json()) as {
-				admin: boolean;
-				buckets: string[];
-			};
-
-			expect(response.status).toBe(200);
-			expect(body.admin).toBe(true);
-			expect(body.buckets).toContain(PRIVATE_BINDING);
-		});
-
-		it("rejects wrong or malformed credentials", async () => {
-			const app = adminApp({
-				basicAuth: { username: "admin", password: "pass" },
-			});
-
-			for (const authorization of [
-				`Basic ${base64("admin:wrong")}`,
-				`Basic ${base64("nobody:pass")}`,
-				`Basic ${base64("no-colon")}`,
-				"Basic !!!not-base64!!!",
-				"Bearer token",
-			]) {
-				const response = await call(app, "/public/session", "GET", undefined, {
-					Authorization: authorization,
+				expect(body.admin).toBe(true);
+				expect(body.readonly).toBe(false);
+				expect(body.buckets).toContain(PRIVATE_BINDING);
+				// The public bucket is its own view, never a second file store.
+				expect(body.buckets).not.toContain(PUBLIC_BINDING);
+				expect(body.publicSpace).toEqual({
+					enabled: true,
+					binding: PUBLIC_BINDING,
+					prefix: "share/",
 				});
-				const body = (await response.json()) as { admin: boolean };
-				expect(body.admin, authorization).toBe(false);
-			}
-		});
-	});
-
-	describe("cross-space copy", () => {
-		it("copies a private file into the public space and keeps the source", async () => {
-			const app = adminApp();
-			const privateBucket = env[PRIVATE_BINDING] as R2Bucket;
-			await privateBucket.put("note.txt", "hello", {
-				httpMetadata: { contentType: "text/plain" },
 			});
 
-			const response = await call(
-				app,
-				`/api/buckets/${PRIVATE_BINDING}/copy`,
-				"POST",
-				{
-					sourceKey: base64("note.txt"),
-					destinationKey: base64("share/note.txt"),
-					destinationBucket: PUBLIC_BINDING,
-				},
-				{ "Content-Type": "application/json" },
-			);
-			expect(response.status).toBe(200);
-			await response.text();
+			it("answers anonymous visitors without a challenge", async () => {
+				const app = adminApp({
+					basicAuth: { username: "admin", password: "pass" },
+				});
 
-			const published = await call(app, "/pub/note.txt");
-			expect(published.status).toBe(200);
-			expect(await published.text()).toBe("hello");
+				const response = await call(app, "/public/session");
+				// A challenge here would make browsers prompt every visitor of the
+				// anonymous page for dashboard credentials.
+				expect(response.status).toBe(200);
+				expect(response.headers.get("www-authenticate")).toBeNull();
 
-			// A copy, not a move. The body has to be read: an unconsumed R2
-			// object keeps the bucket's stream open past the test.
-			const original = await privateBucket.get("note.txt");
-			expect(original).not.toBeNull();
-			expect(await original?.text()).toBe("hello");
+				const body = (await response.json()) as Record<string, unknown>;
+				expect(body.admin).toBe(false);
+				expect(body.readonly).toBe(false);
+				// Nothing about the private layout may leak to a visitor.
+				expect(body).not.toHaveProperty("buckets");
+				expect(body).not.toHaveProperty("publicSpace");
+			});
+
+			it("recognises the dashboard credentials", async () => {
+				const app = adminApp({
+					basicAuth: { username: "admin", password: "pass" },
+				});
+
+				const response = await call(app, "/public/session", "GET", undefined, {
+					Authorization: `Basic ${base64("admin:pass")}`,
+				});
+				const body = (await response.json()) as {
+					admin: boolean;
+					buckets: string[];
+				};
+
+				expect(response.status).toBe(200);
+				expect(body.admin).toBe(true);
+				expect(body.buckets).toContain(PRIVATE_BINDING);
+			});
+
+			it("ignores an Access header that no assertion backs", async () => {
+				const app = adminApp({ cfAccessTeamName: "example-team" });
+
+				// The edge injects this header only after verifying the assertion, but
+				// the public routes sit outside the Access middleware, so on its own it
+				// is a claim the caller wrote — and the answer it buys names the private
+				// buckets.
+				const response = await call(app, "/public/session", "GET", undefined, {
+					"cf-access-authenticated-user-email": "admin@example.com",
+				});
+				const body = (await response.json()) as Record<string, unknown>;
+
+				expect(response.status).toBe(200);
+				expect(body.admin).toBe(false);
+				expect(body).not.toHaveProperty("buckets");
+			});
+
+			it("rejects wrong or malformed credentials", async () => {
+				const app = adminApp({
+					basicAuth: { username: "admin", password: "pass" },
+				});
+
+				for (const authorization of [
+					`Basic ${base64("admin:wrong")}`,
+					`Basic ${base64("nobody:pass")}`,
+					`Basic ${base64("no-colon")}`,
+					"Basic !!!not-base64!!!",
+					"Bearer token",
+				]) {
+					const response = await call(
+						app,
+						"/public/session",
+						"GET",
+						undefined,
+						{
+							Authorization: authorization,
+						},
+					);
+					const body = (await response.json()) as { admin: boolean };
+					expect(body.admin, authorization).toBe(false);
+				}
+			});
 		});
 
-		it("copies a public file into the private space", async () => {
-			const app = adminApp();
-			await upload(app, "/pub/docs/report.txt", "report");
+		describe("cross-space copy", () => {
+			it("copies a private file into the public space and keeps the source", async () => {
+				const app = adminApp();
+				const privateBucket = env[PRIVATE_BINDING] as R2Bucket;
+				await privateBucket.put("note.txt", "hello", {
+					httpMetadata: { contentType: "text/plain" },
+				});
 
-			const response = await call(
-				app,
-				`/api/buckets/${PUBLIC_BINDING}/copy`,
-				"POST",
-				{
-					sourceKey: base64("share/docs/report.txt"),
-					destinationKey: base64("docs/report.txt"),
-					destinationBucket: PRIVATE_BINDING,
-				},
-				{ "Content-Type": "application/json" },
-			);
-			expect(response.status).toBe(200);
-			await response.text();
+				const response = await call(
+					app,
+					`/api/buckets/${PRIVATE_BINDING}/copy`,
+					"POST",
+					{
+						sourceKey: base64("note.txt"),
+						destinationKey: base64("share/note.txt"),
+						destinationBucket: PUBLIC_BINDING,
+					},
+					{ "Content-Type": "application/json" },
+				);
+				expect(response.status).toBe(200);
+				await response.text();
 
-			const target = env[PRIVATE_BINDING] as R2Bucket;
-			const copied = await target.get("docs/report.txt");
-			expect(copied).not.toBeNull();
-			expect(await copied?.text()).toBe("report");
+				const published = await call(app, "/pub/note.txt");
+				expect(published.status).toBe(200);
+				expect(await published.text()).toBe("hello");
 
-			// The public copy survives.
-			const source = await call(app, "/pub/docs/report.txt");
-			expect(source.status).toBe(200);
-			await source.text();
-		});
+				// A copy, not a move. The body has to be read: an unconsumed R2
+				// object keeps the bucket's stream open past the test.
+				const original = await privateBucket.get("note.txt");
+				expect(original).not.toBeNull();
+				expect(await original?.text()).toBe("hello");
+			});
 
-		it("keeps the destination inside the public prefix", async () => {
-			const app = adminApp();
-			const privateBucket = env[PRIVATE_BINDING] as R2Bucket;
-			await privateBucket.put("note.txt", "hello");
+			it("copies a public file into the private space", async () => {
+				const app = adminApp();
+				await upload(app, "/pub/docs/report.txt", "report");
 
-			const response = await call(
-				app,
-				`/api/buckets/${PRIVATE_BINDING}/copy`,
-				"POST",
-				{
-					sourceKey: base64("note.txt"),
-					// Beside the space, where the settings object lives.
-					destinationKey: base64(".r2-explorer/public-space.json"),
-					destinationBucket: PUBLIC_BINDING,
-				},
-				{ "Content-Type": "application/json" },
-			);
-			expect(response.status).toBe(400);
-			await response.text();
-		});
+				const response = await call(
+					app,
+					`/api/buckets/${PUBLIC_BINDING}/copy`,
+					"POST",
+					{
+						sourceKey: base64("share/docs/report.txt"),
+						destinationKey: base64("docs/report.txt"),
+						destinationBucket: PRIVATE_BINDING,
+					},
+					{ "Content-Type": "application/json" },
+				);
+				expect(response.status).toBe(200);
+				await response.text();
 
-		it("refuses to copy the settings object out of the public bucket", async () => {
-			const app = adminApp();
+				const target = env[PRIVATE_BINDING] as R2Bucket;
+				const copied = await target.get("docs/report.txt");
+				expect(copied).not.toBeNull();
+				expect(await copied?.text()).toBe("report");
 
-			const response = await call(
-				app,
-				`/api/buckets/${PUBLIC_BINDING}/copy`,
-				"POST",
-				{
-					sourceKey: base64(".r2-explorer/public-space.json"),
-					destinationKey: base64("stolen.json"),
-					destinationBucket: PRIVATE_BINDING,
-				},
-				{ "Content-Type": "application/json" },
-			);
-			expect(response.status).toBe(400);
-			await response.text();
+				// The public copy survives.
+				const source = await call(app, "/pub/docs/report.txt");
+				expect(source.status).toBe(200);
+				await source.text();
+			});
+
+			it("keeps the destination inside the public prefix", async () => {
+				const app = adminApp();
+				const privateBucket = env[PRIVATE_BINDING] as R2Bucket;
+				await privateBucket.put("note.txt", "hello");
+
+				const response = await call(
+					app,
+					`/api/buckets/${PRIVATE_BINDING}/copy`,
+					"POST",
+					{
+						sourceKey: base64("note.txt"),
+						// Beside the space, where the settings object lives.
+						destinationKey: base64(".r2-explorer/public-space.json"),
+						destinationBucket: PUBLIC_BINDING,
+					},
+					{ "Content-Type": "application/json" },
+				);
+				expect(response.status).toBe(400);
+				await response.text();
+			});
+
+			it("refuses to copy the settings object out of the public bucket", async () => {
+				const app = adminApp();
+
+				const response = await call(
+					app,
+					`/api/buckets/${PUBLIC_BINDING}/copy`,
+					"POST",
+					{
+						sourceKey: base64(".r2-explorer/public-space.json"),
+						destinationKey: base64("stolen.json"),
+						destinationBucket: PRIVATE_BINDING,
+					},
+					{ "Content-Type": "application/json" },
+				);
+				expect(response.status).toBe(400);
+				await response.text();
+			});
 		});
 	});
-});
 });

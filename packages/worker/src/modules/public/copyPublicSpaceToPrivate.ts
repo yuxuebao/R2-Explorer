@@ -9,7 +9,11 @@ import {
 	publicObjectKey,
 	requirePublicBucket,
 } from "../../foundation/publicSpace";
-import { adjustStorageUsage, assertStorageQuota } from "../../foundation/quota";
+import {
+	MAX_OBJECT_BYTES,
+	adjustStorageUsage,
+	assertStorageQuota,
+} from "../../foundation/quota";
 import type { AppContext } from "../../types";
 
 /**
@@ -108,6 +112,12 @@ export class CopyPublicSpaceToPrivate extends OpenAPIRoute {
 								.max(MAX_COPY_BATCH)
 								.optional()
 								.describe(`Files per call, at most ${MAX_COPY_BATCH}`),
+							cursor: z
+								.string()
+								.optional()
+								.describe(
+									"Resume token from the previous call, when copying all",
+								),
 						}),
 					},
 				},
@@ -147,6 +157,8 @@ export class CopyPublicSpaceToPrivate extends OpenAPIRoute {
 		const limit = body.limit ?? MAX_COPY_BATCH;
 		const plan: CopyPlanItem[] = [];
 		let hasMore = false;
+		/** Where the next call resumes; null when this one finished the listing. */
+		let cursor: string | null = null;
 		const missing: string[] = [];
 
 		if (body.keys?.length) {
@@ -169,15 +181,22 @@ export class CopyPublicSpaceToPrivate extends OpenAPIRoute {
 				});
 			}
 		} else {
-			// One extra entry tells us whether another call is needed without
-			// paying for a second listing.
+			// The listing has to be resumable. A copy leaves the source in place,
+			// so a call that restarted from the head of the space would re-read
+			// the files it just copied, skip every one of them as already present
+			// and never reach the tail.
 			const listed = await sourceBucket.list({
 				prefix: PUBLIC_PREFIX,
-				limit: limit + 1,
+				cursor: body.cursor,
+				limit,
 			});
 
-			hasMore = listed.objects.length > limit;
-			for (const object of listed.objects.slice(0, limit)) {
+			if (listed.truncated) {
+				hasMore = true;
+				cursor = listed.cursor ?? null;
+			}
+
+			for (const object of listed.objects) {
 				const relative = object.key.slice(PUBLIC_PREFIX.length);
 				// A folder marker would copy as a zero-byte key ending in "/";
 				// the private dashboard treats those as folders but there is
@@ -201,7 +220,20 @@ export class CopyPublicSpaceToPrivate extends OpenAPIRoute {
 				missing,
 				failed: [],
 				hasMore,
+				cursor,
 			};
+		}
+
+		// The batch total is not a single object, so the per-object ceiling is
+		// checked file by file and only the sum goes to the bucket budget.
+		// Passing the sum to both would refuse a batch of twelve 90 MB files as
+		// if one of them were 1.08 GB.
+		for (const item of plan) {
+			if (item.size > MAX_OBJECT_BYTES) {
+				throw new HTTPException(413, {
+					message: `${item.relative} exceeds the ${MAX_OBJECT_BYTES} byte object limit`,
+				});
+			}
 		}
 
 		const totalSourceBytes = plan.reduce((sum, item) => sum + item.size, 0);
@@ -209,6 +241,7 @@ export class CopyPublicSpaceToPrivate extends OpenAPIRoute {
 			targetBucket,
 			destinationBinding,
 			totalSourceBytes,
+			{ maxObjectBytes: Number.POSITIVE_INFINITY },
 		);
 
 		let copied = 0;
@@ -258,6 +291,7 @@ export class CopyPublicSpaceToPrivate extends OpenAPIRoute {
 			missing,
 			failed,
 			hasMore,
+			cursor,
 		};
 	}
 }

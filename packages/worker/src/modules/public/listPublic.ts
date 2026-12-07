@@ -41,9 +41,13 @@ export async function listPublicObjects(c: AppContext) {
 	const rawPrefix = c.req.query("prefix");
 	let prefix = "";
 	if (rawPrefix) {
-		// A prefix is a path fragment, so it may end with a slash; everything
-		// else about it is validated like a key.
-		prefix = normalizePublicKey(rawPrefix, { allowFolderMarker: true });
+		// A listing prefix names a folder, so it always ends with a slash. Without
+		// it `docs` would also match `docs-old/` and `docs.txt`, and the page would
+		// show entries the caller never opened.
+		const normalized = normalizePublicKey(rawPrefix, {
+			allowFolderMarker: true,
+		});
+		prefix = normalized.endsWith("/") ? normalized : `${normalized}/`;
 	}
 
 	const delimiterParam = c.req.query("delimiter");

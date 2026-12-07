@@ -305,6 +305,11 @@ import {
 } from "src/publicUtils";
 import { defineComponent } from "vue";
 
+/** The listing endpoint caps a page at 1,000 objects. */
+const NOTES_PAGE_SIZE = 1000;
+/** Five pages, so 5,000 notes; beyond that the view reports itself truncated. */
+const NOTES_PAGE_LIMIT = 5;
+
 export default defineComponent({
 	name: "PublicFolderPage",
 	components: { NotesWorkspace, PublicFileContextMenu },
@@ -394,7 +399,10 @@ export default defineComponent({
 			// The notes area belongs to the notes view. A hand-typed folder
 			// lands on the root rather than exposing it in the file browser.
 			if (path === "notes" || path.startsWith(PUBLIC_NOTES_PREFIX)) return "";
-			return path;
+			// A folder path always ends with a slash: it is the listing prefix and
+			// the prefix `rows` strips from a key to get a display name, so a
+			// hand-typed `?folder=docs` has to become `docs/` here.
+			return path && !path.endsWith("/") ? `${path}/` : path;
 		},
 		selectedNote() {
 			const note = this.$route.query.note;
@@ -408,7 +416,10 @@ export default defineComponent({
 		notesBackend() {
 			return {
 				enabled: this.config.enabled === true,
-				canWrite: this.config.enabled !== false,
+				// Writes need the space to exist and the instance to accept them:
+				// `enabled !== false` used to be true before the config arrived,
+				// which offered an editor that could only fail.
+				canWrite: this.config.enabled === true && !publicState.readonly,
 				loading: this.loading,
 				selectedKey: this.selectedNote,
 				notes: this.notes.map((object) => {
@@ -638,17 +649,32 @@ export default defineComponent({
 			}
 			try {
 				// Only the notes area. The file browser's folders are not notes,
-				// and neither are the .txt files sitting in them.
-				const page = await listPublicObjects(PUBLIC_NOTES_PREFIX, null, {
-					delimiter: "",
-					limit: 1000,
-				});
-				this.notes = page.objects.filter(
-					(object) => !object.key.endsWith("/") && isPublicNotePath(object.key),
-				);
-				this.truncated = Boolean(page.truncated);
-				this.usedBytes = page.usage?.used ?? null;
-				if (page.usage?.limit) this.config.limitBytes = page.usage.limit;
+				// and neither are the .txt files sitting in them. One page would
+				// hide every note after the first thousand, so walk the cursor;
+				// the cap keeps a huge space from turning a page load into an
+				// unbounded run of listings.
+				const notes = [];
+				let cursor = null;
+				let truncated = false;
+				for (let page = 0; page < NOTES_PAGE_LIMIT; page++) {
+					const listed = await listPublicObjects(PUBLIC_NOTES_PREFIX, cursor, {
+						delimiter: "",
+						limit: NOTES_PAGE_SIZE,
+					});
+					notes.push(
+						...listed.objects.filter(
+							(object) =>
+								!object.key.endsWith("/") && isPublicNotePath(object.key),
+						),
+					);
+					this.usedBytes = listed.usage?.used ?? null;
+					if (listed.usage?.limit) this.config.limitBytes = listed.usage.limit;
+					truncated = Boolean(listed.truncated);
+					cursor = listed.cursor;
+					if (!truncated) break;
+				}
+				this.notes = notes;
+				this.truncated = truncated;
 			} catch (error) {
 				this.loadError = publicErrorMessage(error);
 			} finally {
