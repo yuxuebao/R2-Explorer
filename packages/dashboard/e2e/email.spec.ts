@@ -1,5 +1,5 @@
-import { test, expect } from "@playwright/test";
-import { seedEmail, cleanupPrefix, BUCKET } from "./helpers";
+import { expect, test } from "@playwright/test";
+import { BUCKET, cleanupPrefix, seedEmail } from "./helpers";
 
 test.describe("Email", () => {
 	test.beforeAll(async ({ request }) => {

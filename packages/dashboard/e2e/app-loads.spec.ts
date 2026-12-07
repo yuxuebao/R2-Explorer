@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { BUCKET } from "./helpers";
 
 test.describe("App loads", () => {
@@ -17,9 +17,7 @@ test.describe("App loads", () => {
 		await expect(page.getByRole("button", { name: "Info" })).toBeVisible();
 	});
 
-	test("shows the file table when navigating to a bucket", async ({
-		page,
-	}) => {
+	test("shows the file table when navigating to a bucket", async ({ page }) => {
 		await page.goto(`/${BUCKET}/files`);
 
 		// The file listing table should render

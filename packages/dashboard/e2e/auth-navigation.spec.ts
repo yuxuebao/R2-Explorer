@@ -43,7 +43,9 @@ test("keeps admin entries when the browser holds Basic credentials but the dashb
 	// This is the native-auth flow: /api/* works because the browser cached the
 	// credentials, but the dashboard never wrote them to sessionStorage.
 	expect(
-		await page.evaluate(() => sessionStorage.getItem("r2_explorer_session_token")),
+		await page.evaluate(() =>
+			sessionStorage.getItem("r2_explorer_session_token"),
+		),
 	).toBeNull();
 
 	await page.getByRole("button", { name: "Public", exact: true }).click();
