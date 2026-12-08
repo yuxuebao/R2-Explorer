@@ -34,6 +34,12 @@ function isDashboardAdmin(c: AppContext): boolean {
 		return c.get("public_session_admin") === true;
 	}
 
+	// "Not configured" and "configured but unusable" are different answers. The
+	// API is open only in the first case: a typo in the config (a user object
+	// without a password) must not hand a visitor the administrator's view,
+	// which is what `/api/*` already answers with a 401.
+	if (!config.basicAuth) return true;
+
 	const users = (
 		Array.isArray(config.basicAuth) ? config.basicAuth : [config.basicAuth]
 	).filter(
@@ -41,7 +47,7 @@ function isDashboardAdmin(c: AppContext): boolean {
 			typeof user?.username === "string" && typeof user?.password === "string",
 	);
 
-	if (users.length === 0) return true;
+	if (users.length === 0) return false;
 
 	const header = c.req.header("authorization") ?? "";
 	const [scheme, encoded] = header.split(" ");

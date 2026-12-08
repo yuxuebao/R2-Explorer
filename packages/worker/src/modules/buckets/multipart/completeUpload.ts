@@ -1,10 +1,13 @@
 import { OpenAPIRoute } from "chanfana";
+import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { getR2Bucket } from "../../../foundation/buckets";
 import { decodeKey } from "../../../foundation/encoding";
 import {
 	MAX_OBJECT_BYTES,
+	MAX_TOTAL_BYTES,
 	adjustStorageUsage,
+	assertStorageQuota,
 	cachedStorageUsage,
 	endMultipartBudget,
 	multipartTotal,
@@ -69,24 +72,54 @@ export class CompleteUpload extends OpenAPIRoute {
 		}
 
 		try {
-			// Completing may overwrite an object that already exists, so the
-			// cached total has to move by the difference. The head is skipped when
-			// this isolate holds no cached total: the next quota check lists the
-			// bucket anyway and would discard an adjustment made to nothing.
-			const previous =
-				cachedStorageUsage(data.params.bucket) === undefined
-					? undefined
-					: await bucket.head(key);
+			// `head` is needed even on a cold cache now: the pre-check below
+			// warms the cache, so the adjustment after `complete()` will land.
+			// The object it may overwrite must not be counted twice.
+			const previous = await bucket.head(key);
+			const previousSize = previous?.size ?? 0;
+
+			// Parts seen in this isolate, minus the object they replace. When
+			// this isolate saw no parts the total is unknown here — a part can
+			// land on a different one — so the check after `complete()` is what
+			// catches an understated upload.
+			if (accepted !== undefined) {
+				await assertStorageQuota(
+					bucket,
+					data.params.bucket,
+					Math.max(0, accepted - previousSize),
+					{ maxObjectBytes: Number.POSITIVE_INFINITY },
+				);
+			}
 
 			// R2Object itself, not an envelope: nothing consumed the old
 			// { success, str } shape and "str" carried no meaning.
 			const result = await multipartUpload.complete(parts);
-			adjustStorageUsage(
-				data.params.bucket,
-				result.size - (previous?.size ?? 0),
-			);
+			adjustStorageUsage(data.params.bucket, result.size - previousSize);
+
+			// A client that understated its parts is caught here: the committed
+			// object must fit both budgets, and one that does not is removed
+			// rather than left occupying storage it was never allowed to take.
+			const used = cachedStorageUsage(data.params.bucket);
+			const overObject = result.size > MAX_OBJECT_BYTES;
+			const overTotal = used !== undefined && used > MAX_TOTAL_BYTES;
+			if (overObject || overTotal) {
+				await bucket.delete(key);
+				adjustStorageUsage(data.params.bucket, -result.size);
+				return Response.json(
+					{
+						msg: overObject
+							? "Multipart upload exceeds the object budget"
+							: "Bucket storage quota exceeded",
+					},
+					{ status: overObject ? 413 : 507 },
+				);
+			}
+
 			return result;
 		} catch (error: any) {
+			// A quota rejection is the answer, not a failure to complete: keep
+			// its status so "the space is full" stays distinct from "R2 broke".
+			if (error instanceof HTTPException) throw error;
 			console.error(`Completing upload ${uploadId} for ${key} failed:`, error);
 			return Response.json(
 				{ msg: "Failed to complete upload" },

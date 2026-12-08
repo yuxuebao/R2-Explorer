@@ -541,6 +541,50 @@ describe("Object Specific Endpoints", () => {
 			expect(headResponse?.customMetadata).toEqual(updatedCustomMetadata);
 		});
 
+		it("should refuse to overwrite an object that changed after the read", async () => {
+			// Updating metadata means reading the body and writing it back. A
+			// writer that lands between the two must win: silently restoring the
+			// old body would discard their upload and still answer 200.
+			const realBucket = env.MY_TEST_BUCKET_1;
+			const proxy = new Proxy(realBucket, {
+				get(target, prop) {
+					if (prop === "get") {
+						return async (key: string) => {
+							const object = await target.get(key);
+							// Another writer lands after the read, before the write.
+							await target.put(key, "written by someone else");
+							return object;
+						};
+					}
+					const value = Reflect.get(target, prop, target);
+					return typeof value === "function" ? value.bind(target) : value;
+				},
+			});
+			const proxiedEnv = { ...env, MY_TEST_BUCKET_1: proxy } as typeof env;
+
+			const request = createTestRequest(
+				METADATA_URL,
+				"POST",
+				{
+					customMetadata: { project: "r2-explorer" },
+					httpMetadata: { contentType: TEST_OBJECT_CONTENT_TYPE },
+				},
+				{ "Content-Type": "application/json" },
+			);
+			const response = await app.fetch(
+				request,
+				proxiedEnv,
+				createExecutionContext(),
+			);
+
+			expect(response.status).toBe(412);
+			await response.text();
+
+			// The concurrent write survived: its body is still there.
+			const stored = await MY_TEST_BUCKET_1.get(TEST_OBJECT_KEY);
+			expect(await stored?.text()).toBe("written by someone else");
+		});
+
 		it("should clear custom metadata if an empty object is provided", async () => {
 			await MY_TEST_BUCKET_1.put(TEST_OBJECT_KEY, TEST_OBJECT_CONTENT, {
 				customMetadata: { initial: "value" },

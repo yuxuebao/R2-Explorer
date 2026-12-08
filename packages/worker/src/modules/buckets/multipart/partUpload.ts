@@ -88,7 +88,17 @@ export class PartUpload extends OpenAPIRoute {
 					message: `Multipart upload exceeds the ${MAX_OBJECT_BYTES} byte object limit`,
 				});
 			}
-			await assertStorageQuota(bucket, data.params.bucket, declaredSize);
+			// Parts already accepted in this isolate are storage that
+			// `bucket.list()` cannot see until the upload commits, so the bucket
+			// total has to include them or every part re-checks against the same
+			// understated number. The per-object ceiling is the check above; it
+			// is disabled here so the two do not answer with different messages.
+			await assertStorageQuota(
+				bucket,
+				data.params.bucket,
+				accepted + declaredSize,
+				{ maxObjectBytes: Number.POSITIVE_INFINITY },
+			);
 		} catch (error) {
 			await c.req.raw.body?.cancel().catch(() => {});
 			throw error;

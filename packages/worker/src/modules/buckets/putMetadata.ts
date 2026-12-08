@@ -114,7 +114,22 @@ export class PutMetadata extends OpenAPIRoute {
 			const result = await bucket.put(filePath, object.body, {
 				customMetadata: data.body.customMetadata,
 				httpMetadata: httpMetadata,
+				// The body was read before this write. If the object changed in
+				// between, writing this copy back would silently discard whatever
+				// landed first, so the write is tied to the version that was read.
+				// `etag`, not `httpEtag`: R2 rejects a quoted validator.
+				onlyIf: { etagMatches: object.etag },
 			});
+
+			if (result === null) {
+				// The precondition failed: someone else wrote the key after the
+				// read. Nothing was stored, so the reader reports a conflict
+				// instead of claiming the metadata was updated.
+				await object.body.cancel().catch(() => {});
+				throw new HTTPException(412, {
+					message: "Object changed while its metadata was being updated",
+				});
+			}
 			// The body is stored back byte for byte, so the difference is normally
 			// zero. It is computed from the real sizes anyway: this is the only
 			// full-object write that does not pass through putObject, and it must

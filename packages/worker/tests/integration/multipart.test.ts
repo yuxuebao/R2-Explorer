@@ -3,12 +3,14 @@ import { createExecutionContext, env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
 	MAX_OBJECT_BYTES,
+	MAX_TOTAL_BYTES,
 	MULTIPART_BUDGET_TTL_MS,
 	beginMultipartBudget,
 	endMultipartBudget,
 	multipartTotal,
 	recordMultipartPart,
 	resetMultipartBudgets,
+	resetStorageQuotaCache,
 } from "../../src/foundation/quota";
 import { createTestApp, createTestRequest } from "./setup";
 
@@ -287,6 +289,52 @@ describe("Multipart Upload Endpoints", () => {
 			const errorText = await response.text();
 			expect(errorText).toContain("Bucket binding not found");
 		});
+
+		it("counts parts already accepted here against the bucket total", async () => {
+			// Uncommitted parts are storage that `bucket.list()` cannot see, so a
+			// part that fits the bucket on its own can still be the one that
+			// overflows it. Only the ledger knows about the earlier parts.
+			resetStorageQuotaCache();
+			const realBucket = env.MY_TEST_BUCKET_1;
+			const proxy = new Proxy(realBucket, {
+				get(target, prop) {
+					if (prop === "list") {
+						// 3 KB of headroom left in the bucket.
+						return async () => ({
+							objects: [{ key: "filler", size: MAX_TOTAL_BYTES - 3000 }],
+							truncated: false,
+							cursor: undefined,
+							delimitedPrefixes: [],
+						});
+					}
+					const value = Reflect.get(target, prop, target);
+					return typeof value === "function" ? value.bind(target) : value;
+				},
+			});
+			const proxiedEnv = { ...env, MY_TEST_BUCKET_1: proxy } as typeof env;
+
+			// 2 KB accepted already, 2 KB now: together they pass the headroom,
+			// the new part alone would not.
+			recordMultipartPart(uploadId, 9, 2000);
+
+			const partData = await createPart("x".repeat(2000));
+			const request = createTestRequest(
+				`/api/buckets/${BUCKET_NAME}/multipart/upload?key=${encodeURIComponent(base64ObjectKey)}&uploadId=${uploadId}&partNumber=1`,
+				"POST",
+				partData,
+				{
+					"Content-Type": "application/octet-stream",
+					"Content-Length": "2000",
+				},
+			);
+			const response = await app.fetch(
+				request,
+				proxiedEnv,
+				createExecutionContext(),
+			);
+			expect(response.status).toBe(413);
+			await response.text();
+		});
 	});
 
 	describe("CompleteUpload (POST /api/buckets/:bucket/multipart/complete)", () => {
@@ -432,6 +480,105 @@ describe("Multipart Upload Endpoints", () => {
 			expect(response.status).toBe(500);
 			const errorText = await response.text();
 			expect(errorText).toContain("Bucket binding not found");
+		});
+
+		it("refuses to commit parts the bucket has no room for", async () => {
+			// The parts are real and the ledger knows their size, but the bucket
+			// only has 3 KB left. Completing would create an object that the
+			// bucket budget never approved.
+			resetStorageQuotaCache();
+			recordMultipartPart(uploadId, part1Number, 6000);
+
+			const realBucket = env.MY_TEST_BUCKET_1;
+			const proxy = new Proxy(realBucket, {
+				get(target, prop) {
+					if (prop === "list") {
+						return async () => ({
+							objects: [{ key: "filler", size: MAX_TOTAL_BYTES - 3000 }],
+							truncated: false,
+							cursor: undefined,
+							delimitedPrefixes: [],
+						});
+					}
+					const value = Reflect.get(target, prop, target);
+					return typeof value === "function" ? value.bind(target) : value;
+				},
+			});
+			const proxiedEnv = { ...env, MY_TEST_BUCKET_1: proxy } as typeof env;
+
+			const request = createTestRequest(
+				`/api/buckets/${BUCKET_NAME}/multipart/complete`,
+				"POST",
+				{
+					key: base64ObjectKey,
+					uploadId,
+					parts: [{ partNumber: part1Number, etag: part1Etag }],
+				},
+				{ "Content-Type": "application/json" },
+			);
+			const response = await app.fetch(
+				request,
+				proxiedEnv,
+				createExecutionContext(),
+			);
+
+			// A quota rejection is not "R2 broke": the status has to survive.
+			expect(response.status).toBe(413);
+			await response.text();
+			expect(await MY_TEST_BUCKET_1.head(objectKey)).toBeNull();
+		});
+
+		it("deletes an object that completes above the per-object budget", async () => {
+			// A part can land on another isolate, so this one never saw the
+			// accepted total and cannot refuse the upload before it commits.
+			// The size of the committed object is the only reliable witness.
+			resetStorageQuotaCache();
+			const realBucket = env.MY_TEST_BUCKET_1;
+			let deletedKey: string | undefined;
+			const proxy = new Proxy(realBucket, {
+				get(target, prop) {
+					if (prop === "resumeMultipartUpload") {
+						return () => ({
+							complete: async () => ({
+								key: objectKey,
+								size: MAX_OBJECT_BYTES + 1,
+								etag: "oversized",
+							}),
+						});
+					}
+					if (prop === "delete") {
+						return async (keys: string | string[]) => {
+							deletedKey = Array.isArray(keys) ? keys[0] : keys;
+							return target.delete(keys as string);
+						};
+					}
+					const value = Reflect.get(target, prop, target);
+					return typeof value === "function" ? value.bind(target) : value;
+				},
+			});
+			const proxiedEnv = { ...env, MY_TEST_BUCKET_1: proxy } as typeof env;
+
+			const request = createTestRequest(
+				`/api/buckets/${BUCKET_NAME}/multipart/complete`,
+				"POST",
+				{
+					key: base64ObjectKey,
+					uploadId,
+					parts: [{ partNumber: part1Number, etag: part1Etag }],
+				},
+				{ "Content-Type": "application/json" },
+			);
+			const response = await app.fetch(
+				request,
+				proxiedEnv,
+				createExecutionContext(),
+			);
+
+			expect(response.status).toBe(413);
+			const body = (await response.json()) as { msg: string };
+			expect(body.msg).toBe("Multipart upload exceeds the object budget");
+			// The oversized object must not be left occupying storage.
+			expect(deletedKey).toBe(objectKey);
 		});
 	});
 });

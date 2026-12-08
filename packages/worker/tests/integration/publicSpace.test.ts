@@ -1151,6 +1151,41 @@ describe("Public space", () => {
 					expect(body.admin, authorization).toBe(false);
 				}
 			});
+
+			it("answers a visitor when the configured credentials are unusable", async () => {
+				// A user object without a password is a config typo. `/api/*`
+				// rejects every request in that state, so claiming the visitor is
+				// the administrator here would hand out the private bucket names
+				// that the API itself refuses to serve.
+				const app = adminApp({
+					basicAuth: { username: "admin" } as unknown as {
+						username: string;
+						password: string;
+					},
+				});
+
+				const response = await call(app, "/public/session");
+				const body = (await response.json()) as Record<string, unknown>;
+
+				expect(response.status).toBe(200);
+				expect(body.admin).toBe(false);
+				expect(body).not.toHaveProperty("buckets");
+			});
+
+			it("still treats a missing configuration as an open instance", async () => {
+				// The other half of the same rule: no credentials at all means the
+				// API is open, so every visitor already holds the administrator's
+				// rights and hiding the entries would be a lie.
+				const app = adminApp();
+				const response = await call(app, "/public/session");
+				const body = (await response.json()) as {
+					admin: boolean;
+					buckets: string[];
+				};
+
+				expect(body.admin).toBe(true);
+				expect(body.buckets).toContain(PRIVATE_BINDING);
+			});
 		});
 
 		describe("cross-space copy", () => {
