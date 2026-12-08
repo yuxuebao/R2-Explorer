@@ -38,9 +38,7 @@ const routes = [
 					const wantsNotes = /^\/public\/notes\/?$/.test(to.path);
 					return {
 						path: "/public",
-						query: wantsNotes
-							? { ...to.query, view: "notes" }
-							: to.query,
+						query: wantsNotes ? { ...to.query, view: "notes" } : to.query,
 					};
 				},
 			},
