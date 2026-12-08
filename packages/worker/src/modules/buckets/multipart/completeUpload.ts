@@ -121,6 +121,7 @@ export class CompleteUpload extends OpenAPIRoute {
 			if (overObject || overTotal) {
 				await bucket.delete(key);
 				adjustStorageUsage(data.params.bucket, -result.size, quotaPrefix);
+				endMultipartBudget(uploadId);
 				return Response.json(
 					{
 						msg: overObject
@@ -131,18 +132,21 @@ export class CompleteUpload extends OpenAPIRoute {
 				);
 			}
 
+			// The upload is consumed: this object is the last thing it produced.
+			endMultipartBudget(uploadId);
 			return result;
 		} catch (error: any) {
 			// A quota rejection is the answer, not a failure to complete: keep
 			// its status so "the space is full" stays distinct from "R2 broke".
 			if (error instanceof HTTPException) throw error;
 			console.error(`Completing upload ${uploadId} for ${key} failed:`, error);
+			// The ledger is deliberately kept: the parts are still in R2, and a
+			// retry that started from an empty total could commit an object the
+			// budget never approved. It expires on its own after a day idle.
 			return Response.json(
 				{ msg: "Failed to complete upload" },
 				{ status: 400 },
 			);
-		} finally {
-			endMultipartBudget(uploadId);
 		}
 	}
 }

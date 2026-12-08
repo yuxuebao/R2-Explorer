@@ -52,12 +52,12 @@ async function deriveKey(
 // characters matched. Exported for other comparisons that handle secrets, e.g.
 // basic-auth credentials.
 export function timingSafeEqual(a: string, b: string): boolean {
-	if (a.length !== b.length) {
-		return false;
-	}
-	let diff = 0;
-	for (let i = 0; i < a.length; i++) {
-		diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+	// Walk the longer of the two instead of returning early on a length
+	// mismatch: the early return told the caller how long the secret was.
+	const length = Math.max(a.length, b.length);
+	let diff = a.length ^ b.length;
+	for (let i = 0; i < length; i++) {
+		diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
 	}
 	return diff === 0;
 }

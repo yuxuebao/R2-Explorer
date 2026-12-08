@@ -424,6 +424,28 @@ describe("Multipart Upload Endpoints", () => {
 			// }
 		});
 
+		it("keeps the part ledger when the commit fails", async () => {
+			// The parts are still in R2. Starting a retry from an empty total
+			// would let it commit an object the budget never approved.
+			const request = createTestRequest(
+				`/api/buckets/${BUCKET_NAME}/multipart/complete`,
+				"POST",
+				{
+					key: base64ObjectKey,
+					uploadId,
+					parts: [
+						{ partNumber: part1Number, etag: "fake-etag-does-not-exist-123" },
+					],
+				},
+				{ "Content-Type": "application/json" },
+			);
+			const response = await app.fetch(request, env, createExecutionContext());
+			expect(response.status).toBe(400);
+			await response.text();
+
+			expect(multipartTotal(uploadId)).toBe(part1Content.length);
+		});
+
 		it("should return 400 for completion with incorrect ETag", async () => {
 			const completeBody = {
 				key: base64ObjectKey,

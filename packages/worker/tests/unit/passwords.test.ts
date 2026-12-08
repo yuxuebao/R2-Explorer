@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { hashPassword, verifyPassword } from "../../src/foundation/passwords";
+import {
+	hashPassword,
+	timingSafeEqual,
+	verifyPassword,
+} from "../../src/foundation/passwords";
 
 async function legacySha256(password: string): Promise<string> {
 	const digest = await crypto.subtle.digest(
@@ -62,5 +66,26 @@ describe("share link passwords", () => {
 		for (const stored of malformed) {
 			await expect(verifyPassword("anything", stored)).resolves.toBe(false);
 		}
+	});
+});
+
+describe("constant-time comparison", () => {
+	it("accepts equal strings", () => {
+		expect(timingSafeEqual("admin", "admin")).toBe(true);
+		expect(timingSafeEqual("", "")).toBe(true);
+	});
+
+	it("rejects a difference anywhere in the string", () => {
+		expect(timingSafeEqual("admin", "Admin")).toBe(false);
+		expect(timingSafeEqual("admin", "admiN")).toBe(false);
+		expect(timingSafeEqual("admin", "admon")).toBe(false);
+	});
+
+	it("rejects a different length without short-circuiting", () => {
+		// The comparison walks the longer string, so a shorter or longer guess
+		// does not answer faster than one of the right length.
+		expect(timingSafeEqual("admin", "admi")).toBe(false);
+		expect(timingSafeEqual("admin", "administrator")).toBe(false);
+		expect(timingSafeEqual("", "x")).toBe(false);
 	});
 });

@@ -1,6 +1,7 @@
 import { createExecutionContext, env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { resetRateLimits } from "../../src/foundation/rateLimit";
+import { shareMetadataKey } from "../../src/foundation/shares";
 import {
 	DEFAULT_EXPIRY_SECONDS,
 	DEFAULT_MAX_DOWNLOADS,
@@ -948,5 +949,78 @@ describe("Share Links Endpoints", () => {
 
 			expect(response.status).toBe(404);
 		});
+	});
+});
+
+describe("Share record ownership", () => {
+	let app: ReturnType<typeof createTestApp>;
+	let bucket1: R2Bucket;
+	let bucket2: R2Bucket;
+	const BUCKET1 = "MY_TEST_BUCKET_1";
+	const BUCKET2 = "MY_TEST_BUCKET_2";
+	const SHARE_ID = "owned-share";
+
+	beforeEach(async () => {
+		resetRateLimits();
+		app = createTestApp();
+		bucket1 = env.MY_TEST_BUCKET_1;
+		bucket2 = env.MY_TEST_BUCKET_2;
+
+		for (const bucket of [bucket1, bucket2]) {
+			const listed = await bucket.list();
+			if (listed.objects.length > 0) {
+				await bucket.delete(listed.objects.map((object) => object.key));
+			}
+		}
+	});
+
+	it("serves a share only from the bucket its record names", async () => {
+		await bucket1.put("one.txt", "from bucket one");
+		await bucket2.put("one.txt", "from bucket two");
+
+		// A record in bucket two that claims to belong to bucket one. Serving it
+		// would let whoever can write to the second bucket decide what answers
+		// the id — the share would resolve to their object, not the creator's.
+		await bucket2.put(
+			shareMetadataKey(SHARE_ID),
+			JSON.stringify({
+				bucket: BUCKET1,
+				key: "one.txt",
+				currentDownloads: 0,
+				createdBy: "someone",
+				createdAt: Date.now(),
+			}),
+		);
+
+		const response = await app.fetch(
+			createTestRequest(`/share/${SHARE_ID}`),
+			env,
+			createExecutionContext(),
+		);
+		expect(response.status).toBe(404);
+		await response.text();
+	});
+
+	it("serves a share whose record sits in its own bucket", async () => {
+		await bucket1.put("one.txt", "from bucket one");
+		await bucket1.put(
+			shareMetadataKey(SHARE_ID),
+			JSON.stringify({
+				bucket: BUCKET1,
+				key: "one.txt",
+				currentDownloads: 0,
+				createdBy: "someone",
+				createdAt: Date.now(),
+			}),
+		);
+
+		const response = await app.fetch(
+			createTestRequest(`/share/${SHARE_ID}`),
+			env,
+			createExecutionContext(),
+		);
+
+		expect(response.status).toBe(200);
+		expect(await response.text()).toBe("from bucket one");
 	});
 });

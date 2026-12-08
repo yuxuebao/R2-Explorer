@@ -183,7 +183,7 @@ export class GetShareLink extends OpenAPIRoute {
 		let shareMetadata: ShareMetadata | null = null;
 		let bucket: R2Bucket | null = null;
 
-		for (const [, currentBucket] of listR2Buckets(c.env)) {
+		for (const [bindingName, currentBucket] of listR2Buckets(c.env)) {
 			const shareObject = await currentBucket.get(shareMetadataKey(shareId));
 
 			if (shareObject) {
@@ -197,7 +197,15 @@ export class GetShareLink extends OpenAPIRoute {
 						typeof parsed === "object" &&
 						typeof (parsed as ShareMetadata).key === "string"
 					) {
-						shareMetadata = parsed as ShareMetadata;
+						const candidate = parsed as ShareMetadata;
+
+						// The record names the bucket it belongs to. A copy sitting
+						// in another bucket would otherwise win on whichever
+						// binding the listing happens to visit first, and the share
+						// would resolve to an object its creator never pointed at.
+						if (candidate.bucket !== bindingName) continue;
+
+						shareMetadata = candidate;
 						bucket = currentBucket;
 						break;
 					}
