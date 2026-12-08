@@ -3,6 +3,7 @@ name: Changeset Check
 on:
   pull_request:
     paths-ignore:
+      - 'packages/docs/**'
       - 'docs/**'
       - 'README.md'
       - 'LICENSE'
@@ -28,4 +29,10 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Check for changeset
-        run: pnpm changeset status --since=origin/main
+        # Compare against the branch the PR targets. Hardcoding a branch name
+        # broke every PR on a fork whose default branch is called something
+        # else: `changeset status` fails when the ref does not exist.
+        run: |
+          base="origin/${{ github.base_ref }}"
+          git fetch --no-tags origin "${{ github.base_ref }}"
+          pnpm changeset status --since="$base"
