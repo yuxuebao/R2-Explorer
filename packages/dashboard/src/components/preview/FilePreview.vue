@@ -158,6 +158,8 @@ export default {
 		file: undefined,
 		filename: undefined,
 		fileData: undefined,
+		// The blob URL handed to <img>/<iframe>; revoked before the next one and on unmount.
+		blobUrl: undefined,
 		fileDataEdited: undefined,
 
 		previewConfig: [
@@ -295,7 +297,11 @@ export default {
 						file.httpMetadata?.contentType ||
 						"application/octet-stream";
 					const blob = new Blob([response.data], { type: contentType });
+					// One URL per preview: the previous one pinned its blob until the
+					// page was closed for good.
+					this.revokeBlobUrl();
 					data = URL.createObjectURL(blob);
+					this.blobUrl = data;
 				} else if (previewConfig.downloadType === "blob") {
 					data = response.data;
 				} else {
@@ -334,11 +340,18 @@ export default {
 				}
 			}
 
+			this.revokeBlobUrl();
 			this.type = undefined;
 			this.fileData = undefined;
 			this.filename = undefined;
 			this.abortControl = undefined;
 			this.downloadProgress = 0;
+		},
+		revokeBlobUrl() {
+			if (this.blobUrl) {
+				URL.revokeObjectURL(this.blobUrl);
+				this.blobUrl = undefined;
+			}
 		},
 		markdownParser(text) {
 			return parseMarkdown(text);

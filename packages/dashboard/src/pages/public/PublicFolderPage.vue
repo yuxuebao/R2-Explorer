@@ -654,6 +654,13 @@ export default defineComponent({
 			}
 		},
 		async refresh() {
+			// A failed config read leaves the page with no write entry point at
+			// all. Retrying the listing would not bring it back, so the retry
+			// button has to reload the config too.
+			if (!this.config.enabled && this.loadError) {
+				await this.loadConfig();
+			}
+
 			if (this.view === "notes") {
 				await this.loadNotes();
 				return;

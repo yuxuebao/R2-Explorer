@@ -302,19 +302,25 @@ export default defineComponent({
 			}
 
 			this.loading = true;
+			// A rejected request used to leave `loading` set for good, so the
+			// table stayed on its spinner and no later refresh could start.
+			try {
+				const result = await apiHandler.fetchFilePage(
+					this.selectedBucket,
+					this.searchPrefix,
+					"/",
+					this.cursor,
+					this.selectedFolder,
+				);
 
-			const result = await apiHandler.fetchFilePage(
-				this.selectedBucket,
-				this.searchPrefix,
-				"/",
-				this.cursor,
-				this.selectedFolder,
-			);
-
-			this.rows = result.files;
-			this.cursor = result.cursor;
-			this.hasMore = result.truncated;
-			this.loading = false;
+				this.rows = result.files;
+				this.cursor = result.cursor;
+				this.hasMore = result.truncated;
+			} catch (error) {
+				this.notifyError(error);
+			} finally {
+				this.loading = false;
+			}
 		},
 		loadMoreFiles: async function () {
 			if (this.loadingMore || !this.hasMore || this.loading) {
@@ -322,19 +328,23 @@ export default defineComponent({
 			}
 
 			this.loadingMore = true;
+			try {
+				const result = await apiHandler.fetchFilePage(
+					this.selectedBucket,
+					this.searchPrefix,
+					"/",
+					this.cursor,
+					this.selectedFolder,
+				);
 
-			const result = await apiHandler.fetchFilePage(
-				this.selectedBucket,
-				this.searchPrefix,
-				"/",
-				this.cursor,
-				this.selectedFolder,
-			);
-
-			this.rows = [...this.rows, ...result.files];
-			this.cursor = result.cursor;
-			this.hasMore = result.truncated;
-			this.loadingMore = false;
+				this.rows = [...this.rows, ...result.files];
+				this.cursor = result.cursor;
+				this.hasMore = result.truncated;
+			} catch (error) {
+				this.notifyError(error);
+			} finally {
+				this.loadingMore = false;
+			}
 		},
 		handleScroll: function (event) {
 			const container = this.$refs.pageContainer;
@@ -357,8 +367,20 @@ export default defineComponent({
 				key = `${this.selectedFolder}${decode(this.$route.params.file)}`;
 			}
 
-			const file = await apiHandler.headFile(this.selectedBucket, key);
-			this.$refs.preview.openFile(file);
+			try {
+				const file = await apiHandler.headFile(this.selectedBucket, key);
+				this.$refs.preview.openFile(file);
+			} catch (error) {
+				this.notifyError(error);
+			}
+		},
+		notifyError(error) {
+			this.q.notify({
+				type: "negative",
+				message:
+					error?.response?.data?.msg ?? error?.message ?? "Request failed",
+				timeout: 8000,
+			});
 		},
 	},
 	created() {
@@ -374,7 +396,8 @@ export default defineComponent({
 		}
 	},
 	beforeUnmount() {
-		this.$bus.off("fetchFiles");
+		// Without the handler, this removed every listener on the event.
+		this.$bus.off("fetchFiles", this.resetAndFetchFiles);
 	},
 	setup() {
 		return {

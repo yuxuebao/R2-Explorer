@@ -479,40 +479,64 @@ export default defineComponent({
 			}
 
 			this.loading = true;
-			await apiHandler.renameObject(this.selectedBucket, this.row.key, newKey);
+			try {
+				await apiHandler.renameObject(
+					this.selectedBucket,
+					this.row.key,
+					newKey,
+				);
 
-			this.$bus.emit("fetchFiles");
-			this.reset();
-			this.q.notify({
-				group: false,
-				icon: "done", // we add an icon
-				spinner: false, // we reset the spinner setting so the icon can be displayed
-				message: "File renamed!",
-				timeout: 2500, // we will timeout it in 2.5s
-			});
+				this.$bus.emit("fetchFiles");
+				this.reset();
+				this.q.notify({
+					group: false,
+					icon: "done", // we add an icon
+					spinner: false, // we reset the spinner setting so the icon can be displayed
+					message: "File renamed!",
+					timeout: 2500, // we will timeout it in 2.5s
+				});
+			} catch (error) {
+				this.notifyError(error);
+			} finally {
+				this.loading = false;
+			}
 		},
 		updateConfirm: async function () {
 			this.loading = true;
-			await apiHandler.updateMetadata(
-				this.selectedBucket,
-				this.row.key,
-				this.updateCustomMetadata.reduce(
-					(a, v) => ({ ...a, [v.key]: v.value }),
-					{},
-				),
-				this.updateHttpMetadata.reduce(
-					(a, v) => ({ ...a, [v.key]: v.value }),
-					{},
-				),
-			);
-			this.$bus.emit("fetchFiles");
-			this.reset();
+			try {
+				await apiHandler.updateMetadata(
+					this.selectedBucket,
+					this.row.key,
+					this.updateCustomMetadata.reduce(
+						(a, v) => ({ ...a, [v.key]: v.value }),
+						{},
+					),
+					this.updateHttpMetadata.reduce(
+						(a, v) => ({ ...a, [v.key]: v.value }),
+						{},
+					),
+				);
+				this.$bus.emit("fetchFiles");
+				this.reset();
+				this.q.notify({
+					group: false,
+					icon: "done", // we add an icon
+					spinner: false, // we reset the spinner setting so the icon can be displayed
+					message: "File Updated!",
+					timeout: 2500, // we will timeout it in 2.5s
+				});
+			} catch (error) {
+				this.notifyError(error);
+			} finally {
+				this.loading = false;
+			}
+		},
+		notifyError(error) {
 			this.q.notify({
-				group: false,
-				icon: "done", // we add an icon
-				spinner: false, // we reset the spinner setting so the icon can be displayed
-				message: "File Updated!",
-				timeout: 2500, // we will timeout it in 2.5s
+				type: "negative",
+				message:
+					error?.response?.data?.msg ?? error?.message ?? "Request failed",
+				timeout: 8000,
 			});
 		},
 		deleteConfirm: async function () {
@@ -557,14 +581,18 @@ export default defineComponent({
 				}
 			} else {
 				this.deleteModal = false;
-				await apiHandler.deleteObject(this.row.key, this.selectedBucket);
-				this.q.notify({
-					group: false,
-					icon: "done", // we add an icon
-					spinner: false, // we reset the spinner setting so the icon can be displayed
-					message: "File deleted!",
-					timeout: 2500, // we will timeout it in 2.5s
-				});
+				try {
+					await apiHandler.deleteObject(this.row.key, this.selectedBucket);
+					this.q.notify({
+						group: false,
+						icon: "done", // we add an icon
+						spinner: false, // we reset the spinner setting so the icon can be displayed
+						message: "File deleted!",
+						timeout: 2500, // we will timeout it in 2.5s
+					});
+				} catch (error) {
+					this.notifyError(error);
+				}
 			}
 
 			this.$bus.emit("fetchFiles");

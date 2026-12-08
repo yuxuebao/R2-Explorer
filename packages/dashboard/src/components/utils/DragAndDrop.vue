@@ -392,8 +392,10 @@ export default {
 		this.$bus.on("openFoldersUploader", this.openFoldersUploader);
 	},
 	beforeUnmount() {
-		this.$bus.off("openFilesUploader");
-		this.$bus.off("openFoldersUploader");
+		// Without the handler these removed every listener on the event, not
+		// just this component's.
+		this.$bus.off("openFilesUploader", this.openFilesUploader);
+		this.$bus.off("openFoldersUploader", this.openFoldersUploader);
 	},
 	setup() {
 		return {
