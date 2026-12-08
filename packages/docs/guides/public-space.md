@@ -224,8 +224,8 @@ dashboard never shows.
 | Limit | Default | Editable |
 | --- | --- | --- |
 | Space size (the `share/` prefix) | 1 GB | yes, 1 MB – 1 GB |
-| Writes per address per day (list + upload + delete) | 200 | yes |
-| Requests per address per day (all `/pub/*` and `/public/*`) | 200 | yes |
+| Writes per address per day (upload + delete) | 200 | yes |
+| Requests per address per day (all `/pub/*` and `/public/*`) | 600 | yes |
 | Upload bytes per address per day | 200 MB | yes |
 | Single file | 95 MB | no |
 | Upload key | `share` | yes |
@@ -358,4 +358,4 @@ the space's size limit.
 - Editing is limited to `.txt` and `.md` files of 2 MB or less; everything else
   is download-only.
 - The complete list of files is visible to anyone. A single listing returns all
-  of them, so the write allowance limits polling, not enumeration.
+  of them, so the request allowance limits polling, not enumeration.

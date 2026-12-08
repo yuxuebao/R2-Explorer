@@ -72,6 +72,42 @@ R2-Explorer transforms your Cloudflare R2 storage experience with a modern, user
   - Receive and process emails via Cloudflare Email Routing
   - View email attachments directly in the interface
 
+- **🌐 Public Space**
+  - Optional second bucket visitors can browse and download from without logging in
+  - Uploads and deletes gated by a shared upload key, with per-address daily quotas
+  - Separate Notes view built on the same Markdown editor
+  - Downloads are forced to `attachment` and sandboxed, so nothing uploaded there can run on your domain
+
+## Public Space
+
+An optional second bucket that turns the deployment into a small file drop for
+people without an account: visitors browse and download at `/public` with no
+login, and upload or delete with a shared upload key. It is meant for handing a
+few files to a handful of people, not for hosting a public file service.
+
+The feature stays off until a bucket is bound to `PUBLIC_BUCKET`. Without the
+binding every `/pub` request answers `503` and the dashboard shows no Public
+entry, so single-bucket deployments are unaffected.
+
+```toml
+[[r2_buckets]]
+binding = "PUBLIC_BUCKET"
+bucket_name = "my-public-bucket"
+```
+
+Everything a visitor can see lives under `share/`; the settings object and the
+upload-key hash sit outside that prefix and the `/pub/*` routes refuse any path
+that could reach them. Downloads carry `Content-Disposition: attachment` and a
+sandboxing policy, and `.html`, `.svg`, `.js` and similar uploads are refused
+outright, so the space cannot be used to host pages on your domain.
+
+Defaults are 1 GB of space, 95 MB per file, and four limits the dashboard's
+**Settings** page can change: the space size, plus per-address daily quotas for
+requests, writes and uploaded bytes. See
+[the Public Space guide](packages/docs/guides/public-space.md) for the endpoints,
+the on-bucket layout, the accounting rules and what the feature deliberately
+does not do.
+
 ## Installation Methods
 
 Choose the method that best suits your needs:
