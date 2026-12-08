@@ -11,7 +11,6 @@ function makeBackend(overrides: Record<string, any> = {}) {
 		canWrite: true,
 		loading: false,
 		selectedKey: null,
-		createRequest: 0,
 		notes: [],
 		listNotes: vi.fn(async () => {}),
 		readNote: vi.fn(async () => "# hello"),

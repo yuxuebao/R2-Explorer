@@ -20,12 +20,17 @@ export const publicState = reactive({
 	binding: null,
 	/** Prefix a real object key needs for the cross-space routes. */
 	prefix: null,
+	/** `apps.notes.enabled`: the Notes entry is hidden when the app is off. */
+	notesEnabled: true,
 });
 
 export function setPublicConfig(config) {
 	const enabled = Boolean(config?.enabled);
 	publicState.enabled = enabled;
 	publicState.loaded = true;
+	// The config endpoint answers `true` unless the deployment disabled the
+	// app, so a missing field keeps the entry visible.
+	publicState.notesEnabled = config?.notesEnabled !== false;
 }
 
 /**

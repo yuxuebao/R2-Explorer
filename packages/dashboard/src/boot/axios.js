@@ -16,10 +16,9 @@ const api = axios.create({ baseURL: `${url}/api` });
 export default boot(({ app }) => {
 	// for use inside Vue files (Options API) through this.$axios and this.$api
 
-	app.config.globalProperties.$axios = axios;
-	// ^ ^ ^ this will allow you to use this.$axios (for Vue Options API form)
-	//       so you won't necessarily have to import axios in each vue file
-
+	// `$axios` used to be exposed here as well, pointing at the bare axios
+	// instance: no base URL, no credentials. Nothing ever called it, and it was
+	// one careless `this.$axios` away from a request to the wrong origin.
 	app.config.globalProperties.$api = api;
 	// ^ ^ ^ this will allow you to use this.$api (for Vue Options API form)
 	//       so you can easily perform requests against your app's API

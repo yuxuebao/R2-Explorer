@@ -185,7 +185,7 @@ export function noteTextFromResponse(response) {
  * keep their own credentials and URL shape while offering the same editor.
  *
  * Backend contract:
- * - `canWrite`, `enabled`, `loading`, `createRequest`, `notes`, `selectedKey`
+ * - `canWrite`, `enabled`, `loading`, `notes`, `selectedKey`
  * - `listNotes()`, `readNote(key)`, `writeNote(key, text)`,
  *   `deleteNote(key)`, `noteExists(key)`
  * - `openNote(key)`, `closeNote()`, `invalidNote()`
@@ -232,9 +232,6 @@ export default defineComponent({
 		loading() {
 			return Boolean(this.backend.loading);
 		},
-		createRequest() {
-			return this.backend.createRequest ?? 0;
-		},
 		isDirty() {
 			return this.content !== this.savedContent;
 		},
@@ -267,9 +264,6 @@ export default defineComponent({
 		},
 		selectedKey() {
 			this.loadNote();
-		},
-		createRequest(value) {
-			if (value > 0) this.openCreateDialog();
 		},
 		content(newVal) {
 			clearTimeout(this.debounceTimer);
@@ -498,7 +492,6 @@ export default defineComponent({
 		if (!this.enabled) return;
 		await this.reload();
 		if (this.selectedKey) await this.loadNote();
-		if (this.createRequest > 0) this.openCreateDialog();
 	},
 	mounted() {
 		window.addEventListener("beforeunload", this.handleBeforeUnload);

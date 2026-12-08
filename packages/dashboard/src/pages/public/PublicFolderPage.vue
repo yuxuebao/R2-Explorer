@@ -803,6 +803,16 @@ export default defineComponent({
 			return this.executeWrite(action, options);
 		},
 		promptForWrite(action, options, keyError = "") {
+			// One prompt, one pending write. A second caller used to replace the
+			// first promise, which then never settled: its caller waited for
+			// ever and its button spun for ever.
+			if (this.pendingResolve) {
+				this.notifyError(
+					new Error("Another file action is already waiting for the key"),
+				);
+				return Promise.resolve(undefined);
+			}
+
 			this.pendingWrite = action;
 			this.pendingOptions = options;
 			this.keyInput = "";

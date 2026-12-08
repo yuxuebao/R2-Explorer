@@ -10,6 +10,7 @@
       :src="pdfUrl"
       class="pdf-frame"
       title="PDF preview"
+      sandbox="allow-same-origin"
     />
     <div v-else class="pdf-loading">Loading PDF…</div>
   </div>

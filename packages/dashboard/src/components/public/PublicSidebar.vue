@@ -33,7 +33,15 @@
       </q-btn>
 
       <q-btn class="q-mb-sm" color="blue" icon="folder_copy" label="Files" stack @click="gotoFiles" />
-      <q-btn class="q-mb-sm" color="blue" icon="sticky_note_2" label="Notes" stack @click="gotoNotes" />
+      <q-btn
+        v-if="publicState.notesEnabled"
+        class="q-mb-sm"
+        color="blue"
+        icon="sticky_note_2"
+        label="Notes"
+        stack
+        @click="gotoNotes"
+      />
 
       <q-btn
         v-if="publicState.admin"

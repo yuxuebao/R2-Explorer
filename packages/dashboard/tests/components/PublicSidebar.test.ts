@@ -17,6 +17,7 @@ function resetPublicState() {
 		buckets: [],
 		binding: null,
 		prefix: null,
+		notesEnabled: true,
 	});
 }
 
@@ -99,5 +100,24 @@ describe("PublicSidebar", () => {
 		await home?.trigger("click");
 
 		expect(wrapper.vm.$router.currentRoute.value.path).toBe("/public");
+	});
+});
+
+describe("PublicSidebar notes entry", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		clearPublicSessionHint();
+		resetPublicState();
+	});
+
+	it("offers Notes when the app is enabled", async () => {
+		const wrapper = await mountWithContext(PublicSidebar);
+		expect(wrapper.text()).toContain("Notes");
+	});
+
+	it("hides Notes when the deployment turned the app off", async () => {
+		publicState.notesEnabled = false;
+		const wrapper = await mountWithContext(PublicSidebar);
+		expect(wrapper.text()).not.toContain("Notes");
 	});
 });
