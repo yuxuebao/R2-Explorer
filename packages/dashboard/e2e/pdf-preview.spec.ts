@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { BUCKET, b64Encode, deleteObject, uploadFile } from "./helpers";
 
-const BASE = "http://localhost:8787";
+const BASE = "http://127.0.0.1:8787";
 
 /**
  * A minimal single-page PDF. The dashboard does not parse it — it hands a blob

@@ -6,7 +6,7 @@ const RANGE_CONTENT = "0123456789".repeat(400);
 const RANGE_TOTAL = RANGE_CONTENT.length;
 
 function downloadUrl(key: string): string {
-	return `http://localhost:8787/api/buckets/${BUCKET}/${b64Encode(key)}`;
+	return `http://127.0.0.1:8787/api/buckets/${BUCKET}/${b64Encode(key)}`;
 }
 
 /** Upload the range fixture, run `fn`, then delete the fixture. */

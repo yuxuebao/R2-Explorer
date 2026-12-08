@@ -1,7 +1,14 @@
+import os from "node:os";
 import path from "node:path";
 import { defineConfig } from "@playwright/test";
 
 const rootDir = path.resolve(__dirname, "../..");
+
+// Wrangler otherwise reuses `.wrangler/state`, so a spec that leaves a file
+// behind changes what the next run sees and a local run disagrees with CI. A
+// per-run directory under the system temp dir starts empty every time and
+// needs no cleanup step.
+const e2eState = path.join(os.tmpdir(), `r2-explorer-e2e-${process.pid}`);
 
 export default defineConfig({
 	testDir: "./e2e",
@@ -25,8 +32,7 @@ export default defineConfig({
 		},
 	],
 	webServer: {
-		command:
-			"npx wrangler dev --port 8787 -c packages/worker/dev/wrangler-e2e.toml",
+		command: `npx wrangler dev --port 8787 --persist-to "${e2eState}" -c packages/worker/dev/wrangler-e2e.toml`,
 		url: "http://127.0.0.1:8787",
 		cwd: rootDir,
 		reuseExistingServer: false,

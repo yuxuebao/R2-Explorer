@@ -5,7 +5,7 @@ const NOTES_PREFIX = ".r2-explorer/notes/";
 
 async function getNoteContent(request, name: string): Promise<string> {
 	const resp = await request.get(
-		`http://localhost:8787/api/buckets/${BUCKET}/${b64Encode(`${NOTES_PREFIX}${name}`)}`,
+		`http://127.0.0.1:8787/api/buckets/${BUCKET}/${b64Encode(`${NOTES_PREFIX}${name}`)}`,
 	);
 	expect(resp.ok()).toBe(true);
 	return await resp.text();

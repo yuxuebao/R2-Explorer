@@ -5,7 +5,7 @@ import path from "node:path";
 import { expect, test } from "@playwright/test";
 import { BUCKET, b64Encode, deleteObject } from "./helpers";
 
-const BASE = "http://localhost:8787";
+const BASE = "http://127.0.0.1:8787";
 
 test.describe("File upload", () => {
 	let tmpFile: string;

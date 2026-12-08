@@ -7,7 +7,7 @@ import {
 	uploadFile,
 } from "./helpers";
 
-const BASE = "http://localhost:8787";
+const BASE = "http://127.0.0.1:8787";
 
 test.describe("Share links", () => {
 	test.beforeAll(async ({ request }) => {
