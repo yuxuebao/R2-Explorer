@@ -897,3 +897,103 @@ describe("Object Specific Endpoints", () => {
 		});
 	});
 });
+
+describe("Bookkeeping objects", () => {
+	let app: ReturnType<typeof createTestApp>;
+	let bucket: R2Bucket;
+	const BUCKET = "MY_TEST_BUCKET_1";
+	const SETTINGS = ".r2-explorer/public-space.json";
+
+	const objectUrl = (key: string) => `/api/buckets/${BUCKET}/${btoa(key)}`;
+
+	beforeEach(async () => {
+		app = createTestApp();
+		bucket = env.MY_TEST_BUCKET_1;
+		const listed = await bucket.list();
+		if (listed.objects.length > 0) {
+			await bucket.delete(listed.objects.map((object) => object.key));
+		}
+	});
+
+	it("are not readable through the object API", async () => {
+		await bucket.put(SETTINGS, '{"hash":"secret"}');
+
+		// The upload-key hash backs the space; an administrator has no reason to
+		// download it, and a 404 keeps its existence out of the answer.
+		const response = await app.fetch(
+			createTestRequest(objectUrl(SETTINGS)),
+			env,
+			createExecutionContext(),
+		);
+		expect(response.status).toBe(404);
+		await response.text();
+
+		const head = await app.fetch(
+			createTestRequest(objectUrl(SETTINGS), "HEAD"),
+			env,
+			createExecutionContext(),
+		);
+		expect(head.status).toBe(404);
+		await head.text();
+	});
+
+	it("are left out of a listing", async () => {
+		await bucket.put(SETTINGS, "{}");
+		await bucket.put("visible.txt", "x");
+
+		const response = await app.fetch(
+			createTestRequest(`/api/buckets/${BUCKET}?delimiter=/`),
+			env,
+			createExecutionContext(),
+		);
+		const body = (await response.json()) as {
+			objects: Array<{ key: string }>;
+		};
+
+		const keys = body.objects.map((object) => object.key);
+		expect(keys).toContain("visible.txt");
+		expect(keys).not.toContain(SETTINGS);
+	});
+
+	it("keep the notes and email trees reachable", async () => {
+		// Those two apps address their content by key, so the rule has to carve
+		// them out or the dashboard stops working.
+		const note = ".r2-explorer/notes/meeting.md";
+		await bucket.put(note, "# meeting");
+
+		const response = await app.fetch(
+			createTestRequest(objectUrl(note)),
+			env,
+			createExecutionContext(),
+		);
+		expect(response.status).toBe(200);
+		expect(await response.text()).toBe("# meeting");
+	});
+
+	it("cannot be copied or moved somewhere the API will serve", async () => {
+		await bucket.put(SETTINGS, '{"hash":"secret"}');
+
+		for (const [path, body] of [
+			[
+				`/api/buckets/${BUCKET}/copy`,
+				{ sourceKey: btoa(SETTINGS), destinationKey: btoa("stolen.json") },
+			],
+			[
+				`/api/buckets/${BUCKET}/move`,
+				{ oldKey: btoa(SETTINGS), newKey: btoa("stolen.json") },
+			],
+		] as const) {
+			const response = await app.fetch(
+				createTestRequest(path, "POST", body, {
+					"Content-Type": "application/json",
+				}),
+				env,
+				createExecutionContext(),
+			);
+			expect(response.status, path).toBe(400);
+			await response.text();
+		}
+
+		expect(await bucket.head("stolen.json")).toBeNull();
+	});
+});

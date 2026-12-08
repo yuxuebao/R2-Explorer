@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { getR2Bucket } from "../../foundation/buckets";
 import { decodeKeyLenient } from "../../foundation/encoding";
+import { isApiReachableKey } from "../../foundation/shares";
 import type { AppContext } from "../../types";
 
 type ParsedRange =
@@ -132,6 +133,14 @@ export class GetObject extends OpenAPIRoute {
 		}
 
 		const filePath = decodeKeyLenient(data.params.key);
+
+		// Share metadata and the public space's settings carry password and
+		// upload-key hashes. They back the app, they are not part of the file
+		// browser, and an answer that distinguishes "hidden" from "absent"
+		// would confirm they are there.
+		if (!isApiReachableKey(filePath)) {
+			throw new HTTPException(404, { message: "Object Not Found" });
+		}
 
 		const rangeHeader = c.req.header("range");
 

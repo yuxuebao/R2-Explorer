@@ -1485,5 +1485,73 @@ describe("Public space", () => {
 				expect(await response.text()).toMatch(/cannot be verified/i);
 			});
 		});
+
+		describe("copy to private", () => {
+			it("does not carry an inline type over from the space", async () => {
+				const app = adminApp();
+				const publicBucket = env[PUBLIC_BINDING] as R2Bucket;
+				const privateBucket = env[PRIVATE_BINDING] as R2Bucket;
+				// The private bucket is served on the dashboard's own origin, so
+				// an `.html` copied out of the space must not render there.
+				await publicBucket.put("share/page.html", "<script>alert(1)</script>", {
+					httpMetadata: { contentType: "text/html" },
+				});
+
+				const response = await call(
+					app,
+					"/api/public/copy-to-private",
+					"POST",
+					{ keys: ["page.html"], destinationBucket: PRIVATE_BINDING },
+					{ "Content-Type": "application/json" },
+				);
+				expect(response.status).toBe(200);
+				await response.text();
+
+				const copied = await privateBucket.head("page.html");
+				expect(copied?.httpMetadata?.contentType).toBe(
+					"application/octet-stream",
+				);
+			});
+
+			it("does not echo the storage error to the caller", async () => {
+				const app = adminApp();
+				const publicBucket = env[PUBLIC_BINDING] as R2Bucket;
+				await publicBucket.put("share/broken.txt", "x");
+
+				const proxy = new Proxy(env[PRIVATE_BINDING] as R2Bucket, {
+					get(target, prop) {
+						if (prop === "put") {
+							return async () => {
+								throw new Error("R2 internal detail: bucket exploded");
+							};
+						}
+						const value = Reflect.get(target, prop, target);
+						return typeof value === "function" ? value.bind(target) : value;
+					},
+				});
+				const proxiedEnv = {
+					...env,
+					[PRIVATE_BINDING]: proxy,
+				} as typeof env;
+
+				const response = await app.fetch(
+					createTestRequest(
+						"/api/public/copy-to-private",
+						"POST",
+						{ keys: ["broken.txt"], destinationBucket: PRIVATE_BINDING },
+						{ "Content-Type": "application/json" },
+					),
+					proxiedEnv,
+					createExecutionContext(),
+				);
+
+				const body = (await response.json()) as {
+					failed: Array<{ key: string; message: string }>;
+				};
+				expect(body.failed).toHaveLength(1);
+				expect(body.failed[0].message).toBe("Copy failed");
+				expect(JSON.stringify(body)).not.toMatch(/bucket exploded/i);
+			});
+		});
 	});
 });

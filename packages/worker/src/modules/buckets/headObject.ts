@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { getR2Bucket } from "../../foundation/buckets";
 import { decodeKeyLenient } from "../../foundation/encoding";
+import { isApiReachableKey } from "../../foundation/shares";
 import type { AppContext } from "../../types";
 
 export class HeadObject extends OpenAPIRoute {
@@ -31,6 +32,12 @@ export class HeadObject extends OpenAPIRoute {
 		}
 
 		const filePath = decodeKeyLenient(data.params.key);
+
+		// Same rule as the read: bookkeeping objects are not part of the file
+		// browser, and a 404 keeps their existence out of the answer.
+		if (!isApiReachableKey(filePath)) {
+			throw new HTTPException(404, { message: "Object Not Found" });
+		}
 
 		const objectMeta = await bucket.head(filePath);
 

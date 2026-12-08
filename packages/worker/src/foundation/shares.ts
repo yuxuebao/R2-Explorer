@@ -38,6 +38,35 @@ export function isInternalKey(key: string): boolean {
 }
 
 /**
+ * Internal prefixes the dashboard reads through the authenticated API.
+ *
+ * The Notes and Email apps address their content by key, so those two trees
+ * have to stay reachable. Everything else under `.r2-explorer/` is the
+ * application's own bookkeeping — the public space's upload-key hash, share
+ * password hashes — and an administrator has no reason to download it, let
+ * alone publish it.
+ */
+const DASHBOARD_INTERNAL_PREFIXES = [
+	".r2-explorer/notes/",
+	".r2-explorer/emails/",
+];
+
+export function isDashboardReadableInternalKey(key: string): boolean {
+	return DASHBOARD_INTERNAL_PREFIXES.some((prefix) => key.startsWith(prefix));
+}
+
+/**
+ * Whether a key may be read, listed, copied or moved through the API.
+ *
+ * The caller answers 404 rather than 403: a refusal that distinguishes
+ * "exists but hidden" from "absent" still confirms the bookkeeping object is
+ * there.
+ */
+export function isApiReachableKey(key: string): boolean {
+	return !isInternalKey(key) || isDashboardReadableInternalKey(key);
+}
+
+/**
  * The listable view of a share.
  *
  * Listing shares used to read every metadata object one by one, which burns one

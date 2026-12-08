@@ -15,6 +15,7 @@ import {
 	assertStorageQuota,
 	cachedStorageUsage,
 } from "../../foundation/quota";
+import { isApiReachableKey } from "../../foundation/shares";
 import type { AppContext } from "../../types";
 
 export class CopyObject extends OpenAPIRoute {
@@ -97,6 +98,15 @@ export class CopyObject extends OpenAPIRoute {
 		if (sourceIsPublic) assertKeyInsidePublicSpace(sourceKey, "sourceKey");
 		if (destinationIsPublic) {
 			assertKeyInsidePublicSpace(destinationKey, "destinationKey");
+		}
+
+		// Copying a bookkeeping object out would hand over a password hash;
+		// copying one in would let a caller plant share metadata. Neither is
+		// part of the file browser.
+		if (!isApiReachableKey(sourceKey) || !isApiReachableKey(destinationKey)) {
+			throw new HTTPException(400, {
+				message: "Internal objects cannot be copied",
+			});
 		}
 
 		const object = await sourceBucket.get(sourceKey);

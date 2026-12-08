@@ -15,6 +15,7 @@ import {
 	assertStorageQuota,
 	cachedStorageUsage,
 } from "../../foundation/quota";
+import { isApiReachableKey } from "../../foundation/shares";
 import type { AppContext } from "../../types";
 
 export class MoveObject extends OpenAPIRoute {
@@ -81,6 +82,14 @@ export class MoveObject extends OpenAPIRoute {
 
 		if (sourceIsPublic) assertKeyInsidePublicSpace(oldKey, "oldKey");
 		if (destinationIsPublic) assertKeyInsidePublicSpace(newKey, "newKey");
+
+		// A move must not be a way around the read rule: a password hash cannot
+		// be shuffled somewhere the API will serve it.
+		if (!isApiReachableKey(oldKey) || !isApiReachableKey(newKey)) {
+			throw new HTTPException(400, {
+				message: "Internal objects cannot be moved",
+			});
+		}
 
 		if (sameBucket && oldKey === newKey) {
 			// A same-key "move" used to end with delete(oldKey), which removed the

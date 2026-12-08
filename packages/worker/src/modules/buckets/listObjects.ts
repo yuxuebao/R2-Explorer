@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { getR2Bucket } from "../../foundation/buckets";
 import { decodeKey } from "../../foundation/encoding";
+import { isApiReachableKey } from "../../foundation/shares";
 import type { AppContext } from "../../types";
 
 export class ListObjects extends OpenAPIRoute {
@@ -41,7 +42,7 @@ export class ListObjects extends OpenAPIRoute {
 			});
 		}
 
-		return await bucket.list({
+		const listed = await bucket.list({
 			limit: data.query.limit,
 			prefix: data.query.prefix
 				? decodeKey(data.query.prefix, "prefix")
@@ -52,5 +53,13 @@ export class ListObjects extends OpenAPIRoute {
 			// @ts-ignore
 			include: data.query.include,
 		});
+
+		// The bookkeeping objects are not the user's files. Filtering the page
+		// rather than the prefix keeps the cursor valid; a page can simply come
+		// back shorter than the limit.
+		return {
+			...listed,
+			objects: listed.objects.filter((object) => isApiReachableKey(object.key)),
+		};
 	}
 }

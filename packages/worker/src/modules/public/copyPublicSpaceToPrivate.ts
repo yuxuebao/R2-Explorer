@@ -268,17 +268,28 @@ export class CopyPublicSpaceToPrivate extends OpenAPIRoute {
 				continue;
 			}
 
-			const contentType = contentTypeFor(item.relative);
+			// Only a type this list knows is carried over. Inheriting the
+			// source's own Content-Type would let an `.html` copied into the
+			// private bucket render as a page on the dashboard's origin, where
+			// it would run with the dashboard's privileges.
+			const contentType =
+				contentTypeFor(item.relative) ?? "application/octet-stream";
 			try {
 				await targetBucket.put(item.destinationKey, object.body, {
 					customMetadata: object.customMetadata,
-					httpMetadata: contentType ? { contentType } : object.httpMetadata,
+					httpMetadata: { contentType },
 				});
 			} catch (error) {
 				await object.body?.cancel().catch(() => {});
+				// R2's message names internal details; log it and tell the caller
+				// only that this file did not make it.
+				console.error(
+					`Copying ${item.sourceKey} to ${item.destinationKey} failed:`,
+					error,
+				);
 				failed.push({
 					key: item.relative,
-					message: error instanceof Error ? error.message : "Copy failed",
+					message: "Copy failed",
 				});
 				continue;
 			}
