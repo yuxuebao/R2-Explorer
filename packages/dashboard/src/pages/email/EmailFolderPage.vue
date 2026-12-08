@@ -332,7 +332,7 @@ export default defineComponent({
 });
 </script>
 
-<style>
+<style lang="scss">
 .email-read {
   background-color: #f3f7f9;
   color: grey;
@@ -414,8 +414,6 @@ export default defineComponent({
   display: flex;
   width: 100%;
   justify-content: center;
-
-//width: 100%; //display: block;
 
   &:hover {
     box-shadow: 0 2px 2px -2px gray;

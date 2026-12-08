@@ -368,10 +368,4 @@ code {
   background-color: #e9e9e9;
   padding: 0.25em;
 }
-
-.ellipsis {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 </style>

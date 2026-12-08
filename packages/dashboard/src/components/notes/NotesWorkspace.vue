@@ -538,12 +538,6 @@ export default defineComponent({
   max-width: 100%;
 }
 
-.ellipsis {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* Mobile: master-detail — full-width list, editor takes over when a note is open */
 @media (max-width: 599px) {
   .notes-list {

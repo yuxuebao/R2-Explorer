@@ -1036,10 +1036,4 @@ export default defineComponent({
   font-family: monospace;
   min-height: 60vh;
 }
-
-.ellipsis {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 </style>
