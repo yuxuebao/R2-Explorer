@@ -124,6 +124,44 @@ export function requirePublicBucket(c: AppContext): R2Bucket {
 	return bucket;
 }
 
+/**
+ * The gate on the mutating management endpoints under `/api/public/*`.
+ *
+ * With dashboard credentials configured, the `/api/*` middleware has already
+ * rejected anonymous callers, so this changes nothing. Without them the
+ * instance is open by design — but open must not mean that managing the space
+ * is weaker than writing to it. Changing the upload key, emptying the space or
+ * copying it into the private bucket used to cost nothing, while uploading one
+ * file cost the key; that asymmetry is what let an anonymous caller lock the
+ * owner out of their own space.
+ *
+ * The key is required only once a custom one exists. While the shipped default
+ * is in force there is no secret to protect, and demanding the documented
+ * default would break the dashboard without changing who can do this.
+ *
+ * Reads stay open: the settings page needs them to render at all.
+ */
+export async function requirePublicManager(
+	c: AppContext,
+	next: () => Promise<void>,
+) {
+	const config = c.get("config");
+	if (config.basicAuth || config.cfAccessTeamName) return next();
+	if (c.req.method === "GET" || c.req.method === "HEAD") return next();
+
+	const settings = await getPublicSettings(c);
+	if (!settings.passwordHash) return next();
+
+	const provided = c.req.header(PUBLIC_PASSWORD_HEADER) ?? "";
+	if (!(await verifyPublicPassword(provided, settings))) {
+		throw new HTTPException(401, {
+			message: `Managing this public space requires its upload key (${PUBLIC_PASSWORD_HEADER})`,
+		});
+	}
+
+	return next();
+}
+
 function clamp(value: unknown, min: number, max: number, fallback: number) {
 	if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
 	return Math.min(max, Math.max(min, Math.floor(value)));

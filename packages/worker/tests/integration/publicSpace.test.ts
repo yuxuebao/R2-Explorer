@@ -738,7 +738,11 @@ describe("Public space", () => {
 			expect(saved.status).toBe(200);
 			await saved.text();
 
-			const cleared = await call(app, "/api/public/clear", "POST");
+			// With a custom key in force, managing the space costs the key —
+			// the same gate an upload pays.
+			const cleared = await call(app, "/api/public/clear", "POST", undefined, {
+				"X-Upload-Key": "s3cret",
+			});
 			const body = (await cleared.json()) as {
 				deleted: number;
 				bytes: number;
@@ -1310,6 +1314,110 @@ describe("Public space", () => {
 					{ "Content-Type": "application/json" },
 				);
 				expect(response.status).toBe(400);
+				await response.text();
+			});
+		});
+
+		describe("management gate", () => {
+			const CUSTOM_KEY = { "X-Upload-Key": "custom-key" };
+
+			async function setCustomKey(app: ReturnType<typeof createTestApp>) {
+				const response = await call(
+					app,
+					"/api/public/settings",
+					"POST",
+					{ password: "custom-key" },
+					{ "Content-Type": "application/json" },
+				);
+				expect(response.status).toBe(200);
+				await response.text();
+			}
+
+			it("asks for the upload key once the space has a custom one", async () => {
+				const app = adminApp();
+				await upload(app, "/pub/kept.txt", "kept");
+				await setCustomKey(app);
+
+				// Managing the space must not cost less than writing to it: an
+				// anonymous caller who could clear it would also be able to lock
+				// the owner out by setting a key nobody else knows.
+				const blocked = await call(app, "/api/public/clear", "POST");
+				expect(blocked.status).toBe(401);
+				await blocked.text();
+
+				const allowed = await call(
+					app,
+					"/api/public/clear",
+					"POST",
+					undefined,
+					CUSTOM_KEY,
+				);
+				expect(allowed.status).toBe(200);
+				await allowed.text();
+
+				const gone = await call(app, "/pub/kept.txt");
+				expect(gone.status).toBe(404);
+				await gone.text();
+			});
+
+			it("asks for the key when the settings themselves change", async () => {
+				const app = adminApp();
+				await setCustomKey(app);
+
+				const blocked = await call(
+					app,
+					"/api/public/settings",
+					"POST",
+					{ maxBytes: 2 * 1024 * 1024 },
+					{ "Content-Type": "application/json" },
+				);
+				expect(blocked.status).toBe(401);
+				await blocked.text();
+
+				const allowed = await call(
+					app,
+					"/api/public/settings",
+					"POST",
+					{ maxBytes: 2 * 1024 * 1024 },
+					{ "Content-Type": "application/json", ...CUSTOM_KEY },
+				);
+				expect(allowed.status).toBe(200);
+				await allowed.text();
+			});
+
+			it("keeps reading the settings open", async () => {
+				const app = adminApp();
+				await setCustomKey(app);
+
+				// The settings page has to render before anyone types a key.
+				const response = await call(app, "/api/public/settings");
+				expect(response.status).toBe(200);
+				await response.text();
+			});
+
+			it("does not ask for the key when dashboard credentials gate the API", async () => {
+				const app = adminApp({
+					basicAuth: { username: "admin", password: "pass" },
+				});
+				await call(
+					app,
+					"/api/public/settings",
+					"POST",
+					{ password: "custom-key" },
+					{
+						"Content-Type": "application/json",
+						Authorization: `Basic ${base64("admin:pass")}`,
+					},
+				);
+
+				const response = await call(
+					app,
+					"/api/public/clear",
+					"POST",
+					undefined,
+					{ Authorization: `Basic ${base64("admin:pass")}` },
+				);
+				expect(response.status).toBe(200);
 				await response.text();
 			});
 		});

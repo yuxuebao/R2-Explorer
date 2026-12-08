@@ -74,6 +74,7 @@
 
 <script>
 import { apiHandler, bytesToSize } from "src/appUtils";
+import { rememberPublicKey } from "src/publicUtils";
 import { useMainStore } from "stores/main-store";
 import { defineComponent } from "vue";
 
@@ -154,6 +155,10 @@ export default defineComponent({
 				};
 				if (this.form.password) payload.password = this.form.password;
 				await apiHandler.savePublicSpaceSettings(payload);
+				// The key just set is the one the management calls will ask for
+				// from now on, so keep it: otherwise the next save would fail on
+				// the very space this page just configured.
+				if (this.form.password) rememberPublicKey(this.form.password);
 				this.$q.notify({ type: "positive", message: "Settings saved" });
 				await this.load();
 			} catch (error) {
@@ -165,6 +170,9 @@ export default defineComponent({
 		async resetKey() {
 			try {
 				await apiHandler.savePublicSpaceSettings({ password: "" });
+				// Back to the shipped default, which is not a secret worth
+				// keeping.
+				rememberPublicKey("");
 				this.$q.notify({ type: "positive", message: "Default key restored" });
 				await this.load();
 			} catch (error) {

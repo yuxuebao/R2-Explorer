@@ -317,6 +317,15 @@ into a browser textarea costs more than it is worth.
 
 ## Managing it from the dashboard
 
+Once the space has a custom upload key, the endpoints that change it — the
+settings write, the clear and the copy-into-private — ask for that key in
+`X-Upload-Key`, exactly as an anonymous upload does. Managing the space must not
+be cheaper than writing to it, or anyone could reset the key and lock the owner
+out. Reading the settings stays open so the page can render, and a deployment
+that configures `basicAuth` or Cloudflare Access does not need the key at all:
+the `/api/*` middleware already answers for it. While the shipped default key is
+in force there is no secret to protect, so nothing is asked.
+
 The public bucket is no longer listed as a regular bucket: it is a separate
 view, and its settings object sits beside the files it governs. The dashboard
 shows a **Public** button in the sidebar (it opens `/public`) and a **Settings**

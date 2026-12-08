@@ -1,7 +1,14 @@
 import { api } from "boot/axios";
+import { storedPublicKey } from "src/publicUtils";
 import { useMainStore } from "stores/main-store";
 
 export const ROOT_FOLDER = "IA=="; // IA== is a space
+
+/** Request config for the endpoints that need the space's upload key. */
+function publicManagerConfig() {
+	const key = storedPublicKey();
+	return key ? { headers: { "X-Upload-Key": key } } : {};
+}
 
 /** Application-side upload ceiling, matched by the worker's storage budget. */
 export const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024;
@@ -285,14 +292,17 @@ export const apiHandler = {
 	publicSpaceSettings: () => {
 		return api.get("/public/settings");
 	},
+	// The worker asks for the upload key on the mutating management calls once
+	// the space has a custom one: managing the space must not be cheaper than
+	// uploading to it. Reading the settings stays open.
 	savePublicSpaceSettings: (settings) => {
-		return api.post("/public/settings", settings);
+		return api.post("/public/settings", settings, publicManagerConfig());
 	},
 	clearPublicSpace: () => {
-		return api.post("/public/clear");
+		return api.post("/public/clear", undefined, publicManagerConfig());
 	},
 	copyPublicSpaceToPrivate: (options) => {
-		return api.post("/public/copy-to-private", options);
+		return api.post("/public/copy-to-private", options, publicManagerConfig());
 	},
 	copyObject: (bucket, sourceKey, destinationKey, destinationBucket) => {
 		const body = {

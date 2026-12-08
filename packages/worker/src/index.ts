@@ -10,6 +10,7 @@ import { cors } from "hono/cors";
 import { z } from "zod";
 import { readOnlyMiddleware } from "./foundation/middlewares/readonly";
 import { timingSafeEqual } from "./foundation/passwords";
+import { requirePublicManager } from "./foundation/publicSpace";
 import { requestRateLimit } from "./foundation/requestLimit";
 import { settings } from "./foundation/settings";
 import { CopyFolder } from "./modules/buckets/copyFolder";
@@ -221,6 +222,11 @@ export function R2Explorer(config?: R2ExplorerConfig) {
 	openapi.post("/api/buckets/:bucket/:key", PutMetadata);
 
 	openapi.post("/api/emails/send", SendEmail);
+
+	// Managing the space is held to the same gate as writing to it: once a
+	// custom upload key exists, these endpoints need it (or dashboard
+	// credentials). Reads stay open so the settings page can render.
+	app.use("/api/public/*", requirePublicManager);
 
 	openapi.get("/api/public/settings", GetPublicSpaceSettings);
 	openapi.post("/api/public/settings", UpdatePublicSpaceSettings);
