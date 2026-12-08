@@ -42,9 +42,13 @@ export const MAX_API_REQUESTS_PER_WINDOW = 1000;
 export const MAX_SHARE_REQUESTS_PER_WINDOW = 300;
 export const MAX_PUBLIC_REQUESTS_PER_DAY = DEFAULT_PUBLIC_REQUEST_LIMIT;
 /**
- * Writes (upload, delete, listing) cost a Class A operation, whose allowance is
- * ten times smaller than the read allowance, so they get their own counter.
- * Listing is included because it is a Class A operation too.
+ * Writes (upload, delete, move, folder changes) cost a Class A operation, whose
+ * allowance is ten times smaller than the read allowance, so they get their own
+ * counter. Listing is a Class A operation too, but it is not counted here: a
+ * directory view is one listing per level, so charging it made browsing cost
+ * the same allowance as uploading and a reader could exhaust the day without
+ * changing anything. Listings are bounded by the request cap instead, which
+ * every `/pub` request pays.
  */
 export const MAX_PUBLIC_WRITES_PER_DAY = DEFAULT_PUBLIC_WRITE_LIMIT;
 
@@ -91,6 +95,15 @@ function groupFor(path: string): PathGroup | undefined {
 }
 
 export async function requestRateLimit(c: AppContext, next: Next) {
+	// `/pub` matches both `/pub` and `/pub/*`, so this middleware runs twice for
+	// the bare listing path. Each pass would take a token and halve the
+	// configured allowance, so the second one only continues the chain.
+	if (c.get("requestRateLimited")) {
+		await next();
+		return;
+	}
+	c.set("requestRateLimited", true);
+
 	const group = groupFor(c.req.path);
 	if (!group) {
 		await next();

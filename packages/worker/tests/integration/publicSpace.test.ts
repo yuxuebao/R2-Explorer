@@ -365,13 +365,42 @@ describe("Public space", () => {
 			expect(body.prefixes).toEqual([]);
 		});
 
-		it("counts against the daily write allowance", async () => {
+		it("does not spend the daily write allowance", async () => {
 			const app = publicApp({
 				publicSpace: { bucket: BINDING, writeLimitPerDay: 1 },
 			});
 
+			// The one write the space allows goes to an upload.
+			const uploaded = await upload(app, "/pub/only.txt", "only");
+			expect(uploaded.status).toBe(200);
+			await uploaded.text();
+
+			// Browsing is not a change, so it must still work with the write
+			// counter empty — it used to answer 429 here and leave a reader
+			// unable to look at a space they had just written to.
 			const first = await call(app, "/pub?prefix=");
 			expect(first.status).toBe(200);
+			await first.text();
+
+			const second = await call(app, "/pub?prefix=");
+			expect(second.status).toBe(200);
+			await second.text();
+
+			// A further upload is still refused: the write counter is the one
+			// that ran out, and browsing did not refund it.
+			const refused = await upload(app, "/pub/second.txt", "second");
+			expect(refused.status).toBe(429);
+			await refused.text();
+		});
+
+		it("counts against the daily request allowance", async () => {
+			const app = publicApp({
+				publicSpace: { bucket: BINDING, requestLimitPerDay: 1 },
+			});
+
+			const first = await call(app, "/pub?prefix=");
+			expect(first.status).toBe(200);
+			await first.text();
 
 			const second = await call(app, "/pub?prefix=");
 			expect(second.status).toBe(429);
@@ -526,7 +555,7 @@ describe("Public space", () => {
 			expect(body.settings).toMatchObject({
 				maxBytes: 1024 * 1024 * 1024,
 				writeLimitPerDay: 200,
-				requestLimitPerDay: 200,
+				requestLimitPerDay: 600,
 				uploadBytesPerDay: 200 * 1024 * 1024,
 				hasCustomPassword: false,
 			});

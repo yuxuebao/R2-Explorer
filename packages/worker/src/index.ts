@@ -101,8 +101,10 @@ export function R2Explorer(config?: R2ExplorerConfig) {
 	// quota, PBKDF2 CPU, or object operations.
 	app.use("/api/*", requestRateLimit);
 	app.use("/share/*", requestRateLimit);
-	// `/pub` without a slash is the listing endpoint, and Hono's `/*` pattern
-	// does not cover the bare path.
+	// `/pub` without a slash is the listing endpoint. It is registered on its
+	// own as well as through `/*`: both patterns match it, so the middleware
+	// marks the request and the second pass is a no-op rather than a second
+	// token.
 	app.use("/pub", requestRateLimit);
 	app.use("/pub/*", requestRateLimit);
 	app.use("/public/*", requestRateLimit);

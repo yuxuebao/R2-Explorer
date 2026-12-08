@@ -70,5 +70,13 @@ export type AppVariables = {
 	authentication_username?: string;
 	/** Set by the probe in index.ts when `/public/session` carried a valid assertion. */
 	public_session_admin?: boolean;
+	/**
+	 * Marks a request that has already passed the rate limiter.
+	 *
+	 * `/pub` is registered twice — once for the bare listing path, once for
+	 * `/pub/*` — and Hono matches both for `/pub`, so the middleware runs twice
+	 * per request. Counting twice halves the configured allowance.
+	 */
+	requestRateLimited?: boolean;
 } & CloudflareAccessVariables;
 export type AppContext = Context<{ Bindings: AppEnv; Variables: AppVariables }>;

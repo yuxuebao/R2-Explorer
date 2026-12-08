@@ -48,7 +48,15 @@ export const MIN_PUBLIC_MAX_BYTES = 1024 * 1024;
 export const MAX_PUBLIC_MAX_BYTES = 1024 * 1024 * 1024;
 
 export const DEFAULT_PUBLIC_WRITE_LIMIT = 200;
-export const DEFAULT_PUBLIC_REQUEST_LIMIT = 200;
+/**
+ * 600 rather than 200: this counter covers every `/pub` request, and one
+ * directory view is two or three of them (config, session, listing) before a
+ * single file is opened. Browsing no longer spends the write counter, so this
+ * is the only ceiling a reader meets — 200 left a visitor who scrolled through
+ * a few folders with nothing, while 600 still leaves 167 addresses to exhaust
+ * the 100,000 daily Worker requests.
+ */
+export const DEFAULT_PUBLIC_REQUEST_LIMIT = 600;
 export const DEFAULT_PUBLIC_UPLOAD_BYTES = 200 * 1024 * 1024;
 
 export const MAX_PUBLIC_KEY_LENGTH = 512;

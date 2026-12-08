@@ -4,19 +4,20 @@ import {
 	normalizePublicKey,
 	publicBucketBinding,
 	requirePublicBucket,
-	tooManyWrites,
 } from "../../foundation/publicSpace";
 import { cachedStorageUsage } from "../../foundation/quota";
-import { assertPublicWriteAllowed } from "../../foundation/requestLimit";
 import type { AppContext } from "../../types";
 
 /**
  * List the public space.
  *
- * Listing is a Class A operation, the smallest of the R2 allowances, so it is
- * charged against the same daily write counter as uploads and deletes. That is
- * why the endpoint can be public at all: repeatedly walking the space costs the
- * visitor their own allowance.
+ * Listing is a Class A operation, but it is not charged against the daily write
+ * counter. It used to be, on the theory that walking the space should cost the
+ * visitor their own allowance — the problem was that browsing a directory tree
+ * is one listing per level, so a visitor reading the space spent the same
+ * budget an uploader did and hit the ceiling without changing anything. Browsing
+ * is now bounded by the request cap alone, which every `/pub` request already
+ * pays; the write counter is left for operations that change the space.
  *
  * Only `key`, `size` and `uploaded` are returned. Object metadata is where an
  * uploader would leave traces, and the space is anonymous by design — nothing
@@ -29,14 +30,6 @@ export async function listPublicObjects(c: AppContext) {
 	const bucket = requirePublicBucket(c);
 	const binding = publicBucketBinding(c.get("config"));
 	const settings = await getPublicSettings(c);
-
-	const blocked = assertPublicWriteAllowed(c, settings.writeLimitPerDay);
-	if (blocked) {
-		throw tooManyWrites(
-			blocked.retryAfter,
-			"Daily listing allowance exceeded for this address",
-		);
-	}
 
 	const rawPrefix = c.req.query("prefix");
 	let prefix = "";

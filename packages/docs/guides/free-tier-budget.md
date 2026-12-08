@@ -28,6 +28,8 @@ Three details matter when sizing a budget:
 | Total storage per bucket | 8 GB | Every write path; account-wide total needs dashboard alerts |
 | API requests | 1000 per client IP per hour | Worker middleware, before authentication |
 | Requests to `/share/*` | 300 per client IP per hour | Worker middleware, before authentication |
+| Requests to the public space | 600 per client IP per day | Worker middleware; covers `/pub`, `/pub/*` and `/public/*` |
+| Writes to the public space | 200 per client IP per day | Upload, delete, move and folder changes; listing is not counted |
 | Requests per share link | 30 per minute | Worker middleware, before the share metadata lookup |
 | Unknown share ids | 100 per client IP per 10 minutes | Worker middleware, before any bucket read |
 | Failed share passwords | 10 per share per 10 minutes | In-memory counter; no R2 reads or writes |
@@ -41,6 +43,8 @@ a full day from one address is 7,200 downloads and 7,200 counter writes — abou
 bulk work legitimately comes from one address: an upload, a listing and a
 rename from an office NAT add up quickly, while a single share download does
 not.
+
+The public space is capped per address in three separate counters: 600 requests per day across every `/pub` and `/public` call, 200 writes per day across uploads, deletes, moves and folder changes, and a daily upload-byte allowance. Browsing is deliberately not a write. One directory view is one listing per level, and charging listings against the write counter meant a visitor reading a few folders spent the same allowance as an uploader and was refused with `429` without having changed anything. Listings still cost a Class A operation, so they are bounded by the request counter instead — which every `/pub` request pays once. That is also why the request cap is 600 rather than 200: it is the only ceiling a reader meets, and one directory view is already two or three requests before a file is opened.
 
 The 1 GB file limit is an **application policy**, not an R2 platform limit — R2 accepts objects up to 5 TiB. It exists so one upload cannot consume a large part of the account-wide storage allowance. The same ceiling applies to editing an object's metadata, which R2 implements as a full read and rewrite: one Class B read plus one Class A write, with the transfer staying inside Cloudflare and costing no egress. A separate, lower metadata limit would leave a large file whose `Content-Type` is wrong with no remedy but re-uploading it.
 

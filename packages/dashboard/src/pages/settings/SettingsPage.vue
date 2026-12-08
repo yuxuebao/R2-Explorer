@@ -84,7 +84,7 @@ export default defineComponent({
 		form: {
 			maxBytesMb: 1024,
 			writeLimitPerDay: 200,
-			requestLimitPerDay: 200,
+			requestLimitPerDay: 600,
 			uploadBytesPerDayMb: 200,
 			password: "",
 		},
