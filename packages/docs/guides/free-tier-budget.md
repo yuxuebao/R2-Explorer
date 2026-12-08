@@ -76,31 +76,62 @@ Also watch the **Workers requests** metric: the Free plan's 100,000 requests/day
 
 The Worker caps are counted per isolate, so the effective limit grows with the
 number of isolates serving the instance, and nothing inside the Worker sees the
-aggregate across them. Cloudflare's edge is the only place that sees every
-request, and the Free plan includes one rate limiting rule with a 10-second
-counting period — enough for the one unauthenticated path.
+aggregate across them. A rate limiting rule closes that gap, because it runs
+before the Worker starts — but only on a zone you own.
+
+**A `workers.dev` deployment cannot have one.** Rate limiting rules attach to a
+zone, and `<worker>.<account>.workers.dev` sits on Cloudflare's zone, not yours.
+The Free plan has no account-level equivalent. Until the Worker answers on a
+custom domain added to your own Cloudflare account, there is no zone to attach a
+rule to and the instructions below do not apply — the Worker counters described
+above are the whole of the protection.
+
+With a custom domain in place, the Free plan still bounds what one rule can
+express: **one rule**, counting **by IP only**, a **10-second** counting period,
+a **10-second** mitigation timeout, and an expression that may use only the
+`Path` and `Verified Bot` fields.
+
+That single rule now has two unauthenticated paths to cover — `/share/*` and
+`/pub/*` — and they cannot both get their own bound:
 
 1. Open **Cloudflare dashboard → your zone → Security → WAF → Rate limiting rules**.
-2. Create a rule named `share flood`.
-3. **If incoming requests match**: Field `URI Path`, operator `wildcard`, value `/share/*`.
-4. **Rate**: 30 requests per 10 seconds, counting by `IP`.
-5. **Action**: `Block`, with a 60-second mitigation timeout.
-6. Deploy.
+2. Create one rule and match both paths in a single expression:
+   `(http.request.uri.path wildcard "/share/*") or (http.request.uri.path wildcard "/pub/*")`.
+3. **Rate**: 100 requests per 10 seconds, counting by `IP`.
+4. **Action**: `Block`, with the 10-second mitigation timeout the plan allows.
+5. Deploy.
 
-On a paid plan, add a second rule for the authenticated API — for example 100
-requests per 10 seconds per IP on `/api/*`.
+The two paths share one counter, so the threshold has to suit the noisier one. A
+directory view in the public space fires dozens of parallel `/pub/<path>`
+preview requests, which is why the value is 100 rather than the 30 a
+share-link-only rule would use. If share links matter more than the public
+space, scope the rule to `/share/*` alone and leave `/pub/*` to its Worker caps.
 
-Three details matter:
+Set `workers_dev = false` once the custom domain works. A zone rule does not
+cover the `workers.dev` hostname, so leaving it enabled keeps a route around the
+rule — at the cost of every existing bookmark.
 
-- The rule counts by IP only, and the Free plan allows exactly one rule, so
-  spend it on `/share/*`: `/api/*` already sits behind credentials.
+Four details matter:
+
+- **Counters are per data centre, not global.** The edge does not see a
+  worldwide total either: each location counts on its own and updates lag by a
+  few seconds. Treat the rule as a burst damper, not a quota. It cannot express
+  "N requests per day", which is what the Worker counters are for.
 - A blocked request never reaches the Worker, so it does not consume the
-  100,000 daily request allowance either. The rule is a superset of the Worker
-  cap, not a replacement: the Worker refuses before any R2 work, the edge
-  refuses before the Worker runs.
+  100,000 daily request allowance either. That is the one thing a rule buys over
+  a counter inside the Worker, and the reason it is worth a domain.
+- The Workers [Rate Limiting binding](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
+  is the alternative without a domain: a `[[ratelimits]]` entry in
+  `wrangler.toml` and a `limit({ key })` call in the Worker. It is also counted
+  per location and takes a 10- or 60-second period, and the request has already
+  spent a daily request by the time it runs — so it damps bursts without
+  protecting the request allowance.
 - Enable **Security → Bots → Bot Fight Mode** when `/share/*` is public. It is
   free and makes scripted rotation between addresses more expensive, which is
   the one pattern a per-IP limit cannot stop on its own.
+
+On a paid plan the same page allows more rules, longer periods and richer
+counting, which is where a separate `/api/*` rule becomes worthwhile.
 
 If CORS is enabled, restrict it to your own origin. `cors: true` uses `*`, which
 does not leak Basic Auth credentials by itself but gives up the browser's

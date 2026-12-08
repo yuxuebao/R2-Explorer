@@ -160,7 +160,8 @@ consequences follow, and both are worth knowing when you publish a link:
 - **The counts are per isolate.** With several isolates serving the instance,
   the effective limit is the per-isolate limit times the isolate count. Add a
   Cloudflare WAF rate limiting rule for an authoritative edge-side cap; see
-  [Free-tier usage budget](./free-tier-budget.md#edge-rate-limiting-waf).
+  [Free-tier usage budget](./free-tier-budget.md#edge-rate-limiting-waf). That
+  rule needs a custom domain — `workers.dev` has no zone to attach it to.
 - **A hammered link is unavailable to everyone for up to a minute.** The
   per-share cap is deliberately not per client: a hotlinked URL is fetched from
   many addresses at once, so a per-client cap would never see the aggregate.
@@ -183,7 +184,8 @@ small:
 - Keep `maxDownloads` low for links posted in public places.
 - Publish through a medium that does not auto-embed URLs.
 - Prefer password-protected links when the audience is known.
-- Put the WAF rule from the budget guide in front of `/share/*`.
+- Put the WAF rule from the budget guide in front of `/share/*`, if the
+  deployment answers on a custom domain.
 
 ### Internal objects are not shareable
 

@@ -248,7 +248,9 @@ The per-address counters live in the Worker isolate's memory, so several
 isolates serve the same address independently and the effective ceiling is the
 configured value times the isolate count. A [Cloudflare WAF rate
 limit](./free-tier-budget.md#edge-rate-limiting-waf) in front of the Worker is
-the cross-isolate control; this layer keeps ordinary abuse cheap to reject.
+the cross-isolate control, but it needs a zone of your own: a `workers.dev`
+deployment has none to attach it to. This layer keeps ordinary abuse cheap to
+reject either way.
 
 ### The size limit is soft
 
