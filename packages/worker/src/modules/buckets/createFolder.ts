@@ -1,7 +1,6 @@
 import { OpenAPIRoute } from "chanfana";
-import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { getR2Bucket } from "../../foundation/buckets";
+import { requireBucket } from "../../foundation/buckets";
 import { decodeKey } from "../../foundation/encoding";
 import {
 	assertKeyInsidePublicSpace,
@@ -34,13 +33,7 @@ export class CreateFolder extends OpenAPIRoute {
 		const data = await this.getValidatedData<typeof this.schema>();
 
 		const bucketName = data.params.bucket;
-		const bucket = getR2Bucket(c.env, bucketName);
-
-		if (!bucket) {
-			throw new HTTPException(500, {
-				message: `Bucket binding not found: ${bucketName}`,
-			});
-		}
+		const bucket = requireBucket(c, bucketName);
 		const key = decodeKey(data.body.key);
 
 		// R2 doesn't have real folders. Create a zero-byte object with a trailing slash.

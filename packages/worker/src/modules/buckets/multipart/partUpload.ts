@@ -1,7 +1,7 @@
 import { OpenAPIRoute } from "chanfana";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { getR2Bucket } from "../../../foundation/buckets";
+import { requireBucket } from "../../../foundation/buckets";
 import { decodeKey } from "../../../foundation/encoding";
 import {
 	assertKeyInsidePublicSpace,
@@ -61,14 +61,7 @@ export class PartUpload extends OpenAPIRoute {
 	async handle(c: AppContext) {
 		const data = await this.getValidatedData<typeof this.schema>();
 
-		const bucket = getR2Bucket(c.env, data.params.bucket);
-
-		if (!bucket) {
-			return Response.json(
-				{ error: `Bucket binding not found: ${data.params.bucket}` },
-				{ status: 500 },
-			);
-		}
+		const bucket = requireBucket(c, data.params.bucket);
 
 		const key = decodeKey(data.query.key);
 		// Parts inherit the destination's ledger: `share/` for the public

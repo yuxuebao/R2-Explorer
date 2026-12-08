@@ -1,17 +1,17 @@
 import { OpenAPIRoute } from "chanfana";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { getR2Bucket } from "../../foundation/buckets";
+import { requireBucket } from "../../foundation/buckets";
 import { decodeJson, decodeKey } from "../../foundation/encoding";
 import {
+	chargeObjectWrite,
+	settleObjectWrite,
+} from "../../foundation/objectWrite";
+import {
 	assertKeyInsidePublicSpace,
+	getPublicSettings,
 	quotaPrefixFor,
 } from "../../foundation/publicSpace";
-import {
-	adjustStorageUsage,
-	assertStorageQuota,
-	cachedStorageUsage,
-} from "../../foundation/quota";
 import type { AppContext } from "../../types";
 
 export class PutObject extends OpenAPIRoute {
@@ -69,13 +69,7 @@ export class PutObject extends OpenAPIRoute {
 		const data = await this.getValidatedData<typeof this.schema>();
 
 		const bucketName = data.params.bucket;
-		const bucket = getR2Bucket(c.env, bucketName);
-
-		if (!bucket) {
-			throw new HTTPException(500, {
-				message: `Bucket binding not found: ${bucketName}`,
-			});
-		}
+		const bucket = requireBucket(c, bucketName);
 
 		const key = decodeKey(data.query.key);
 		// A write into the public binding belongs to the `share/` ledger, the
@@ -88,10 +82,20 @@ export class PutObject extends OpenAPIRoute {
 		// business replacing it.
 		if (quotaPrefix) assertKeyInsidePublicSpace(key, "key");
 
+		// An admin write into `share/` has to answer to the space's own budget,
+		// not just the bucket's. Charging only the bucket total let this route
+		// fill `share/` past the cap the anonymous path enforces, after which
+		// every visitor's upload answered 507 with nothing in the space's own
+		// settings to explain it. The per-object limit is left at the bucket's:
+		// an admin upload is a deliberate act, and the total is what the space
+		// can lose control of.
+		const publicSettings = quotaPrefix ? await getPublicSettings(c) : undefined;
+
 		// The body is streamed straight into R2, so its size is only known from
 		// the declared length. Rejecting a chunked or oversized request before
 		// the put keeps one upload from blowing the whole storage budget.
 		const declaredSize = Number(c.req.header("content-length"));
+		let previousSize: number;
 		try {
 			// Zero is a valid empty object (new files and notes start empty);
 			// only a missing or unparseable length leaves the size unchecked.
@@ -100,7 +104,13 @@ export class PutObject extends OpenAPIRoute {
 					message: "Content-Length is required for uploads",
 				});
 			}
-			await assertStorageQuota(bucket, bucketName, declaredSize);
+			previousSize = await chargeObjectWrite(bucket, key, {
+				binding: bucketName,
+				prefix: quotaPrefix,
+				declaredSize,
+				maxBytes: publicSettings?.maxBytes,
+				overQuotaStatus: publicSettings ? 507 : undefined,
+			});
 		} catch (error) {
 			await c.req.raw.body?.cancel().catch(() => {});
 			throw error;
@@ -116,23 +126,14 @@ export class PutObject extends OpenAPIRoute {
 			? decodeJson<R2HTTPMetadata>(data.query.httpMetadata, "httpMetadata")
 			: undefined;
 
-		// An overwrite replaces the previous object rather than adding to it, so
-		// the cached total moves by the difference. The head is only worth doing
-		// when this isolate holds a cached total to adjust; with no cache the
-		// next quota check lists the bucket anyway and starts from the truth.
-		const previous =
-			cachedStorageUsage(bucketName, quotaPrefix) === undefined
-				? undefined
-				: await bucket.head(key);
-
 		const result = await bucket.put(key, c.req.raw.body, {
 			customMetadata: customMetadata,
 			httpMetadata: httpMetadata,
 		});
-		adjustStorageUsage(
-			bucketName,
-			result.size - (previous?.size ?? 0),
-			quotaPrefix,
+		settleObjectWrite(
+			{ binding: bucketName, prefix: quotaPrefix },
+			previousSize,
+			result.size,
 		);
 		return result;
 	}

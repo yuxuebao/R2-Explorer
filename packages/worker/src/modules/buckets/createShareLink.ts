@@ -1,7 +1,7 @@
 import { OpenAPIRoute } from "chanfana";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { getR2Bucket } from "../../foundation/buckets";
+import { requireBucket } from "../../foundation/buckets";
 import { decodeKey } from "../../foundation/encoding";
 import { hashPassword } from "../../foundation/passwords";
 import { assertStorageQuota } from "../../foundation/quota";
@@ -80,13 +80,7 @@ export class CreateShareLink extends OpenAPIRoute {
 		const data = await this.getValidatedData<typeof this.schema>();
 
 		const bucketName = data.params.bucket;
-		const bucket = getR2Bucket(c.env, bucketName);
-
-		if (!bucket) {
-			throw new HTTPException(500, {
-				message: `Bucket binding not found: ${bucketName}`,
-			});
-		}
+		const bucket = requireBucket(c, bucketName);
 
 		const key = decodeKey(data.params.key);
 

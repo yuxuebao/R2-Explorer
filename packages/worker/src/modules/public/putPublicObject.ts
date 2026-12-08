@@ -1,6 +1,10 @@
 import { HTTPException } from "hono/http-exception";
 import { clientKey } from "../../foundation/clientKey";
 import {
+	chargeObjectWrite,
+	settleObjectWrite,
+} from "../../foundation/objectWrite";
+import {
 	MAX_PUBLIC_OBJECT_BYTES,
 	PUBLIC_PREFIX,
 	assertAllowedPublicExtension,
@@ -15,11 +19,6 @@ import {
 	requireUploadKey,
 	tooManyWrites,
 } from "../../foundation/publicSpace";
-import {
-	adjustStorageUsage,
-	assertStorageQuota,
-	cachedStorageUsage,
-} from "../../foundation/quota";
 import { assertPublicWriteAllowed } from "../../foundation/requestLimit";
 import type { AppContext } from "../../types";
 
@@ -98,26 +97,16 @@ export async function putPublicObject(c: AppContext) {
 
 		const key = publicObjectKey(relative);
 
-		// Only worth a Class B read when this isolate holds a cached total to
-		// adjust; without one the quota check lists the space anyway.
-		const previous =
-			cachedStorageUsage(binding, PUBLIC_PREFIX) === undefined
-				? undefined
-				: await bucket.head(key);
-
-		await assertStorageQuota(
-			bucket,
+		const previousSize = await chargeObjectWrite(bucket, key, {
 			binding,
-			Math.max(0, declaredSize - (previous?.size ?? 0)),
-			{
-				prefix: PUBLIC_PREFIX,
-				maxBytes: settings.maxBytes,
-				maxObjectBytes: MAX_PUBLIC_OBJECT_BYTES,
-				// 507 tells the visitor the space is full, which is something they
-				// can wait out; 413 would suggest their file is the problem.
-				overQuotaStatus: 507,
-			},
-		);
+			prefix: PUBLIC_PREFIX,
+			declaredSize,
+			maxBytes: settings.maxBytes,
+			maxObjectBytes: MAX_PUBLIC_OBJECT_BYTES,
+			// 507 tells the visitor the space is full, which is something they
+			// can wait out; 413 would suggest their file is the problem.
+			overQuotaStatus: 507,
+		});
 
 		// From here the body is handed to R2; a failure part-way through leaves
 		// the stream open, and only then is cancelling it the right cleanup.
@@ -129,10 +118,10 @@ export async function putPublicObject(c: AppContext) {
 			},
 		});
 
-		adjustStorageUsage(
-			binding,
-			result.size - (previous?.size ?? 0),
-			PUBLIC_PREFIX,
+		settleObjectWrite(
+			{ binding, prefix: PUBLIC_PREFIX },
+			previousSize,
+			result.size,
 		);
 		recordUploadBytes(clientKey(c), result.size);
 

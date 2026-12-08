@@ -1,7 +1,6 @@
 import { OpenAPIRoute } from "chanfana";
-import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { getR2Bucket } from "../../../foundation/buckets";
+import { requireBucket } from "../../../foundation/buckets";
 import { decodeJson, decodeKey } from "../../../foundation/encoding";
 import {
 	assertKeyInsidePublicSpace,
@@ -47,14 +46,7 @@ export class CreateUpload extends OpenAPIRoute {
 	async handle(c: AppContext) {
 		const data = await this.getValidatedData<typeof this.schema>();
 
-		const bucket = getR2Bucket(c.env, data.params.bucket);
-
-		if (!bucket) {
-			return Response.json(
-				{ error: `Bucket binding not found: ${data.params.bucket}` },
-				{ status: 500 },
-			);
-		}
+		const bucket = requireBucket(c, data.params.bucket);
 
 		const key = decodeKey(data.query.key);
 		// A multipart upload into the public binding belongs to `share/`.

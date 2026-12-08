@@ -976,6 +976,61 @@ describe("Public space", () => {
 			}
 		});
 
+		it("charges an admin upload against the space budget", async () => {
+			// The admin route writes into the same `share/` prefix the public
+			// path caps. Charging only the bucket total let it fill the space
+			// past its own limit, after which every visitor's upload answered
+			// 507 with nothing in the space's settings to explain it.
+			const app = adminApp({
+				publicSpace: { bucket: PUBLIC_BINDING, maxBytes: 1024 * 1024 },
+			});
+
+			const first = await call(
+				app,
+				`/api/buckets/${PUBLIC_BINDING}/upload?key=${encodeURIComponent(base64("share/one.txt"))}`,
+				"POST",
+				"x".repeat(700_000),
+				{ "Content-Length": "700000" },
+			);
+			expect(first.status).toBe(200);
+			await first.text();
+
+			const second = await call(
+				app,
+				`/api/buckets/${PUBLIC_BINDING}/upload?key=${encodeURIComponent(base64("share/two.txt"))}`,
+				"POST",
+				"y".repeat(700_000),
+				{ "Content-Length": "700000" },
+			);
+			expect(second.status).toBe(507);
+			await second.text();
+		});
+
+		it("charges an admin overwrite the difference, not the whole size", async () => {
+			// Replacing a file with one the same size adds no storage, so a
+			// nearly full space must still accept it. Charging the full size
+			// refused an in-place refresh on a bucket with no room for a second
+			// copy of a file it already holds.
+			const app = adminApp({
+				publicSpace: { bucket: PUBLIC_BINDING, maxBytes: 1024 * 1024 },
+			});
+			const path = `/api/buckets/${PUBLIC_BINDING}/upload?key=${encodeURIComponent(base64("share/same.txt"))}`;
+
+			const first = await call(app, path, "POST", "a".repeat(900_000), {
+				"Content-Length": "900000",
+			});
+			expect(first.status).toBe(200);
+			await first.text();
+
+			// 900 KB of the 1 MB space is taken; a second 900 KB object would not
+			// fit, but replacing the one that is there costs nothing.
+			const again = await call(app, path, "POST", "b".repeat(900_000), {
+				"Content-Length": "900000",
+			});
+			expect(again.status).toBe(200);
+			await again.text();
+		});
+
 		describe("cross-space move", () => {
 			it("moves a private file into the public space", async () => {
 				const app = adminApp();

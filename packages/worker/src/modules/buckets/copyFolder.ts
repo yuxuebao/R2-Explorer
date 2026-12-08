@@ -1,7 +1,7 @@
 import { OpenAPIRoute } from "chanfana";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { getR2Bucket } from "../../foundation/buckets";
+import { requireBucket } from "../../foundation/buckets";
 import { decodeKey } from "../../foundation/encoding";
 import { copyFolderObjects, folderPrefix } from "../../foundation/folderOps";
 import {
@@ -67,13 +67,7 @@ export class CopyFolder extends OpenAPIRoute {
 	async handle(c: AppContext) {
 		const data = await this.getValidatedData<typeof this.schema>();
 		const sourceName = data.params.bucket;
-		const sourceBucket = getR2Bucket(c.env, sourceName);
-
-		if (!sourceBucket) {
-			throw new HTTPException(500, {
-				message: `Bucket binding not found: ${sourceName}`,
-			});
-		}
+		const sourceBucket = requireBucket(c, sourceName);
 
 		const destinationName = data.body.destinationBucket;
 		if (destinationName === sourceName) {
@@ -83,12 +77,7 @@ export class CopyFolder extends OpenAPIRoute {
 			});
 		}
 
-		const destinationBucket = getR2Bucket(c.env, destinationName);
-		if (!destinationBucket) {
-			throw new HTTPException(500, {
-				message: `Bucket binding not found: ${destinationName}`,
-			});
-		}
+		const destinationBucket = requireBucket(c, destinationName);
 
 		const sourcePrefix = folderPrefix(decodeKey(data.body.key, "key"));
 		const destinationPrefix = folderPrefix(

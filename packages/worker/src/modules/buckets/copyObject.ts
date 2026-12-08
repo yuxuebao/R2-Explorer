@@ -1,7 +1,7 @@
 import { OpenAPIRoute } from "chanfana";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { getR2Bucket } from "../../foundation/buckets";
+import { requireBucket } from "../../foundation/buckets";
 import { decodeKey } from "../../foundation/encoding";
 import {
 	MAX_PUBLIC_OBJECT_BYTES,
@@ -61,25 +61,13 @@ export class CopyObject extends OpenAPIRoute {
 		// same-bucket copy. Naming a different destination is how a file goes
 		// into the public space and back.
 		const sourceName = data.body.sourceBucket ?? data.params.bucket;
-		const sourceBucket = getR2Bucket(c.env, sourceName);
-
-		if (!sourceBucket) {
-			throw new HTTPException(500, {
-				message: `Bucket binding not found: ${sourceName}`,
-			});
-		}
+		const sourceBucket = requireBucket(c, sourceName);
 
 		const destinationName = data.body.destinationBucket ?? sourceName;
 		const sameBucket = destinationName === sourceName;
 		const targetBucket = sameBucket
 			? sourceBucket
-			: getR2Bucket(c.env, destinationName);
-
-		if (!targetBucket) {
-			throw new HTTPException(500, {
-				message: `Bucket binding not found: ${destinationName}`,
-			});
-		}
+			: requireBucket(c, destinationName);
 
 		const sourceKey = decodeKey(data.body.sourceKey, "sourceKey");
 		const destinationKey = decodeKey(

@@ -1,7 +1,7 @@
 import { OpenAPIRoute } from "chanfana";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { getR2Bucket } from "../../foundation/buckets";
+import { requireBucket } from "../../foundation/buckets";
 import { decodeKey } from "../../foundation/encoding";
 import {
 	MAX_PUBLIC_OBJECT_BYTES,
@@ -50,13 +50,7 @@ export class MoveObject extends OpenAPIRoute {
 		const data = await this.getValidatedData<typeof this.schema>();
 
 		const bucketName = data.params.bucket;
-		const bucket = getR2Bucket(c.env, bucketName);
-
-		if (!bucket) {
-			throw new HTTPException(500, {
-				message: `Bucket binding not found: ${bucketName}`,
-			});
-		}
+		const bucket = requireBucket(c, bucketName);
 
 		const oldKey = decodeKey(data.body.oldKey, "oldKey");
 		const newKey = decodeKey(data.body.newKey, "newKey");
@@ -65,13 +59,7 @@ export class MoveObject extends OpenAPIRoute {
 		const sameBucket = destinationName === bucketName;
 		const targetBucket = sameBucket
 			? bucket
-			: getR2Bucket(c.env, destinationName);
-
-		if (!targetBucket) {
-			throw new HTTPException(500, {
-				message: `Bucket binding not found: ${destinationName}`,
-			});
-		}
+			: requireBucket(c, destinationName);
 
 		// The public space is a view over one prefix of its bucket. An
 		// administrator may move files in and out of it, but not over the

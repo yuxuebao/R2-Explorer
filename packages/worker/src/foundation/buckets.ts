@@ -16,7 +16,8 @@
  * duck-type check alone rejects it.
  */
 
-import type { AppEnv } from "../types";
+import { HTTPException } from "hono/http-exception";
+import type { AppContext, AppEnv } from "../types";
 
 /** Bindings that are never buckets, whatever they claim to implement. */
 const NON_BUCKET_BINDINGS = new Set(["ASSETS"]);
@@ -24,6 +25,24 @@ const NON_BUCKET_BINDINGS = new Set(["ASSETS"]);
 /** Return the R2 bucket binding with the given name, or undefined. */
 export function getR2Bucket(env: AppEnv, name: string): R2Bucket | undefined {
 	return isR2Bucket(env[name]) ? (env[name] as R2Bucket) : undefined;
+}
+
+/**
+ * The bucket a route named, or a 500.
+ *
+ * Every bucket route opened with the same five lines — resolve the binding,
+ * reject a non-bucket, throw `Bucket binding not found` — twenty-two times.
+ * The message names the binding because a missing one is a deployment mistake
+ * (renamed or unbound), not something a caller can correct.
+ */
+export function requireBucket(c: AppContext, name: string): R2Bucket {
+	const bucket = getR2Bucket(c.env, name);
+	if (!bucket) {
+		throw new HTTPException(500, {
+			message: `Bucket binding not found: ${name}`,
+		});
+	}
+	return bucket;
 }
 
 export function isR2Bucket(value: unknown): value is R2Bucket {

@@ -1,7 +1,7 @@
 import { OpenAPIRoute } from "chanfana";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { getR2Bucket } from "../../../foundation/buckets";
+import { requireBucket } from "../../../foundation/buckets";
 import { decodeKey } from "../../../foundation/encoding";
 import {
 	assertKeyInsidePublicSpace,
@@ -107,14 +107,7 @@ export class CompleteUpload extends OpenAPIRoute {
 	async handle(c: AppContext) {
 		const data = await this.getValidatedData<typeof this.schema>();
 
-		const bucket = getR2Bucket(c.env, data.params.bucket);
-
-		if (!bucket) {
-			return Response.json(
-				{ error: `Bucket binding not found: ${data.params.bucket}` },
-				{ status: 500 },
-			);
-		}
+		const bucket = requireBucket(c, data.params.bucket);
 
 		const uploadId = data.body.uploadId;
 		const key = decodeKey(data.body.key);

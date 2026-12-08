@@ -1,7 +1,7 @@
 import { OpenAPIRoute } from "chanfana";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
-import { getR2Bucket, listR2Buckets } from "../../foundation/buckets";
+import { listR2Buckets, requireBucket } from "../../foundation/buckets";
 import {
 	PUBLIC_PREFIX,
 	normalizePublicKey,
@@ -147,12 +147,7 @@ export class CopyPublicSpaceToPrivate extends OpenAPIRoute {
 			});
 		}
 
-		const targetBucket = getR2Bucket(c.env, destinationBinding);
-		if (!targetBucket) {
-			throw new HTTPException(500, {
-				message: `Bucket binding not found: ${destinationBinding}`,
-			});
-		}
+		const targetBucket = requireBucket(c, destinationBinding);
 
 		const limit = body.limit ?? MAX_COPY_BATCH;
 		const plan: CopyPlanItem[] = [];
