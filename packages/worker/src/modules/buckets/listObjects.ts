@@ -56,10 +56,15 @@ export class ListObjects extends OpenAPIRoute {
 
 		// The bookkeeping objects are not the user's files. Filtering the page
 		// rather than the prefix keeps the cursor valid; a page can simply come
-		// back shorter than the limit.
+		// back shorter than the limit. Folders need the same treatment: an
+		// unfiltered `.r2-explorer/` shows up at the root as a folder that
+		// opens onto nothing, and names every subsystem under it.
 		return {
 			...listed,
 			objects: listed.objects.filter((object) => isApiReachableKey(object.key)),
+			delimitedPrefixes: (listed.delimitedPrefixes ?? []).filter((prefix) =>
+				isApiReachableKey(prefix),
+			),
 		};
 	}
 }

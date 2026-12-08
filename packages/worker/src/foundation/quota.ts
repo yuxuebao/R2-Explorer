@@ -44,9 +44,15 @@ const usageCache = new Map<string, { bytes: number; at: number }>();
  * walk turns one upload into as many subrequests as the bucket has thousands of
  * objects, and Workers Free stops the request at 50 — a large bucket would
  * answer every write with an opaque 500. Twenty pages is 20,000 objects and 20
- * subrequests, which is far past what an 8 GB budget can hold at the 1 MB
- * average this limit assumes, so a bucket that exceeds it is already over the
- * allowance.
+ * subrequests.
+ *
+ * The page count is a subrequest budget, not a quota verdict. It used to double
+ * as one: passing the twentieth page threw "the budget cannot be verified",
+ * which read 20,000 small objects as a full bucket. Twenty thousand 50 KB files
+ * are one gigabyte — an eighth of the allowance — and every write to such a
+ * bucket was refused forever. What the walk has summed is a lower bound; the
+ * caller decides with it, and a bound that already exceeds the budget still
+ * rejects.
  */
 const MAX_LIST_PAGES = 20;
 
@@ -60,10 +66,22 @@ function scopeKey(bucketName: string, prefix?: string): string {
 	return prefix ? `${bucketName}#${prefix}` : bucketName;
 }
 
+/**
+ * Sum the objects in a scope, stopping as soon as the answer cannot change.
+ *
+ * `capBytes` is the budget this scope is checked against. Once the running sum
+ * passes it the caller's verdict is already "over", so the rest of the listing
+ * would only spend subrequests to confirm it. Reaching `MAX_LIST_PAGES` first
+ * ends the walk with a lower bound rather than an error: the caller compares
+ * that bound, and a bucket whose first 20,000 objects fit the budget is allowed
+ * to keep working. The value is cached either way — a walk that ran out of
+ * pages must not repeat on the next write.
+ */
 async function totalBytes(
 	bucket: R2Bucket,
 	bucketName: string,
-	prefix?: string,
+	prefix: string | undefined,
+	capBytes: number,
 ): Promise<number> {
 	const key = scopeKey(bucketName, prefix);
 	const cached = usageCache.get(key);
@@ -75,18 +93,11 @@ async function totalBytes(
 	let cursor: string | undefined;
 	let pages = 0;
 	do {
-		if (++pages > MAX_LIST_PAGES) {
-			// The listing outran what one request may spend, and stopping early
-			// would understate the total — the one direction a quota check must
-			// never round in. Refuse instead of returning a number that is too
-			// small to be safe.
-			throw new HTTPException(507, {
-				message: `Bucket holds more than ${MAX_LIST_PAGES * 1000} objects; the storage budget cannot be verified within one request`,
-			});
-		}
+		if (++pages > MAX_LIST_PAGES) break;
 		const listed = await bucket.list({ limit: 1000, cursor, prefix });
 		for (const object of listed.objects) bytes += object.size;
 		cursor = listed.truncated ? listed.cursor : undefined;
+		if (bytes > capBytes) break;
 	} while (cursor);
 
 	usageCache.set(key, { bytes, at: Date.now() });
@@ -138,7 +149,7 @@ export async function assertStorageQuota(
 		return;
 	}
 
-	const used = await totalBytes(bucket, bucketName, options?.prefix);
+	const used = await totalBytes(bucket, bucketName, options?.prefix, maxBytes);
 	if (used + extraBytes > maxBytes) {
 		throw new HTTPException(overQuotaStatus, {
 			message: `${label} storage quota exceeded (${used} bytes used, ${maxBytes} byte limit)`,

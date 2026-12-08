@@ -5,6 +5,7 @@ import {
 	MAX_OBJECT_BYTES,
 	MAX_TOTAL_BYTES,
 	MULTIPART_BUDGET_TTL_MS,
+	assertStorageQuota,
 	beginMultipartBudget,
 	endMultipartBudget,
 	multipartTotal,
@@ -12,11 +13,29 @@ import {
 	resetMultipartBudgets,
 	resetStorageQuotaCache,
 } from "../../src/foundation/quota";
+import { multipartRecoveryKey } from "../../src/foundation/shares";
 import { createTestApp, createTestRequest } from "./setup";
 
 // Helper to create a part for upload
 async function createPart(content: string): Promise<Blob> {
 	return new Blob([content]);
+}
+
+/**
+ * A bucket whose listing reports one filler object, so the cached total can be
+ * set to a chosen value without writing that many bytes.
+ */
+function nearCapBucket(totalBytes: number): R2Bucket {
+	return {
+		async list() {
+			return {
+				objects: [{ key: "filler", size: totalBytes }],
+				truncated: false,
+				cursor: undefined,
+				delimitedPrefixes: [],
+			};
+		},
+	} as unknown as R2Bucket;
 }
 
 describe("Multipart Upload Endpoints", () => {
@@ -350,6 +369,9 @@ describe("Multipart Upload Endpoints", () => {
 				throw new Error(
 					"MY_TEST_BUCKET_1 not available for CompleteUpload beforeEach",
 				);
+			// A test that pins the cached total must not decide the next one's
+			// create/part checks.
+			resetStorageQuotaCache();
 			objectKey = "complete-upload-test.txt";
 			base64ObjectKey = btoa(objectKey);
 
@@ -601,6 +623,115 @@ describe("Multipart Upload Endpoints", () => {
 			expect(body.msg).toBe("Multipart upload exceeds the object budget");
 			// The oversized object must not be left occupying storage.
 			expect(deletedKey).toBe(objectKey);
+		});
+
+		it("puts the replaced object back when the commit is over budget", async () => {
+			// The bucket is one object away from its total budget, and this
+			// isolate never saw the parts, so nothing can be checked before the
+			// commit lands. Rejecting it used to delete the key — taking the
+			// file it replaced with it.
+			resetStorageQuotaCache();
+			endMultipartBudget(uploadId);
+			const realBucket = env.MY_TEST_BUCKET_1;
+			await realBucket.put(objectKey, "ORIGINAL");
+
+			// Warm the cached total just below the cap: that is the state the
+			// post-commit check fires in, and the only one that can lose data.
+			await expect(
+				assertStorageQuota(nearCapBucket(MAX_TOTAL_BYTES), BUCKET_NAME, 1),
+			).rejects.toMatchObject({ status: 413 });
+
+			const proxy = new Proxy(realBucket, {
+				get(target, prop) {
+					if (prop === "resumeMultipartUpload") {
+						return (key: string) => ({
+							complete: async () => {
+								await target.put(key, "REPLACEMENT");
+								return { key, size: 2000, etag: "oversized" };
+							},
+						});
+					}
+					const value = Reflect.get(target, prop, target);
+					return typeof value === "function" ? value.bind(target) : value;
+				},
+			});
+			const proxiedEnv = { ...env, MY_TEST_BUCKET_1: proxy } as typeof env;
+
+			const response = await app.fetch(
+				createTestRequest(
+					`/api/buckets/${BUCKET_NAME}/multipart/complete`,
+					"POST",
+					{
+						key: base64ObjectKey,
+						uploadId,
+						parts: [{ partNumber: part1Number, etag: part1Etag }],
+					},
+					{ "Content-Type": "application/json" },
+				),
+				proxiedEnv,
+				createExecutionContext(),
+			);
+
+			expect(response.status).toBe(507);
+			await response.text();
+
+			const restored = await realBucket.get(objectKey);
+			expect(restored).not.toBeNull();
+			expect(await restored?.text()).toBe("ORIGINAL");
+			// The copy has done its job and must not stay behind.
+			expect(await realBucket.head(multipartRecoveryKey(uploadId))).toBeNull();
+		});
+
+		it("drops the copy when the commit fits after all", async () => {
+			// Same unknown-size start, but the bucket has room: the commit is
+			// kept and the copy of the replaced object is removed.
+			resetStorageQuotaCache();
+			endMultipartBudget(uploadId);
+			const realBucket = env.MY_TEST_BUCKET_1;
+			await realBucket.put(objectKey, "ORIGINAL");
+			await assertStorageQuota(
+				nearCapBucket(MAX_TOTAL_BYTES - MAX_OBJECT_BYTES / 2),
+				BUCKET_NAME,
+				1,
+			);
+
+			const proxy = new Proxy(realBucket, {
+				get(target, prop) {
+					if (prop === "resumeMultipartUpload") {
+						return (key: string) => ({
+							complete: async () => {
+								await target.put(key, "REPLACEMENT");
+								return { key, size: 2000, etag: "small" };
+							},
+						});
+					}
+					const value = Reflect.get(target, prop, target);
+					return typeof value === "function" ? value.bind(target) : value;
+				},
+			});
+			const proxiedEnv = { ...env, MY_TEST_BUCKET_1: proxy } as typeof env;
+
+			const response = await app.fetch(
+				createTestRequest(
+					`/api/buckets/${BUCKET_NAME}/multipart/complete`,
+					"POST",
+					{
+						key: base64ObjectKey,
+						uploadId,
+						parts: [{ partNumber: part1Number, etag: part1Etag }],
+					},
+					{ "Content-Type": "application/json" },
+				),
+				proxiedEnv,
+				createExecutionContext(),
+			);
+
+			expect(response.status).toBe(200);
+			await response.text();
+
+			const committed = await realBucket.get(objectKey);
+			expect(await committed?.text()).toBe("REPLACEMENT");
+			expect(await realBucket.head(multipartRecoveryKey(uploadId))).toBeNull();
 		});
 	});
 });

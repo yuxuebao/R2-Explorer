@@ -18,6 +18,23 @@ export const shareAttemptsKey = (shareId: string) =>
 	`.r2-explorer/share-attempts/${shareId}.json`;
 
 /**
+ * Where a copy of the object being replaced by a multipart upload is kept.
+ *
+ * `complete()` overwrites the key, and a commit that turns out to be over
+ * budget is answered by deleting it — which would take the replaced object with
+ * it. The copy is what lets that answer put the original back. It lives under
+ * the internal prefix so no listing, read or share can reach it.
+ */
+export const MULTIPART_RECOVERY_PREFIX = ".r2-explorer/multipart-recovery/";
+
+/**
+ * Key of that copy. The upload id is client-supplied, so it is encoded rather
+ * than pasted into a key path.
+ */
+export const multipartRecoveryKey = (uploadId: string) =>
+	`${MULTIPART_RECOVERY_PREFIX}${encodeURIComponent(uploadId)}`;
+
+/**
  * Prefix of every object the application owns rather than the user.
  *
  * Share metadata and the email inbox live here. Those objects carry data the

@@ -16,7 +16,65 @@ import {
 	endMultipartBudget,
 	multipartTotal,
 } from "../../../foundation/quota";
+import { multipartRecoveryKey } from "../../../foundation/shares";
 import type { AppContext } from "../../../types";
+
+/**
+ * Keep a copy of the object a commit is about to replace.
+ *
+ * Returns undefined when there is nothing to copy or the copy failed: the
+ * caller then behaves exactly as it did before this guard existed, so a
+ * snapshot problem can never turn a working upload into a failed one.
+ */
+async function snapshotObject(
+	bucket: R2Bucket,
+	key: string,
+	uploadId: string,
+): Promise<string | undefined> {
+	const recoveryKey = multipartRecoveryKey(uploadId);
+	try {
+		const source = await bucket.get(key);
+		if (!source) return undefined;
+		await bucket.put(recoveryKey, source.body, {
+			httpMetadata: source.httpMetadata,
+			customMetadata: source.customMetadata,
+		});
+		return recoveryKey;
+	} catch (error) {
+		console.error(
+			`Could not copy ${key} before completing ${uploadId}:`,
+			error,
+		);
+		return undefined;
+	}
+}
+
+/**
+ * Put the copy back over the rejected upload and drop it.
+ *
+ * One write does both: it replaces the oversized object at the same key. A
+ * failure to remove the copy afterwards is not a failure to restore, so the
+ * cleanup does not change the answer.
+ */
+async function restoreObject(
+	bucket: R2Bucket,
+	key: string,
+	recoveryKey: string,
+): Promise<boolean> {
+	try {
+		const copy = await bucket.get(recoveryKey);
+		if (!copy) return false;
+		await bucket.put(key, copy.body, {
+			httpMetadata: copy.httpMetadata,
+			customMetadata: copy.customMetadata,
+		});
+		await bucket.delete(recoveryKey).catch(() => {});
+		return true;
+	} catch (error) {
+		console.error(`Could not restore ${key} from ${recoveryKey}:`, error);
+		return false;
+	}
+}
 
 export class CompleteUpload extends OpenAPIRoute {
 	schema = {
@@ -80,6 +138,8 @@ export class CompleteUpload extends OpenAPIRoute {
 			);
 		}
 
+		let recoveryKey: string | undefined;
+
 		try {
 			// `head` is needed even on a cold cache now: the pre-check below
 			// warms the cache, so the adjustment after `complete()` will land.
@@ -103,6 +163,27 @@ export class CompleteUpload extends OpenAPIRoute {
 				);
 			}
 
+			// `complete()` replaces whatever sits at `key`, and an over-budget
+			// commit is answered by deleting the key — which would take the
+			// replaced object with it. Keep a copy so the answer can put the
+			// original back instead of leaving the key empty.
+			//
+			// Only where a rejection is reachable at all. The total check fires
+			// against the cached total, so a bucket that cannot approach the cap
+			// cannot lose anything here, and copying a large object on every
+			// overwrite would double the cost of the common case. The check
+			// above has already run, so a commit this copy guards is one the
+			// ledger expected to fit; an upload that lied about its size is
+			// still deleted, because that is what bounds what one client can
+			// commit.
+			const cachedTotal = cachedStorageUsage(data.params.bucket, quotaPrefix);
+			const nearTotalCap =
+				cachedTotal !== undefined &&
+				cachedTotal + MAX_OBJECT_BYTES > MAX_TOTAL_BYTES;
+			if (previous && nearTotalCap) {
+				recoveryKey = await snapshotObject(bucket, key, uploadId);
+			}
+
 			// R2Object itself, not an envelope: nothing consumed the old
 			// { success, str } shape and "str" carried no meaning.
 			const result = await multipartUpload.complete(parts);
@@ -119,9 +200,26 @@ export class CompleteUpload extends OpenAPIRoute {
 			const overObject = result.size > MAX_OBJECT_BYTES;
 			const overTotal = used !== undefined && used > MAX_TOTAL_BYTES;
 			if (overObject || overTotal) {
-				await bucket.delete(key);
-				adjustStorageUsage(data.params.bucket, -result.size, quotaPrefix);
 				endMultipartBudget(uploadId);
+
+				// The replaced object is the only thing this rejection can
+				// still save: it was already overwritten by the commit.
+				const restored = recoveryKey
+					? await restoreObject(bucket, key, recoveryKey)
+					: false;
+				if (restored) {
+					// The oversized object is gone and the original is back, so
+					// the adjustment made for the commit has to be undone.
+					adjustStorageUsage(
+						data.params.bucket,
+						previousSize - result.size,
+						quotaPrefix,
+					);
+				} else {
+					await bucket.delete(key);
+					adjustStorageUsage(data.params.bucket, -result.size, quotaPrefix);
+				}
+
 				return Response.json(
 					{
 						msg: overObject
@@ -134,8 +232,12 @@ export class CompleteUpload extends OpenAPIRoute {
 
 			// The upload is consumed: this object is the last thing it produced.
 			endMultipartBudget(uploadId);
+			if (recoveryKey) await bucket.delete(recoveryKey).catch(() => {});
 			return result;
 		} catch (error: any) {
+			// Nothing was kept: the upload did not commit, so the copy has no
+			// object to protect and would only occupy storage.
+			if (recoveryKey) await bucket.delete(recoveryKey).catch(() => {});
 			// A quota rejection is the answer, not a failure to complete: keep
 			// its status so "the space is full" stays distinct from "R2 broke".
 			if (error instanceof HTTPException) throw error;

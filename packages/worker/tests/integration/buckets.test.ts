@@ -117,6 +117,27 @@ describe("Bucket Endpoints", () => {
 			expect(body.objects.length).toBe(0);
 		});
 
+		it("GET /api/buckets/:bucket - keeps bookkeeping folders out of the listing", async () => {
+			if (!MY_TEST_BUCKET_1)
+				throw new Error("MY_TEST_BUCKET_1 binding not available");
+			await MY_TEST_BUCKET_1.put("root.txt", "r");
+			await MY_TEST_BUCKET_1.put("folderA/file1.txt", "fa1");
+			await MY_TEST_BUCKET_1.put(".r2-explorer/sharable-links/x.json", "{}");
+			await MY_TEST_BUCKET_1.put(".r2-explorer/notes/note.md", "n");
+
+			const request = createTestRequest(
+				"/api/buckets/MY_TEST_BUCKET_1?delimiter=/",
+			);
+			const response = await app.fetch(request, env, createExecutionContext());
+
+			expect(response.status).toBe(200);
+			const body = (await response.json()) as R2Objects;
+			// The objects were always filtered; the folder they live in was not,
+			// so the root showed an `.r2-explorer/` that opened onto nothing.
+			expect(body.delimitedPrefixes).toEqual(["folderA/"]);
+			expect(body.objects.map((object) => object.key)).toEqual(["root.txt"]);
+		});
+
 		it("GET /api/buckets/:bucket - should handle limit and cursor for pagination", async () => {
 			if (!MY_TEST_BUCKET_1)
 				throw new Error("MY_TEST_BUCKET_1 binding not available");

@@ -1553,21 +1553,25 @@ describe("Public space", () => {
 				);
 			});
 
-			it("refuses to sum a bucket it cannot finish listing", async () => {
+			it("stops walking a bucket it cannot finish listing", async () => {
 				const app = adminApp();
 				const realBucket = env[PRIVATE_BINDING] as R2Bucket;
+				let listCalls = 0;
 				const proxy = new Proxy(realBucket, {
 					get(target, prop) {
 						if (prop === "list") {
 							// A bucket that never stops truncating: walking it to
 							// the end would spend the request's whole subrequest
 							// allowance.
-							return async () => ({
-								objects: [],
-								truncated: true,
-								cursor: "next",
-								delimitedPrefixes: [],
-							});
+							return async () => {
+								listCalls++;
+								return {
+									objects: [],
+									truncated: true,
+									cursor: "next",
+									delimitedPrefixes: [],
+								};
+							};
 						}
 						const value = Reflect.get(target, prop, target);
 						return typeof value === "function" ? value.bind(target) : value;
@@ -1589,8 +1593,13 @@ describe("Public space", () => {
 					createExecutionContext(),
 				);
 
-				expect(response.status).toBe(507);
-				expect(await response.text()).toMatch(/cannot be verified/i);
+				// The walk is bounded by the subrequest budget, but running out
+				// of pages is not "the bucket is full": what was summed is a
+				// lower bound, and a listing with no bytes in it is under any
+				// cap. Refusing here used to lock every write to such a bucket.
+				expect(response.status).toBe(200);
+				await response.text();
+				expect(listCalls).toBeLessThanOrEqual(20);
 			});
 		});
 
