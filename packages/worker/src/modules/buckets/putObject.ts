@@ -4,6 +4,10 @@ import { z } from "zod";
 import { getR2Bucket } from "../../foundation/buckets";
 import { decodeJson, decodeKey } from "../../foundation/encoding";
 import {
+	assertKeyInsidePublicSpace,
+	quotaPrefixFor,
+} from "../../foundation/publicSpace";
+import {
 	adjustStorageUsage,
 	assertStorageQuota,
 	cachedStorageUsage,
@@ -74,6 +78,15 @@ export class PutObject extends OpenAPIRoute {
 		}
 
 		const key = decodeKey(data.query.key);
+		// A write into the public binding belongs to the `share/` ledger, the
+		// same one the public space checks; the whole-bucket total would leave
+		// it stale.
+		const quotaPrefix = quotaPrefixFor(c.get("config"), bucketName);
+
+		// The public binding is a view over `share/`. The settings object that
+		// stores the upload-key hash sits at the bucket root, and no upload has
+		// business replacing it.
+		if (quotaPrefix) assertKeyInsidePublicSpace(key, "key");
 
 		// The body is streamed straight into R2, so its size is only known from
 		// the declared length. Rejecting a chunked or oversized request before
@@ -108,7 +121,7 @@ export class PutObject extends OpenAPIRoute {
 		// when this isolate holds a cached total to adjust; with no cache the
 		// next quota check lists the bucket anyway and starts from the truth.
 		const previous =
-			cachedStorageUsage(bucketName) === undefined
+			cachedStorageUsage(bucketName, quotaPrefix) === undefined
 				? undefined
 				: await bucket.head(key);
 
@@ -116,7 +129,11 @@ export class PutObject extends OpenAPIRoute {
 			customMetadata: customMetadata,
 			httpMetadata: httpMetadata,
 		});
-		adjustStorageUsage(bucketName, result.size - (previous?.size ?? 0));
+		adjustStorageUsage(
+			bucketName,
+			result.size - (previous?.size ?? 0),
+			quotaPrefix,
+		);
 		return result;
 	}
 }

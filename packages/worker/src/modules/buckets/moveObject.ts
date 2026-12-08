@@ -107,14 +107,20 @@ export class MoveObject extends OpenAPIRoute {
 			});
 		}
 
-		// Across buckets the move is a copy followed by a delete, so the write
-		// must succeed first: the reverse order would lose the file whenever the
-		// copy fails. Within one bucket no storage is added and no check is due.
-		let existing: R2Object | undefined;
-		if (!sameBucket) {
-			const totalIsCached = destinationIsPublic
-				? cachedStorageUsage(destinationName, PUBLIC_PREFIX) !== undefined
-				: cachedStorageUsage(destinationName) !== undefined;
+		// Both branches need the size of the object the move replaces: a same-
+		// bucket move only loses that much, and a cross-bucket move is charged
+		// by the difference.
+		const sourcePrefix = sourceIsPublic ? PUBLIC_PREFIX : undefined;
+		const destinationPrefix = destinationIsPublic ? PUBLIC_PREFIX : undefined;
+
+		let existing: R2Object | null = null;
+		if (sameBucket) {
+			if (cachedStorageUsage(bucketName, destinationPrefix) !== undefined) {
+				existing = await bucket.head(newKey);
+			}
+		} else {
+			const totalIsCached =
+				cachedStorageUsage(destinationName, destinationPrefix) !== undefined;
 			if (totalIsCached) existing = await targetBucket.head(newKey);
 
 			const extra = Math.max(0, object.size - (existing?.size ?? 0));
@@ -143,23 +149,31 @@ export class MoveObject extends OpenAPIRoute {
 
 		if (sameBucket) {
 			await bucket.delete(oldKey);
+			// One object left and one arrived, so the total loses only what the
+			// destination held before. Skipping this left the cached total too
+			// high, and a later upload could be refused for space that was
+			// already free.
+			// A `head` miss answers null, not undefined: nothing was replaced, so
+			// the total does not move.
+			if (existing) {
+				adjustStorageUsage(bucketName, -existing.size, destinationPrefix);
+			}
 			return resp;
 		}
 
-		await bucket.delete(oldKey);
-
-		// Source lost one object, destination gained one; the surviving change
-		// is whatever the destination held before the move.
-		adjustStorageUsage(
-			bucketName,
-			-object.size,
-			sourceIsPublic ? PUBLIC_PREFIX : undefined,
-		);
+		// The copy has landed, so the destination total moves whether or not the
+		// source can be removed. Adjusting after the delete left it understated
+		// whenever the delete failed: the bytes are there and the ledger never
+		// counted them.
 		adjustStorageUsage(
 			destinationName,
 			object.size - (existing?.size ?? 0),
-			destinationIsPublic ? PUBLIC_PREFIX : undefined,
+			destinationPrefix,
 		);
+
+		await bucket.delete(oldKey);
+		// Source lost one object.
+		adjustStorageUsage(bucketName, -object.size, sourcePrefix);
 
 		return resp;
 	}

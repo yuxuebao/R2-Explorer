@@ -38,6 +38,19 @@ const CACHE_TTL_MS = 5 * 60 * 1000;
 const usageCache = new Map<string, { bytes: number; at: number }>();
 
 /**
+ * How many listing pages one check may walk.
+ *
+ * R2 has no "usage" call, so the total is summed from a listing. An unbounded
+ * walk turns one upload into as many subrequests as the bucket has thousands of
+ * objects, and Workers Free stops the request at 50 — a large bucket would
+ * answer every write with an opaque 500. Twenty pages is 20,000 objects and 20
+ * subrequests, which is far past what an 8 GB budget can hold at the 1 MB
+ * average this limit assumes, so a bucket that exceeds it is already over the
+ * allowance.
+ */
+const MAX_LIST_PAGES = 20;
+
+/**
  * A quota can be scoped to a prefix inside a bucket: the public space caps
  * `share/` at 1 GB while the bucket itself stays under the account budget.
  * The cache is keyed per scope so a prefix total never shadows the bucket
@@ -60,7 +73,17 @@ async function totalBytes(
 
 	let bytes = 0;
 	let cursor: string | undefined;
+	let pages = 0;
 	do {
+		if (++pages > MAX_LIST_PAGES) {
+			// The listing outran what one request may spend, and stopping early
+			// would understate the total — the one direction a quota check must
+			// never round in. Refuse instead of returning a number that is too
+			// small to be safe.
+			throw new HTTPException(507, {
+				message: `Bucket holds more than ${MAX_LIST_PAGES * 1000} objects; the storage budget cannot be verified within one request`,
+			});
+		}
 		const listed = await bucket.list({ limit: 1000, cursor, prefix });
 		for (const object of listed.objects) bytes += object.size;
 		cursor = listed.truncated ? listed.cursor : undefined;

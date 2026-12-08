@@ -4,6 +4,10 @@ import { z } from "zod";
 import { getR2Bucket } from "../../../foundation/buckets";
 import { decodeKey } from "../../../foundation/encoding";
 import {
+	assertKeyInsidePublicSpace,
+	quotaPrefixFor,
+} from "../../../foundation/publicSpace";
+import {
 	MAX_OBJECT_BYTES,
 	MAX_TOTAL_BYTES,
 	adjustStorageUsage,
@@ -58,6 +62,11 @@ export class CompleteUpload extends OpenAPIRoute {
 		const key = decodeKey(data.body.key);
 		const parts = data.body.parts as R2UploadedPart[];
 
+		// A completed object in the public binding belongs to the `share/`
+		// ledger, and cannot land on the settings object at the bucket root.
+		const quotaPrefix = quotaPrefixFor(c.get("config"), data.params.bucket);
+		if (quotaPrefix) assertKeyInsidePublicSpace(key, "key");
+
 		const multipartUpload = await bucket.resumeMultipartUpload(key, uploadId);
 
 		// Second line of defence: parts are checked as they arrive, but confirm
@@ -87,24 +96,31 @@ export class CompleteUpload extends OpenAPIRoute {
 					bucket,
 					data.params.bucket,
 					Math.max(0, accepted - previousSize),
-					{ maxObjectBytes: Number.POSITIVE_INFINITY },
+					{
+						prefix: quotaPrefix,
+						maxObjectBytes: Number.POSITIVE_INFINITY,
+					},
 				);
 			}
 
 			// R2Object itself, not an envelope: nothing consumed the old
 			// { success, str } shape and "str" carried no meaning.
 			const result = await multipartUpload.complete(parts);
-			adjustStorageUsage(data.params.bucket, result.size - previousSize);
+			adjustStorageUsage(
+				data.params.bucket,
+				result.size - previousSize,
+				quotaPrefix,
+			);
 
 			// A client that understated its parts is caught here: the committed
 			// object must fit both budgets, and one that does not is removed
 			// rather than left occupying storage it was never allowed to take.
-			const used = cachedStorageUsage(data.params.bucket);
+			const used = cachedStorageUsage(data.params.bucket, quotaPrefix);
 			const overObject = result.size > MAX_OBJECT_BYTES;
 			const overTotal = used !== undefined && used > MAX_TOTAL_BYTES;
 			if (overObject || overTotal) {
 				await bucket.delete(key);
-				adjustStorageUsage(data.params.bucket, -result.size);
+				adjustStorageUsage(data.params.bucket, -result.size, quotaPrefix);
 				return Response.json(
 					{
 						msg: overObject

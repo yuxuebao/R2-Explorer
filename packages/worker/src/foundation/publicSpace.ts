@@ -97,6 +97,22 @@ export function getPublicBucket(
 	return getR2Bucket(env, publicBucketBinding(config));
 }
 
+/**
+ * The ledger scope a write to this bucket belongs to.
+ *
+ * The public space caps `share/` at its own budget while the bucket total stays
+ * under the account allowance, so the cache has to be moved by the same key the
+ * check reads. Adjusting the whole-bucket total for a write into the public
+ * binding left the `share/` total understated, and the space could grow past
+ * the cap its own checks advertise.
+ */
+export function quotaPrefixFor(
+	config: R2ExplorerConfig,
+	bucketName: string,
+): string | undefined {
+	return bucketName === publicBucketBinding(config) ? PUBLIC_PREFIX : undefined;
+}
+
 /** The bucket, or a 503 explaining that the feature is not configured. */
 export function requirePublicBucket(c: AppContext): R2Bucket {
 	const bucket = getPublicBucket(c.env, c.get("config"));

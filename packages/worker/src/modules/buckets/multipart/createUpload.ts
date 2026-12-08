@@ -4,6 +4,10 @@ import { z } from "zod";
 import { getR2Bucket } from "../../../foundation/buckets";
 import { decodeJson, decodeKey } from "../../../foundation/encoding";
 import {
+	assertKeyInsidePublicSpace,
+	quotaPrefixFor,
+} from "../../../foundation/publicSpace";
+import {
 	assertStorageQuota,
 	beginMultipartBudget,
 } from "../../../foundation/quota";
@@ -53,6 +57,9 @@ export class CreateUpload extends OpenAPIRoute {
 		}
 
 		const key = decodeKey(data.query.key);
+		// A multipart upload into the public binding belongs to `share/`.
+		const quotaPrefix = quotaPrefixFor(c.get("config"), data.params.bucket);
+		if (quotaPrefix) assertKeyInsidePublicSpace(key, "key");
 
 		// The complete size is known here even though the object arrives in
 		// parts. Older clients omit it and still get the current-usage check.
@@ -60,6 +67,7 @@ export class CreateUpload extends OpenAPIRoute {
 			bucket,
 			data.params.bucket,
 			data.query.totalSize ?? 0,
+			{ prefix: quotaPrefix },
 		);
 
 		const customMetadata = data.query.customMetadata

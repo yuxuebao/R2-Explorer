@@ -3,6 +3,10 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { getR2Bucket } from "../../foundation/buckets";
 import { decodeKeyLenient } from "../../foundation/encoding";
+import {
+	assertKeyInsidePublicSpace,
+	quotaPrefixFor,
+} from "../../foundation/publicSpace";
 import { MAX_OBJECT_BYTES, adjustStorageUsage } from "../../foundation/quota";
 import type { AppContext } from "../../types";
 
@@ -77,6 +81,12 @@ export class PutMetadata extends OpenAPIRoute {
 		}
 
 		const filePath = decodeKeyLenient(data.params.key);
+		// A write into the public binding belongs to the `share/` ledger.
+		const quotaPrefix = quotaPrefixFor(c.get("config"), bucketName);
+
+		// The settings object that stores the upload-key hash sits at the bucket
+		// root and is not part of the space's contents.
+		if (quotaPrefix) assertKeyInsidePublicSpace(filePath, "key");
 
 		// Validate the expiry before the body is read: a rejected request must
 		// not leave an unread object body behind.
@@ -134,7 +144,7 @@ export class PutMetadata extends OpenAPIRoute {
 			// zero. It is computed from the real sizes anyway: this is the only
 			// full-object write that does not pass through putObject, and it must
 			// not become the one path where a size change goes unrecorded.
-			adjustStorageUsage(bucketName, result.size - object.size);
+			adjustStorageUsage(bucketName, result.size - object.size, quotaPrefix);
 			return result;
 		} catch (error) {
 			// Release the body if the write failed before it was consumed.

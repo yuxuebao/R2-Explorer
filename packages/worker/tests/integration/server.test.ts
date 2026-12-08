@@ -147,9 +147,12 @@ describe("Server Endpoints", () => {
 	it("caps API requests per client IP before any R2 work", async () => {
 		resetRateLimits();
 		const app = createTestApp();
+		// `cf-connecting-ip` is the only address the limiter trusts: it is
+		// injected by the edge, while a forwarded header is whatever the caller
+		// wrote — and rotating it would walk past the cap.
 		const requestFor = (address: string) =>
 			createTestRequest("/api/server/config", "GET", undefined, {
-				"x-forwarded-for": address,
+				"cf-connecting-ip": address,
 			});
 
 		try {
@@ -183,6 +186,42 @@ describe("Server Endpoints", () => {
 			);
 			expect(other.status).toBe(200);
 			await other.arrayBuffer();
+		} finally {
+			resetRateLimits();
+		}
+	});
+
+	it("ignores a forwarded address the edge did not supply", async () => {
+		resetRateLimits();
+		const app = createTestApp();
+		// `X-Forwarded-For` is written by the caller, so a limiter that reads it
+		// can be walked past one request at a time. Only the edge header counts,
+		// which leaves every request without one in the same "unknown" bucket.
+		const requestFor = (address: string) =>
+			createTestRequest("/api/server/config", "GET", undefined, {
+				"x-forwarded-for": address,
+			});
+
+		try {
+			for (let i = 0; i < MAX_API_REQUESTS_PER_WINDOW; i++) {
+				const response = await app.fetch(
+					requestFor(`203.0.113.${i % 200}`),
+					env,
+					createExecutionContext(),
+				);
+				expect(response.status).toBe(200);
+				await response.arrayBuffer();
+			}
+
+			// A fresh forwarded address buys nothing: the caller still shares the
+			// bucket it has just exhausted.
+			const limited = await app.fetch(
+				requestFor("198.51.100.7"),
+				env,
+				createExecutionContext(),
+			);
+			expect(limited.status).toBe(429);
+			await limited.text();
 		} finally {
 			resetRateLimits();
 		}

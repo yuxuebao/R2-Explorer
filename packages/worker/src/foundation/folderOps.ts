@@ -19,11 +19,7 @@
  * before the delete, and for a copy nothing is ever removed.
  */
 import { HTTPException } from "hono/http-exception";
-import {
-	adjustStorageUsage,
-	assertStorageQuota,
-	cachedStorageUsage,
-} from "./quota";
+import { adjustStorageUsage, assertStorageQuota } from "./quota";
 
 /**
  * Objects per request.
@@ -152,10 +148,6 @@ export async function moveFolderObjects(options: {
 		options.sourcePrefix,
 		options.destinationPrefix,
 	);
-	// Exact ledger arithmetic needs the size of what a write replaces, and a
-	// head per object is only worth it when a cached total exists to adjust.
-	const tracked =
-		cachedStorageUsage(options.bucketName, options.prefix) !== undefined;
 
 	let count = 0;
 	let bytes = 0;
@@ -175,10 +167,11 @@ export async function moveFolderObjects(options: {
 		}
 
 		let replaced = 0;
-		if (tracked) {
-			const existing = await options.bucket.head(item.destinationKey);
-			replaced = existing?.size ?? 0;
-		}
+		// A head per object, not one per batch: a cold cache is filled by the
+		// check in the copy path, and the size of what a write replaces is what
+		// keeps the ledger exact.
+		const existing = await options.bucket.head(item.destinationKey);
+		replaced = existing?.size ?? 0;
 
 		try {
 			await options.bucket.put(item.destinationKey, object.body, {
@@ -243,11 +236,6 @@ export async function copyFolderObjects(options: {
 		options.destinationPrefix,
 	);
 
-	const tracked =
-		options.quota !== undefined &&
-		cachedStorageUsage(options.quota.binding, options.quota.prefix) !==
-			undefined;
-
 	let count = 0;
 	let bytes = 0;
 
@@ -270,12 +258,14 @@ export async function copyFolderObjects(options: {
 				});
 			}
 
-			if (tracked) {
-				const existing = await options.destinationBucket.head(
-					item.destinationKey,
-				);
-				replaced = existing?.size ?? 0;
-			}
+			// Read the destination every time. A cold cache is filled by the
+			// check below, and that total already counts the object being
+			// replaced — adjusting by the full size afterwards would record
+			// bytes the bucket no longer holds and answer a false 507.
+			const existing = await options.destinationBucket.head(
+				item.destinationKey,
+			);
+			replaced = existing?.size ?? 0;
 
 			try {
 				await assertStorageQuota(

@@ -4,6 +4,10 @@ import { z } from "zod";
 import { getR2Bucket } from "../../../foundation/buckets";
 import { decodeKey } from "../../../foundation/encoding";
 import {
+	assertKeyInsidePublicSpace,
+	quotaPrefixFor,
+} from "../../../foundation/publicSpace";
+import {
 	MAX_OBJECT_BYTES,
 	assertStorageQuota,
 	multipartTotal,
@@ -67,6 +71,10 @@ export class PartUpload extends OpenAPIRoute {
 		}
 
 		const key = decodeKey(data.query.key);
+		// Parts inherit the destination's ledger: `share/` for the public
+		// binding, and never the settings object at the bucket root.
+		const quotaPrefix = quotaPrefixFor(c.get("config"), data.params.bucket);
+		if (quotaPrefix) assertKeyInsidePublicSpace(key, "key");
 
 		// Parts occupy storage until the upload completes or is aborted, so the
 		// same per-object and total checks apply to every part.
@@ -97,7 +105,10 @@ export class PartUpload extends OpenAPIRoute {
 				bucket,
 				data.params.bucket,
 				accepted + declaredSize,
-				{ maxObjectBytes: Number.POSITIVE_INFINITY },
+				{
+					prefix: quotaPrefix,
+					maxObjectBytes: Number.POSITIVE_INFINITY,
+				},
 			);
 		} catch (error) {
 			await c.req.raw.body?.cancel().catch(() => {});

@@ -6,7 +6,10 @@ import {
 	MAX_PUBLIC_OBJECT_BYTES,
 	resetPublicSpaceState,
 } from "../../src/foundation/publicSpace";
-import { resetStorageQuotaCache } from "../../src/foundation/quota";
+import {
+	cachedStorageUsage,
+	resetStorageQuotaCache,
+} from "../../src/foundation/quota";
 import { resetRateLimits } from "../../src/foundation/rateLimit";
 import type { R2ExplorerConfig } from "../../src/types";
 import { createTestApp, createTestRequest } from "./setup";
@@ -1308,6 +1311,178 @@ describe("Public space", () => {
 				);
 				expect(response.status).toBe(400);
 				await response.text();
+			});
+		});
+
+		describe("ledger scope", () => {
+			it("charges an authenticated upload to the space's own total", async () => {
+				const app = adminApp();
+				await upload(app, "/pub/first.txt", "aaaa");
+
+				const before = cachedStorageUsage(PUBLIC_BINDING, "share/");
+				expect(before).toBeDefined();
+
+				// The dashboard writes through the authenticated route, which is
+				// a different code path from the anonymous PUT. Both land in
+				// `share/`, so both have to move the same total — adjusting the
+				// whole bucket left the space's own count short.
+				const response = await call(
+					app,
+					`/api/buckets/${PUBLIC_BINDING}/upload?key=${encodeURIComponent(base64("share/second.txt"))}`,
+					"POST",
+					"bbbb",
+					{ "Content-Length": "4" },
+				);
+				expect(response.status).toBe(200);
+				await response.text();
+
+				expect(cachedStorageUsage(PUBLIC_BINDING, "share/")).toBe(
+					(before as number) + 4,
+				);
+			});
+
+			it("refuses an authenticated write outside the space's own area", async () => {
+				const app = adminApp();
+
+				// The settings object holds the upload-key hash and sits at the
+				// bucket root; it is not part of the space's contents.
+				for (const key of [".r2-explorer/public-space.json", "escaped.txt"]) {
+					const response = await call(
+						app,
+						`/api/buckets/${PUBLIC_BINDING}/upload?key=${encodeURIComponent(base64(key))}`,
+						"POST",
+						"x",
+						{ "Content-Length": "1" },
+					);
+					expect(response.status, key).toBe(400);
+					await response.text();
+				}
+			});
+
+			it("frees the object a same-bucket move replaces", async () => {
+				const app = adminApp();
+				const publicBucket = env[PUBLIC_BINDING] as R2Bucket;
+				await publicBucket.put("share/old.txt", "0123456789");
+
+				// Writes warm the space's total, so the adjustment has somewhere
+				// to land.
+				await upload(app, "/pub/new.txt", "abcd");
+				const before = cachedStorageUsage(PUBLIC_BINDING, "share/");
+				expect(before).toBeDefined();
+
+				const response = await call(
+					app,
+					`/api/buckets/${PUBLIC_BINDING}/move`,
+					"POST",
+					{
+						oldKey: base64("share/new.txt"),
+						newKey: base64("share/old.txt"),
+					},
+					{ "Content-Type": "application/json" },
+				);
+				expect(response.status).toBe(200);
+				await response.text();
+
+				// Both keys are in the same bucket: the total loses the 10 bytes
+				// the destination held before, and keeps the 4 that moved.
+				expect(cachedStorageUsage(PUBLIC_BINDING, "share/")).toBe(
+					(before as number) - 10,
+				);
+			});
+
+			it("charges the destination of a move whose source delete fails", async () => {
+				const app = adminApp();
+				await upload(app, "/pub/moved.txt", "hello");
+				// Warm the private total with a write of its own.
+				await call(
+					app,
+					`/api/buckets/${PRIVATE_BINDING}/upload?key=${encodeURIComponent(base64("warm.txt"))}`,
+					"POST",
+					"aaa",
+					{ "Content-Length": "3" },
+				);
+				const before = cachedStorageUsage(PRIVATE_BINDING);
+				expect(before).toBeDefined();
+
+				const realPublic = env[PUBLIC_BINDING] as R2Bucket;
+				const proxy = new Proxy(realPublic, {
+					get(target, prop) {
+						if (prop === "delete") {
+							return async () => {
+								throw new Error("source bucket refused the delete");
+							};
+						}
+						const value = Reflect.get(target, prop, target);
+						return typeof value === "function" ? value.bind(target) : value;
+					},
+				});
+				const proxiedEnv = {
+					...env,
+					[PUBLIC_BINDING]: proxy,
+				} as typeof env;
+
+				const response = await app.fetch(
+					createTestRequest(
+						`/api/buckets/${PUBLIC_BINDING}/move`,
+						"POST",
+						{
+							oldKey: base64("share/moved.txt"),
+							newKey: base64("moved.txt"),
+							destinationBucket: PRIVATE_BINDING,
+						},
+						{ "Content-Type": "application/json" },
+					),
+					proxiedEnv,
+					createExecutionContext(),
+				);
+				expect(response.status).toBe(500);
+				await response.text();
+
+				// The copy landed before the delete failed, so those 5 bytes are
+				// in the destination bucket and the ledger has to say so.
+				expect(cachedStorageUsage(PRIVATE_BINDING)).toBe(
+					(before as number) + 5,
+				);
+			});
+
+			it("refuses to sum a bucket it cannot finish listing", async () => {
+				const app = adminApp();
+				const realBucket = env[PRIVATE_BINDING] as R2Bucket;
+				const proxy = new Proxy(realBucket, {
+					get(target, prop) {
+						if (prop === "list") {
+							// A bucket that never stops truncating: walking it to
+							// the end would spend the request's whole subrequest
+							// allowance.
+							return async () => ({
+								objects: [],
+								truncated: true,
+								cursor: "next",
+								delimitedPrefixes: [],
+							});
+						}
+						const value = Reflect.get(target, prop, target);
+						return typeof value === "function" ? value.bind(target) : value;
+					},
+				});
+				const proxiedEnv = {
+					...env,
+					[PRIVATE_BINDING]: proxy,
+				} as typeof env;
+
+				const response = await app.fetch(
+					createTestRequest(
+						`/api/buckets/${PRIVATE_BINDING}/upload?key=${encodeURIComponent(base64("any.txt"))}`,
+						"POST",
+						"x",
+						{ "Content-Length": "1" },
+					),
+					proxiedEnv,
+					createExecutionContext(),
+				);
+
+				expect(response.status).toBe(507);
+				expect(await response.text()).toMatch(/cannot be verified/i);
 			});
 		});
 	});

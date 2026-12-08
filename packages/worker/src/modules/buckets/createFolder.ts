@@ -3,6 +3,10 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { getR2Bucket } from "../../foundation/buckets";
 import { decodeKey } from "../../foundation/encoding";
+import {
+	assertKeyInsidePublicSpace,
+	quotaPrefixFor,
+} from "../../foundation/publicSpace";
 import type { AppContext } from "../../types";
 
 export class CreateFolder extends OpenAPIRoute {
@@ -42,6 +46,12 @@ export class CreateFolder extends OpenAPIRoute {
 		// R2 doesn't have real folders. Create a zero-byte object with a trailing slash.
 		// Or, if key already ends with a slash, use it as is.
 		const folderKey = key.endsWith("/") ? key : `${key}/`;
+
+		// A folder in the public binding lives under `share/`; a marker at the
+		// bucket root would shadow the space's own bookkeeping.
+		if (quotaPrefixFor(c.get("config"), bucketName)) {
+			assertKeyInsidePublicSpace(folderKey, "key", { allowFolderMarker: true });
+		}
 
 		return await bucket.put(folderKey, ""); // Empty body for folder markers
 	}
