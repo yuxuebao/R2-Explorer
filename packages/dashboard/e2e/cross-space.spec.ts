@@ -40,7 +40,7 @@ test.describe("cross-space copy", () => {
 			.click();
 
 		const dialog = page.locator(".q-dialog");
-		await dialog.getByRole("textbox", { name: "Path" }).fill(PUBLISHED);
+		await dialog.getByRole("textbox", { name: "To" }).fill(PUBLISHED);
 		await dialog.getByRole("button", { name: "Copy" }).click();
 
 		// Published, and the private original is untouched.

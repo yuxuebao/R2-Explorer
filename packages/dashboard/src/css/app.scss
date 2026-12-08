@@ -3,6 +3,31 @@
   background-color: #4CAE4F;
 }
 
+// Both file tables lay a row out as a flex line so the name column can
+// ellipsize while the date and size columns keep their width. Global rather
+// than scoped: `table-class` puts the class on a table rendered by q-table,
+// which carries no scope id, so a scoped copy silently matched nothing.
+.file-list table,
+.file-list tbody,
+.file-list thead {
+  width: 100%;
+  display: block;
+}
+
+.file-list td:first-of-type,
+.file-list th:first-of-type {
+  overflow-x: hidden;
+  white-space: nowrap;
+  flex-grow: 1;
+  text-overflow: ellipsis;
+}
+
+.file-list tr {
+  display: flex;
+  width: 100%;
+  justify-content: center;
+}
+
 $xs-breakpoint: 718px;
 $sm-breakpoint: 1024px;
 $md-breakpoint: 1439px;

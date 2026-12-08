@@ -13,22 +13,122 @@ function publicManagerConfig() {
 /** Application-side upload ceiling, matched by the worker's storage budget. */
 export const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024;
 
-function mapFile(obj, prefix) {
+export function mapFile(obj, prefix) {
 	const date = new Date(obj.uploaded);
+	const valid = !Number.isNaN(date.getTime());
 
 	return {
 		...obj,
 		hash: encode(obj.key),
 		nameHash: encode(obj.key.replace(prefix, "")),
 		name: obj.key.replace(prefix, ""),
-		lastModified: timeSince(date),
-		timestamp: date.getTime(),
+		lastModified: valid ? timeSince(date) : "--",
+		timestamp: valid ? date.getTime() : 0,
 		size: bytesToSize(obj.size),
 		sizeRaw: obj.size,
 		type: "file",
 		icon: "article",
 		color: "grey",
 	};
+}
+
+/**
+ * The name, date and size columns every file table uses.
+ *
+ * `foldersFirst` is not cosmetic: the private table opens sorted descending on
+ * the name column, so it keeps folders on top by sorting them *last*. Passing
+ * the flag through rather than flipping the table's default keeps both views
+ * looking the way they did.
+ */
+export function fileColumns({ dateField, dateLabel, foldersFirst = true }) {
+	const folderRank = foldersFirst ? -1 : 1;
+	return [
+		{
+			name: "name",
+			required: true,
+			label: "Name",
+			align: "left",
+			field: "name",
+			sortable: true,
+			sort: (a, b, rowA, rowB) => {
+				if (rowA.type !== rowB.type)
+					return rowA.type === "folder" ? folderRank : -folderRank;
+				return a.localeCompare(b);
+			},
+		},
+		{
+			name: dateField,
+			required: true,
+			label: dateLabel,
+			align: "left",
+			field: dateField,
+			sortable: true,
+			sort: (a, b, rowA, rowB) => rowA.timestamp - rowB.timestamp,
+		},
+		{
+			name: "size",
+			required: true,
+			label: "Size",
+			align: "left",
+			field: "size",
+			sortable: true,
+			sort: (a, b, rowA, rowB) => rowA.sizeRaw - rowB.sizeRaw,
+		},
+		{ name: "options", label: "", sortable: false },
+	];
+}
+
+/**
+ * One notification shape for a failed request.
+ *
+ * The three copies of this had already drifted on which field they read
+ * (`msg` vs `message`) and on the fallback text, so the same failure looked
+ * different depending on which button caused it.
+ */
+export function notifyApiError(q, error, options = {}) {
+	q.notify({
+		type: "negative",
+		message:
+			options.message ??
+			error?.response?.data?.msg ??
+			error?.message ??
+			"Request failed",
+		timeout: options.timeout ?? 8000,
+	});
+}
+
+/**
+ * Run a folder operation under one progress notification.
+ *
+ * A folder action is a cursor loop, and every caller showed the same three
+ * states: a spinner with an object count, a done toast naming the destination,
+ * and a dismissal when the loop throws. Six copies of that sequence is six
+ * places to get the dismissal wrong.
+ */
+export async function runFolderProgress(q, { start, task, done }) {
+	const notif = q.notify({
+		group: false,
+		spinner: true,
+		message: start,
+		caption: "0 objects",
+		timeout: 0,
+	});
+	try {
+		const result = await runFolderBatches(task, (count) =>
+			notif({ caption: `${count} objects` }),
+		);
+		notif({
+			icon: "done",
+			spinner: false,
+			caption: done.caption,
+			message: done.message,
+			timeout: 2500,
+		});
+		return result;
+	} catch (error) {
+		notif();
+		throw error;
+	}
 }
 
 export function sleep(ms) {

@@ -119,7 +119,14 @@ import FileRowMenu from "pages/files/FileRowMenu.vue";
 import { useQuasar } from "quasar";
 import { useMainStore } from "stores/main-store";
 import { defineComponent } from "vue";
-import { ROOT_FOLDER, apiHandler, decode, encode } from "../../appUtils";
+import {
+	ROOT_FOLDER,
+	apiHandler,
+	decode,
+	encode,
+	fileColumns,
+	notifyApiError,
+} from "../../appUtils";
 
 export default defineComponent({
 	name: "FilesIndexPage",
@@ -137,59 +144,12 @@ export default defineComponent({
 		cursor: null,
 		hasMore: true,
 		searchQuery: "",
-		columns: [
-			{
-				name: "name",
-				required: true,
-				label: "Name",
-				align: "left",
-				field: "name",
-				sortable: true,
-				sort: (a, b, rowA, rowB) => {
-					if (rowA.type === "folder") {
-						if (rowB.type === "folder") {
-							// both are folders
-							return a.localeCompare(b);
-						}
-						// only first is folder
-						return 1;
-					}
-					if (rowB.type === "folder") {
-						// only second is folder
-						return -1;
-					}
-					// none is folder
-					return a.localeCompare(b);
-				},
-			},
-			{
-				name: "lastModified",
-				required: true,
-				label: "Last Modified",
-				align: "left",
-				field: "lastModified",
-				sortable: true,
-				sort: (a, b, rowA, rowB) => {
-					return rowA.timestamp - rowB.timestamp;
-				},
-			},
-			{
-				name: "size",
-				required: true,
-				label: "Size",
-				align: "left",
-				field: "size",
-				sortable: true,
-				sort: (a, b, rowA, rowB) => {
-					return rowA.sizeRaw - rowB.sizeRaw;
-				},
-			},
-			{
-				name: "options",
-				label: "",
-				sortable: false,
-			},
-		],
+		// Folders sort last because the table opens on a descending name sort.
+		columns: fileColumns({
+			dateField: "lastModified",
+			dateLabel: "Last Modified",
+			foldersFirst: false,
+		}),
 	}),
 	computed: {
 		selectedBucket: function () {
@@ -375,12 +335,7 @@ export default defineComponent({
 			}
 		},
 		notifyError(error) {
-			this.q.notify({
-				type: "negative",
-				message:
-					error?.response?.data?.msg ?? error?.message ?? "Request failed",
-				timeout: 8000,
-			});
+			notifyApiError(this.q, error);
 		},
 	},
 	created() {
@@ -407,25 +362,3 @@ export default defineComponent({
 	},
 });
 </script>
-
-<style>
-.file-list table , .file-list tbody , .file-list thead {
-  width: 100%;
-  display: block;
-}
-
-
-.file-list td:first-of-type, .file-list th:first-of-type {
-  overflow-x: hidden;
-  white-space: nowrap;
-  flex-grow: 1;
-  text-overflow: ellipsis;
-}
-
-.file-list tr {
-  display: flex;
-  width: 100%;
-  justify-content: center;
-
-}
-</style>

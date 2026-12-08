@@ -68,109 +68,62 @@
       </q-card-actions>
     </q-card>
   </q-dialog>
-  <q-dialog v-model="moveModal" @hide="reset">
-    <q-card style="min-width: 420px;">
-      <q-card-section class="row column" v-if="row">
-        <q-avatar class="q-mb-md" icon="drive_file_move" color="teal" text-color="white" />
-        <div class="q-mb-sm">Move <code>{{row.name}}</code> to</div>
-        <template v-if="isFolder">
-          <q-input
-            v-model="moveInto"
-            label="Into folder"
-            dense
-            outlined
-            class="q-mb-sm"
-            hint="Parent path; leave empty for the top level"
-            @keyup.enter="moveConfirm"
-          />
-          <q-input v-model="moveName" label="As" dense outlined hint="Folder name" @keyup.enter="moveConfirm" />
-          <div class="text-caption text-grey">
-            Lands in <code>{{moveTarget || "…"}}</code>. If that folder already exists the two are
-            merged: files with the same name are replaced, everything else is kept.
-          </div>
-        </template>
-        <template v-else>
-          <q-input v-model="moveDestination" label="Path" dense outlined :hint="moveHint" @keyup.enter="moveConfirm" />
-          <div class="text-caption text-grey">
-            Moving stays inside <code>{{selectedBucket}}</code>. A file already at the path is replaced.
-          </div>
-        </template>
-      </q-card-section>
+  <move-copy-dialog
+    v-model="moveOpen"
+    :row="moveRow"
+    heading="Move to…"
+    confirm-label="Move"
+    color="teal"
+    :loading="loading"
+    hint="File path, e.g. reports/q1.pdf"
+    folder-note="If that folder already exists the two are merged: files with the same name are replaced, everything else is kept."
+    :file-note="`Moving stays inside ${selectedBucket}. A file already at the path is replaced.`"
+    @submit="submitMove"
+  />
 
-      <q-card-actions align="right">
-        <q-btn flat label="Cancel" color="primary" v-close-popup />
-        <q-btn flat label="Move" color="teal" :loading="loading" :disable="!moveReady" @click="moveConfirm" />
-      </q-card-actions>
-    </q-card>
-  </q-dialog>
-  <q-dialog v-model="copyModal" @hide="reset">
-    <q-card style="min-width: 420px;">
-      <q-card-section class="row column" v-if="row">
-        <q-avatar class="q-mb-md" icon="content_copy" color="teal" text-color="white" />
-        <div class="q-mb-sm">Copy <code>{{row.name}}</code> to the public space</div>
-        <template v-if="isFolder">
-          <q-input
-            v-model="copyInto"
-            label="Into folder"
-            dense
-            outlined
-            class="q-mb-sm"
-            hint="Parent path in the public space; empty for the top level"
-            @keyup.enter="copyConfirm"
-          />
-          <q-input v-model="copyName" label="As" dense outlined hint="Folder name" @keyup.enter="copyConfirm" />
-          <div class="text-caption text-grey">
-            Lands in <code>{{copyTarget || "…"}}</code> there. An existing folder of that name is
-            merged, not replaced; the original stays here and the space's own limits apply.
-          </div>
-        </template>
-        <template v-else>
-          <q-input v-model="copyDestination" label="Path" dense outlined :hint="copyHint" @keyup.enter="copyConfirm" />
-          <div class="text-caption text-grey">
-            The original stays here. Copying only goes to the public space; a file already at
-            the destination is replaced and that space's own limits apply.
-          </div>
-        </template>
-      </q-card-section>
-
-      <q-card-actions align="right">
-        <q-btn flat label="Cancel" color="primary" v-close-popup />
-        <q-btn flat label="Copy" color="teal" :loading="loading" :disable="!copyReady" @click="copyConfirm" />
-      </q-card-actions>
-    </q-card>
-  </q-dialog>
+  <move-copy-dialog
+    v-model="copyOpen"
+    :row="copyRow"
+    mode="copy"
+    heading="Copy to…"
+    confirm-label="Copy"
+    color="teal"
+    :loading="loading"
+    hint="File path inside the public space, e.g. reports/q1.pdf"
+    into-hint="Parent path in the public space; empty for the top level"
+    folder-note="An existing folder of that name is merged, not replaced; the original stays here and the space's own limits apply."
+    file-note="The original stays here. Copying only goes to the public space; a file already at the destination is replaced and that space's own limits apply."
+    @submit="submitCopy"
+  />
 </template>
 
 <script>
+import MoveCopyDialog from "components/utils/MoveCopyDialog.vue";
 import { useQuasar } from "quasar";
 import {
 	ROOT_FOLDER,
 	apiHandler,
 	decode,
-	encode,
-	runFolderBatches,
+	notifyApiError,
+	runFolderProgress,
 } from "src/appUtils";
-import { joinFolder, nameOf, parentOf, trimPath } from "src/folderPath";
+import { trimPath } from "src/folderPath";
 import { useMainStore } from "stores/main-store";
 import { defineComponent } from "vue";
 
 export default defineComponent({
 	name: "FileOptions",
+	components: { MoveCopyDialog },
 	data: () => ({
 		row: null,
 		deleteFolderContents: [],
 		deleteModal: false,
 		renameModal: false,
 		updateMetadataModal: false,
-		moveModal: false,
-		moveDestination: "",
-		/** Folder moves name a parent and a name, so an existing one is merged. */
-		moveInto: "",
-		moveName: "",
-		copyModal: false,
-		copyDestination: "",
-		copyInto: "",
-		copyName: "",
+		moveOpen: false,
+		moveRow: null,
+		copyOpen: false,
+		copyRow: null,
 		deleteFolderInnerFilesCount: null,
 		newFolderName: "",
 		renameInput: "",
@@ -193,14 +146,8 @@ export default defineComponent({
 		},
 		openMove: function (row) {
 			if (!row) return;
-			this.row = row;
-			// A folder opens on its current place, so the dialog is a no-op until
-			// the administrator changes one of the two fields; a file keeps the
-			// single path field it always had.
-			this.moveInto = parentOf(row.key);
-			this.moveName = nameOf(row.key);
-			this.moveDestination = row.key;
-			this.moveModal = true;
+			this.moveRow = row;
+			this.moveOpen = true;
 		},
 		/**
 		 * Move within the current bucket, file or folder.
@@ -209,103 +156,37 @@ export default defineComponent({
 		 * there is merged with, which is the only way to combine two trees
 		 * without losing the one that was already published.
 		 */
-		moveConfirm: async function () {
-			const isFolder = this.isFolder;
-			const destination = isFolder
-				? this.moveTarget
-				: trimPath(this.moveDestination);
-
-			if (!destination) {
-				this.q.notify({
-					type: "warning",
-					message: isFolder
-						? "Enter a folder name"
-						: "Enter a destination path",
-				});
-				return;
-			}
-
-			if (!isFolder && destination.endsWith("/")) {
-				this.q.notify({
-					type: "warning",
-					message: "Enter a file path, not a folder",
-				});
-				return;
-			}
-
-			if (destination === this.row.key) {
-				this.q.notify({
-					type: "warning",
-					message: "The destination is already the current path",
-					timeout: 2500,
-				});
-				return;
-			}
-			if (isFolder && destination.startsWith(this.row.key)) {
-				this.q.notify({
-					type: "warning",
-					message: "A folder cannot be moved into itself",
-				});
-				return;
-			}
-
+		submitMove: async function ({ destination, isFolder }) {
 			this.loading = true;
-			const notif = isFolder
-				? this.q.notify({
-						group: false,
-						spinner: true,
-						message: "Moving folder...",
-						caption: "0 objects",
-						timeout: 0,
-					})
-				: null;
-
 			try {
 				if (isFolder) {
-					await runFolderBatches(
-						() =>
+					await runFolderProgress(this.q, {
+						start: "Moving folder...",
+						task: () =>
 							apiHandler.moveFolder(
 								this.selectedBucket,
-								this.row.key,
+								this.moveRow.key,
 								destination,
 							),
-						(count) => notif({ caption: `${count} objects` }),
-					);
+						done: { message: "Folder moved", caption: destination },
+					});
 				} else {
 					await apiHandler.renameObject(
 						this.selectedBucket,
-						this.row.key,
+						this.moveRow.key,
 						destination,
 					);
-				}
-
-				this.moveModal = false;
-				if (notif) {
-					notif({
-						icon: "done",
-						spinner: false,
-						caption: destination,
-						message: "Folder moved",
-						timeout: 2500,
-					});
-				} else {
 					this.q.notify({
 						icon: "done",
 						message: "File moved",
 						timeout: 2500,
 					});
 				}
+
+				this.moveOpen = false;
 				this.$bus.emit("fetchFiles");
 			} catch (error) {
-				if (notif) notif();
-				this.q.notify({
-					type: "negative",
-					message:
-						error?.response?.data?.msg ??
-						error?.response?.data?.message ??
-						error.message,
-					timeout: 6000,
-				});
+				notifyApiError(this.q, error, { timeout: 6000 });
 			} finally {
 				this.loading = false;
 			}
@@ -320,17 +201,11 @@ export default defineComponent({
 		 */
 		openCopy: function (row) {
 			if (!row) return;
-			this.row = row;
-			// The public space mirrors this one, so the same place and name are
-			// the sensible defaults; an existing folder there is merged into.
-			this.copyInto = parentOf(row.key);
-			this.copyName = nameOf(row.key);
-			this.copyDestination = row.key;
-			this.copyModal = true;
+			this.copyRow = row;
+			this.copyOpen = true;
 		},
-		copyConfirm: async function () {
+		submitCopy: async function ({ destination, isFolder }) {
 			const prefix = this.mainStore.publicSpace?.prefix ?? "";
-			const isFolder = this.isFolder;
 
 			// A path pasted from the public page may already start with the
 			// space's prefix; the worker wants it without, once.
@@ -342,28 +217,6 @@ export default defineComponent({
 				return value;
 			};
 
-			const destination = isFolder
-				? joinFolder(stripPrefix(this.copyInto), stripPrefix(this.copyName))
-				: stripPrefix(this.copyDestination);
-
-			if (!destination) {
-				this.q.notify({
-					type: "warning",
-					message: isFolder
-						? "Enter a folder name"
-						: "Enter a destination path",
-				});
-				return;
-			}
-
-			if (!isFolder && destination.endsWith("/")) {
-				this.q.notify({
-					type: "warning",
-					message: "Enter a file path, not a folder",
-				});
-				return;
-			}
-
 			const binding = this.mainStore.publicSpace?.binding;
 			if (!binding) {
 				this.q.notify({
@@ -373,62 +226,42 @@ export default defineComponent({
 				return;
 			}
 
+			const target = stripPrefix(destination);
 			this.loading = true;
-			const notif = isFolder
-				? this.q.notify({
-						group: false,
-						spinner: true,
-						message: "Copying folder...",
-						caption: "0 objects",
-						timeout: 0,
-					})
-				: null;
-
 			try {
 				if (isFolder) {
-					await runFolderBatches(
-						(cursor) =>
+					await runFolderProgress(this.q, {
+						start: "Copying folder...",
+						task: (cursor) =>
 							apiHandler.copyFolder(
 								this.selectedBucket,
-								this.row.key,
-								`${prefix}${destination}`,
+								this.copyRow.key,
+								`${prefix}${target}`,
 								binding,
 								cursor,
 							),
-						(count) => notif({ caption: `${count} objects` }),
-					);
+						done: {
+							message: "Folder copied to the public space",
+							caption: `${prefix}${target}`,
+						},
+					});
 				} else {
 					await apiHandler.copyObject(
 						this.selectedBucket,
-						this.row.key,
-						`${prefix}${destination}`,
+						this.copyRow.key,
+						`${prefix}${target}`,
 						binding,
 					);
-				}
-
-				this.copyModal = false;
-				if (notif) {
-					notif({
-						icon: "done",
-						spinner: false,
-						caption: `${prefix}${destination}`,
-						message: "Folder copied to the public space",
-						timeout: 2500,
-					});
-				} else {
 					this.q.notify({
 						icon: "done",
 						message: "Copied to the public space",
 						timeout: 2500,
 					});
 				}
+
+				this.copyOpen = false;
 			} catch (error) {
-				if (notif) notif();
-				this.q.notify({
-					type: "negative",
-					message: error?.response?.data?.msg ?? error.message,
-					timeout: 6000,
-				});
+				notifyApiError(this.q, error, { timeout: 6000 });
 			} finally {
 				this.loading = false;
 			}
@@ -532,12 +365,7 @@ export default defineComponent({
 			}
 		},
 		notifyError(error) {
-			this.q.notify({
-				type: "negative",
-				message:
-					error?.response?.data?.msg ?? error?.message ?? "Request failed",
-				timeout: 8000,
-			});
+			notifyApiError(this.q, error);
 		},
 		deleteConfirm: async function () {
 			if (this.row.type === "folder") {
@@ -547,37 +375,17 @@ export default defineComponent({
 
 				this.deleteModal = false;
 
-				const notif = this.q.notify({
-					group: false,
-					spinner: true,
-					message: "Deleting folder...",
-					caption: "0 objects",
-					timeout: 0,
-				});
-
 				try {
 					// One page per request, the folder marker included: deleting
 					// key by key from here left the marker behind and each round
 					// trip only removed one object.
-					await runFolderBatches(
-						() => apiHandler.deleteFolder(this.selectedBucket, folderKey),
-						(count) => notif({ caption: `${count} objects` }),
-					);
-
-					notif({
-						icon: "done",
-						spinner: false,
-						caption: folderKey,
-						message: "Folder deleted",
-						timeout: 2500,
+					await runFolderProgress(this.q, {
+						start: "Deleting folder...",
+						task: () => apiHandler.deleteFolder(this.selectedBucket, folderKey),
+						done: { message: "Folder deleted", caption: folderKey },
 					});
 				} catch (error) {
-					notif();
-					this.q.notify({
-						type: "negative",
-						message: error?.response?.data?.msg ?? error.message,
-						timeout: 6000,
-					});
+					notifyApiError(this.q, error, { timeout: 6000 });
 				}
 			} else {
 				this.deleteModal = false;
@@ -603,14 +411,10 @@ export default defineComponent({
 			this.deleteModal = false;
 			this.renameModal = false;
 			this.updateMetadataModal = false;
-			this.moveModal = false;
-			this.copyModal = false;
-			this.moveDestination = "";
-			this.moveInto = "";
-			this.moveName = "";
-			this.copyDestination = "";
-			this.copyInto = "";
-			this.copyName = "";
+			this.moveOpen = false;
+			this.copyOpen = false;
+			this.moveRow = null;
+			this.copyRow = null;
 			this.renameInput = "";
 			this.updateCustomMetadata = [];
 			this.updateHttpMetadata = [];
@@ -631,35 +435,6 @@ export default defineComponent({
 		},
 	},
 	computed: {
-		isFolder: function () {
-			return this.row?.type === "folder";
-		},
-		/**
-		 * Where a folder lands: `<into>/<as>/`.
-		 *
-		 * Keeping the name separate is what makes a merge possible — the target
-		 * path may already be an existing folder, and the worker merges into it
-		 * instead of replacing it.
-		 */
-		moveTarget: function () {
-			return joinFolder(this.moveInto, this.moveName);
-		},
-		copyTarget: function () {
-			return joinFolder(this.copyInto, this.copyName);
-		},
-		moveReady: function () {
-			return this.isFolder
-				? Boolean(this.moveTarget)
-				: Boolean(this.moveDestination);
-		},
-		copyReady: function () {
-			return this.isFolder
-				? Boolean(this.copyTarget)
-				: Boolean(this.copyDestination);
-		},
-		/** Only a file uses a single path field; a folder names two things. */
-		moveHint: () => "File path, e.g. reports/q1.pdf",
-		copyHint: () => "File path inside the public space, e.g. reports/q1.pdf",
 		selectedBucket: function () {
 			return this.$route.params.bucket;
 		},

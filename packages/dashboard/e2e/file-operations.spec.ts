@@ -173,7 +173,7 @@ test.describe("File operations", () => {
 
 			const dialog = page.locator(".q-dialog");
 			await dialog
-				.getByRole("textbox", { name: "Path" })
+				.getByRole("textbox", { name: "To" })
 				.fill("e2e-publish-me.txt");
 			await dialog.getByRole("button", { name: "Copy" }).click();
 
