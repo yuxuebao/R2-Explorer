@@ -54,15 +54,28 @@ export function R2Explorer(config?: R2ExplorerConfig)
 - `/api/buckets/:bucket` - List objects
 - `/api/buckets/:bucket/:key` - Get/Head/Post object
 - `/api/buckets/:bucket/move` - Move objects
+- `/api/buckets/:bucket/copy` - Copy objects, including across buckets
 - `/api/buckets/:bucket/folder` - Create folders
+- `/api/buckets/:bucket/folder/move` - Move a folder
+- `/api/buckets/:bucket/folder/copy` - Copy a folder
+- `/api/buckets/:bucket/folder/delete` - Delete a folder
 - `/api/buckets/:bucket/upload` - Upload files
-- `/api/buckets/:bucket/multipart/*` - Multipart upload endpoints
+- `/api/buckets/:bucket/multipart/create` - Start a multipart upload
+- `/api/buckets/:bucket/multipart/upload` - Upload one part
+- `/api/buckets/:bucket/multipart/complete` - Commit the parts
 - `/api/buckets/:bucket/delete` - Delete objects
+- `/api/buckets/:bucket/:key/head` - Head an object (GET form, for clients that cannot send HEAD)
 - `/api/buckets/:bucket/:key/share` - Create public share link
 - `/api/buckets/:bucket/shares` - List all share links
 - `/api/buckets/:bucket/share/:shareId` - Delete/revoke share link
-- `/share/:shareId` - Public access to shared file (no auth required)
 - `/api/emails/send` - Send emails
+- `/api/public/settings` - Read and update the public space settings
+- `/api/public/clear` - Delete every file in the public space
+- `/api/public/copy-to-private` - Copy the public space into a private bucket
+- `/share/:shareId` - Public access to shared file (no auth required)
+- `/public/session` - Whether this browser holds the dashboard credentials
+- `/public/config` - Public space settings a visitor may see
+- `/pub` and `/pub/*` - Anonymous public space (upload key required to write)
 
 #### 2. Dashboard Package (`packages/dashboard/`)
 - **Technology:** Vue 3, Quasar Framework, Vite
@@ -224,7 +237,12 @@ Two authentication methods supported:
 - **Basic Auth:** Hono's `basicAuth` middleware with custom verifier
 - **Cloudflare Access:** `@hono/cloudflare-access` middleware
 
-Middleware chain: CORS → ReadOnly → Authentication → API Routes
+Middleware chain: CORS → RateLimit → ReadOnly → Authentication → API Routes
+
+`RateLimit` runs first so an abusive client cannot spend Workers request quota,
+PBKDF2 CPU or R2 operations. `ReadOnly` blocks the write verbs on `/api/*`,
+`/pub` and `/pub/*`. Authentication is assembled only when `basicAuth` or
+`cfAccessTeamName` is configured; with neither, `/api/*` is open by design.
 
 ### 5. Read-Only Mode
 - Default mode for safety
@@ -322,11 +340,13 @@ export class MyEndpoint extends OpenAPIRoute {
 
 ### Publishing Updates
 
-1. Update version in `packages/worker/package.json`
+Versions are owned by changesets; do not edit a `package.json` version by hand.
+
+1. Add a changeset describing the change: `pnpm changeset`
 2. Build: `pnpm build`
-3. Package: `pnpm package`
-4. Publish: `pnpm publish-npm`
-5. Update template dependency version
+3. Package and lint the tarball: `pnpm package`
+4. Publish every pending changeset: `pnpm release` (runs `build`, `publint` and `changeset publish`)
+5. Update the template dependency version to the published one
 
 ## Important Files Reference
 
@@ -378,7 +398,7 @@ export class MyEndpoint extends OpenAPIRoute {
 5. **R2 Bucket Access:** Ensure Worker only has necessary R2 permissions
 6. **Share Links:** 
    - Share metadata stored in `.r2-explorer/sharable-links/` prefix
-   - Passwords hashed with SHA-256
+   - Passwords hashed with PBKDF2-SHA256, 100,000 iterations and a 16-byte salt
    - Expiration checked on every access
    - Public `/share/:shareId` endpoint bypasses authentication
    - Consider setting download limits for sensitive files

@@ -320,15 +320,18 @@ into a browser textarea costs more than it is worth.
 The public bucket is no longer listed as a regular bucket: it is a separate
 view, and its settings object sits beside the files it governs. The dashboard
 shows a **Public** button in the sidebar (it opens `/public`) and a **Settings**
-page with the four editable values, the remaining room, and two maintenance
-actions:
+page with the four editable values, the remaining room, and one maintenance
+action:
 
-- **Copy to private space** keeps the originals and copies the batch into the
-  private bucket, root-relative (`share/docs/q1.pdf` becomes `docs/q1.pdf`).
-  Existing files are skipped unless "overwrite" is requested; a caller repeats
-  the request with the returned `cursor` while `hasMore` is true.
 - **Clear public space** deletes every file under `share/` in batches. The
   upload key and the limits are kept.
+
+Copying the space into the private bucket is an API call, not a button:
+`POST /api/public/copy-to-private` keeps the originals and copies the batch
+root-relative (`share/docs/q1.pdf` becomes `docs/q1.pdf`). Existing files are
+skipped unless `overwrite` is requested. Send `keys` for a specific set, or
+repeat the request with the returned `cursor` while `hasMore` is true to walk the
+whole space.
 
 A file's context menu offers **Move to…**, which can move it to another folder
 in the same bucket or publish it in the public space. Files refuse to move into

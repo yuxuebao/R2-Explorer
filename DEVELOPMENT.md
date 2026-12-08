@@ -1,55 +1,65 @@
-# Development instruction for R2 Explorer
+# Development
 
-## Build and publish Dashboard into Dev
+Two packages ship from this repository: the Worker (`packages/worker`, published
+as `r2-explorer`) and the dashboard (`packages/dashboard`, a Quasar SPA deployed
+to Cloudflare Pages). Both are driven by the root `package.json` scripts — there
+is no Makefile.
+
+Everything needs pnpm. Install once from the repository root:
 
 ```bash
-make build-dashboard
-wrangler pages publish --branch dev --project-name r2-explorer-dashboard dist/
+pnpm install
 ```
 
-## Build and publish Dashboard into Production
+## Dashboard
 
 ```bash
-cd packages/dashboard/
-npm run build
-wrangler pages publish --branch main --project-name r2-explorer-dashboard dist/
+pnpm build-dashboard   # quasar build -> packages/dashboard/dist/spa/
+pnpm deploy-dashboard  # wrangler pages deploy --branch main
+pnpm deploy-dashboard-dev
 ```
 
-## Manually publish worker
+Day-to-day development runs the Quasar dev server:
 
 ```bash
-cd worker
-export RELEASE_VERSION=v1.0.0
-node packages/config/preparePublish.js
-npm run build
-npm publish --access public
+pnpm --filter r2-explorer-dashboard dev
 ```
 
-
-## Generate PWA assets
+## Worker
 
 ```bash
-cd packages/dashboard/public/img
-convert logo.png -resize '192x192' android-chrome-192x192.png
-convert logo.png -resize '512x512' android-chrome-512x512.png
-convert logo.png -resize '154x154' -gravity center -background transparent -extent 192x192 android-chrome-maskable-192x192.png
-convert logo.png -resize '410x410' -gravity center -background transparent -extent 512x512 android-chrome-maskable-512x512.png
-convert logo.png -resize '180x180' -background white apple-touch-icon.png
-convert logo.png -resize '60x60' -background white apple-touch-icon-60x60.png
-convert logo.png -resize '76x76' -background white apple-touch-icon-76x76.png
-convert logo.png -resize '120x120' -background white apple-touch-icon-120x120.png
-convert logo.png -resize '180x180' -background white apple-touch-icon-180x180.png
-convert logo.png -resize '152x152' -background white apple-touch-icon-152x152.png
-convert logo.png -resize '16x16' favicon-16x16.png
-convert logo.png -resize '32x32' favicon-32x32.png
-convert logo.png -resize '144x144' msapplication-icon-144x144.png
-convert logo.png -resize '150x150' -background transparent -compose Copy -gravity center -extent 270x270 mstile-150x150.png
-convert logo.png -resize '512x512' safari-pinned-tab.svg
+pnpm build-worker      # bundle into packages/worker/dist/
+pnpm deploy-dev-worker # wrangler deploy with the dev entry point
+```
 
+Releases are published from the root, through changesets:
 
-cd packages/dashboard-v2/public
+```bash
+pnpm changeset     # describe the change
+pnpm release       # build, publint the tarball, then changeset publish
+```
+
+## Tests
+
+```bash
+pnpm lint       # biome over src, tests and e2e
+pnpm test       # worker (tsc + vitest) and dashboard (vitest)
+pnpm test:e2e   # builds the dashboard, then playwright
+pnpm verify     # lint + unit + e2e + build, the pre-push gate
+```
+
+## Regenerating the PWA icons
+
+The source image is `packages/dashboard/public/logo.png`; the generated icons
+live in `packages/dashboard/public/icons/`. ImageMagick is required.
+
+```bash
+cd packages/dashboard/public
 convert logo.png -resize '128x128' icons/favicon-128x128.png
-convert logo.png -resize '96x96' icons/favicon-96x96.png
-convert logo.png -resize '32x32' icons/favicon-32x32.png
-convert logo.png -resize '16x16' icons/favicon-16x16.png
+convert logo.png -resize '96x96'   icons/favicon-96x96.png
+convert logo.png -resize '32x32'   icons/favicon-32x32.png
+convert logo.png -resize '16x16'   icons/favicon-16x16.png
 ```
+
+`packages/dashboard-v2/` and `packages/config/` no longer exist; `icons/logo.png`
+is the only other asset that needs updating by hand.

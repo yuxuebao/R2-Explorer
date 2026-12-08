@@ -41,13 +41,13 @@ git switch -c feat/public-space-home
 - `scope`：`worker`、`dashboard`、`docs`、`ci`、`deps`、`public-space`、`folder`
 - `subject`：英文小写、祈使语气、不带句末点，例如 `fix(worker): cache public session per caller`
 
-允许例外：合并提交、revert、changesets 自动生成的 `chore: version packages`。`commit-msg` 钩子会校验此格式。
+允许例外：合并提交、revert、changesets 自动生成的 `chore: version packages`。`commit-msg` 钩子会校验此格式，但钩子只在执行过 `pnpm hooks:install`（设置 `core.hooksPath=.githooks`）的本地 clone 里生效；没装就没有校验。
 
 ## 变更集（Changeset）
 
 - 用户可感知的行为、配置、文档站内容：`pnpm changeset`，写清楚「改了什么 / 对使用者的影响」。
 - 纯内部改动（重构、CI、测试、工具）：`pnpm changeset --empty`。
-- CI 通过 `pnpm changeset status --since=origin/main` 校验；不要手改 `CHANGELOG.md`。
+- CI 用 `pnpm changeset status --since=origin/<PR 的目标分支>` 校验；不要手改 `CHANGELOG.md`。
 - 本仓库 `baseBranch` 为 `main`，`r2-explorer-dashboard` 等包在 `.changeset/config.json` 中忽略版本，只有 `r2-explorer` 发包。
 
 ## 代码评审
