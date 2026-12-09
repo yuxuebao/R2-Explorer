@@ -277,6 +277,14 @@ works out of the box — and the dashboard warns until it is changed.
   space in a single call — clearing it is an authenticated dashboard action.
 - Rotate it from the dashboard. Setting a new value takes effect immediately;
   clearing the field restores the shipped default.
+- Managing the space costs the key too, once a custom one exists: the settings
+  write, `/api/public/clear` and `/api/public/copy-to-private` all ask for
+  `X-Upload-Key`. Before a custom key is set there is no secret to check, so
+  those routes stay open — which also means a visitor on an instance without
+  `basicAuth` or Cloudflare Access can set the key first. Deploy with dashboard
+  credentials if the space needs a private administrator. A space locked this
+  way is recoverable: delete `.r2-explorer/public-space.json` in the bucket
+  (`wrangler r2 object delete`) and the shipped default returns.
 
 Pass the key in a header, not in the URL:
 
