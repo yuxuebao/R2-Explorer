@@ -4,7 +4,9 @@ import { z } from "zod";
 import { requireBucket } from "../../../foundation/buckets";
 import { decodeKey } from "../../../foundation/encoding";
 import {
+	MAX_PUBLIC_OBJECT_BYTES,
 	assertKeyInsidePublicSpace,
+	getPublicSettings,
 	quotaPrefixFor,
 } from "../../../foundation/publicSpace";
 import {
@@ -14,6 +16,7 @@ import {
 	assertStorageQuota,
 	cachedStorageUsage,
 	endMultipartBudget,
+	measureStorageUsage,
 	multipartTotal,
 } from "../../../foundation/quota";
 import { multipartRecoveryKey } from "../../../foundation/shares";
@@ -118,12 +121,21 @@ export class CompleteUpload extends OpenAPIRoute {
 		const quotaPrefix = quotaPrefixFor(c.get("config"), data.params.bucket);
 		if (quotaPrefix) assertKeyInsidePublicSpace(key, "key");
 
+		// The budgets are the destination's. A commit into `share/` answers to
+		// the space's 1 GB cap and 95 MB per-object ceiling, not the bucket's
+		// 8 GB / 1 GB defaults — the same limits the single `put` route applies.
+		const publicSettings = quotaPrefix ? await getPublicSettings(c) : undefined;
+		const maxBytes = publicSettings?.maxBytes ?? MAX_TOTAL_BYTES;
+		const maxObjectBytes = publicSettings
+			? MAX_PUBLIC_OBJECT_BYTES
+			: MAX_OBJECT_BYTES;
+
 		const multipartUpload = await bucket.resumeMultipartUpload(key, uploadId);
 
 		// Second line of defence: parts are checked as they arrive, but confirm
 		// the recorded total before the object becomes visible.
 		const accepted = multipartTotal(uploadId);
-		if (accepted !== undefined && accepted > MAX_OBJECT_BYTES) {
+		if (accepted !== undefined && accepted > maxObjectBytes) {
 			endMultipartBudget(uploadId);
 			return Response.json(
 				{ msg: "Multipart upload exceeds the object budget" },
@@ -151,7 +163,9 @@ export class CompleteUpload extends OpenAPIRoute {
 					Math.max(0, accepted - previousSize),
 					{
 						prefix: quotaPrefix,
+						maxBytes: publicSettings?.maxBytes,
 						maxObjectBytes: Number.POSITIVE_INFINITY,
+						overQuotaStatus: publicSettings ? 507 : undefined,
 					},
 				);
 			}
@@ -171,8 +185,7 @@ export class CompleteUpload extends OpenAPIRoute {
 			// commit.
 			const cachedTotal = cachedStorageUsage(data.params.bucket, quotaPrefix);
 			const nearTotalCap =
-				cachedTotal !== undefined &&
-				cachedTotal + MAX_OBJECT_BYTES > MAX_TOTAL_BYTES;
+				cachedTotal !== undefined && cachedTotal + maxObjectBytes > maxBytes;
 			if (previous && nearTotalCap) {
 				recoveryKey = await snapshotObject(bucket, key, uploadId);
 			}
@@ -189,9 +202,23 @@ export class CompleteUpload extends OpenAPIRoute {
 			// A client that understated its parts is caught here: the committed
 			// object must fit both budgets, and one that does not is removed
 			// rather than left occupying storage it was never allowed to take.
-			const used = cachedStorageUsage(data.params.bucket, quotaPrefix);
-			const overObject = result.size > MAX_OBJECT_BYTES;
-			const overTotal = used !== undefined && used > MAX_TOTAL_BYTES;
+			//
+			// When this isolate holds no cached total (cold isolate, or an
+			// upload whose parts landed elsewhere) the adjustment above was a
+			// no-op and the cached read is undefined. Measuring instead of
+			// trusting the cache is what keeps the total budget from being
+			// skipped entirely on such a commit.
+			let used = cachedStorageUsage(data.params.bucket, quotaPrefix);
+			if (used === undefined) {
+				used = await measureStorageUsage(
+					bucket,
+					data.params.bucket,
+					quotaPrefix,
+					maxBytes,
+				);
+			}
+			const overObject = result.size > maxObjectBytes;
+			const overTotal = used > maxBytes;
 			if (overObject || overTotal) {
 				endMultipartBudget(uploadId);
 
@@ -217,7 +244,9 @@ export class CompleteUpload extends OpenAPIRoute {
 					{
 						msg: overObject
 							? "Multipart upload exceeds the object budget"
-							: "Bucket storage quota exceeded",
+							: quotaPrefix
+								? "Public space storage quota exceeded"
+								: "Bucket storage quota exceeded",
 					},
 					{ status: overObject ? 413 : 507 },
 				);

@@ -4,7 +4,9 @@ import { z } from "zod";
 import { requireBucket } from "../../../foundation/buckets";
 import { decodeKey } from "../../../foundation/encoding";
 import {
+	MAX_PUBLIC_OBJECT_BYTES,
 	assertKeyInsidePublicSpace,
+	getPublicSettings,
 	quotaPrefixFor,
 } from "../../../foundation/publicSpace";
 import {
@@ -69,6 +71,14 @@ export class PartUpload extends OpenAPIRoute {
 		const quotaPrefix = quotaPrefixFor(c.get("config"), data.params.bucket);
 		if (quotaPrefix) assertKeyInsidePublicSpace(key, "key");
 
+		// The per-object ceiling follows the destination's policy: a file that
+		// the single `put` route refuses above 95 MB must not assemble to
+		// 1 GB just because it arrived in parts.
+		const publicSettings = quotaPrefix ? await getPublicSettings(c) : undefined;
+		const maxObjectBytes = publicSettings
+			? MAX_PUBLIC_OBJECT_BYTES
+			: MAX_OBJECT_BYTES;
+
 		// Parts occupy storage until the upload completes or is aborted, so the
 		// same per-object and total checks apply to every part.
 		const declaredSize = Number(c.req.header("content-length"));
@@ -84,9 +94,9 @@ export class PartUpload extends OpenAPIRoute {
 			// create time, but it cannot accumulate a 1 GB object from parts
 			// while claiming a much smaller total.
 			const accepted = multipartTotal(data.query.uploadId) ?? 0;
-			if (accepted + declaredSize > MAX_OBJECT_BYTES) {
+			if (accepted + declaredSize > maxObjectBytes) {
 				throw new HTTPException(413, {
-					message: `Multipart upload exceeds the ${MAX_OBJECT_BYTES} byte object limit`,
+					message: `Multipart upload exceeds the ${maxObjectBytes} byte object limit`,
 				});
 			}
 			// Parts already accepted in this isolate are storage that
@@ -94,13 +104,17 @@ export class PartUpload extends OpenAPIRoute {
 			// total has to include them or every part re-checks against the same
 			// understated number. The per-object ceiling is the check above; it
 			// is disabled here so the two do not answer with different messages.
+			// The total budget, however, is the destination's: `share/` may not
+			// grow past the space's own cap through parts.
 			await assertStorageQuota(
 				bucket,
 				data.params.bucket,
 				accepted + declaredSize,
 				{
 					prefix: quotaPrefix,
+					maxBytes: publicSettings?.maxBytes,
 					maxObjectBytes: Number.POSITIVE_INFINITY,
+					overQuotaStatus: publicSettings ? 507 : undefined,
 				},
 			);
 		} catch (error) {

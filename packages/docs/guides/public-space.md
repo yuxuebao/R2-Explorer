@@ -224,7 +224,7 @@ dashboard never shows.
 | Limit | Default | Editable |
 | --- | --- | --- |
 | Space size (the `share/` prefix) | 1 GB | yes, 1 MB – 1 GB |
-| Writes per address per day (upload + delete) | 200 | yes |
+| Writes per address per day (upload, move, delete) | 200 | yes |
 | Requests per address per day (all `/pub/*` and `/public/*`) | 600 | yes |
 | Upload bytes per address per day | 200 MB | yes |
 | Single file | 95 MB | no |
@@ -233,8 +233,10 @@ dashboard never shows.
 ### Why 95 MB and not 100 MB
 
 Workers rejects a request body above 100 MB, headers included. 100 MB could
-never arrive; 95 MB leaves the platform boundary room and needs no multipart
-handling.
+never arrive; 95 MB leaves the platform boundary room and keeps an upload to a
+single request. The multipart path enforces the same 95 MB ceiling and the same
+`share/` total, so assembling an object from parts does not reach around the
+single-upload limits.
 
 ### Why 1 GB and not 8 GB
 

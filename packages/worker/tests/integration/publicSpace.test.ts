@@ -8,6 +8,7 @@ import {
 } from "../../src/foundation/publicSpace";
 import {
 	cachedStorageUsage,
+	resetMultipartBudgets,
 	resetStorageQuotaCache,
 } from "../../src/foundation/quota";
 import { resetRateLimits } from "../../src/foundation/rateLimit";
@@ -1753,6 +1754,114 @@ describe("Public space", () => {
 				expect(body.failed[0].message).toBe("Copy failed");
 				expect(JSON.stringify(body)).not.toMatch(/bucket exploded/i);
 			});
+		});
+	});
+
+	/**
+	 * Multipart is a second door into `share/`, so it has to answer to the
+	 * space's limits rather than the bucket's. These tests exist because it
+	 * once did not: the part path capped a file at 1 GB, the commit compared
+	 * the total against the bucket's 8 GB, and an `.html` assembled from
+	 * parts was never checked at all.
+	 */
+	describe("multipart uploads", () => {
+		function createUpload(
+			app: ReturnType<typeof createTestApp>,
+			key: string,
+			totalSize?: number,
+		) {
+			const size = totalSize === undefined ? "" : `&totalSize=${totalSize}`;
+			return call(
+				app,
+				`/api/buckets/${PUBLIC_BINDING}/multipart/create?key=${encodeURIComponent(base64(key))}${size}`,
+				"POST",
+			);
+		}
+
+		it("refuses a renderable page at the first request", async () => {
+			const app = publicApp();
+
+			const response = await createUpload(app, "share/phish.html", 10);
+
+			expect(response.status).toBe(400);
+			await response.text();
+		});
+
+		it("applies the space's per-file ceiling", async () => {
+			const app = publicApp();
+
+			const response = await createUpload(
+				app,
+				"share/big.bin",
+				MAX_PUBLIC_OBJECT_BYTES + 1,
+			);
+
+			expect(response.status).toBe(413);
+			await response.text();
+		});
+
+		it("applies the space's total ceiling", async () => {
+			const app = publicApp({
+				publicSpace: { bucket: PUBLIC_BINDING, maxBytes: 1024 * 1024 },
+			});
+			const publicBucket = env[PUBLIC_BINDING] as R2Bucket;
+			await publicBucket.put("share/filler.bin", new Uint8Array(1024 * 1024));
+
+			const response = await createUpload(app, "share/second.bin", 10);
+
+			expect(response.status).toBe(507);
+			await response.text();
+		});
+
+		it("measures the space when the completing isolate never saw the parts", async () => {
+			const app = publicApp({
+				publicSpace: { bucket: PUBLIC_BINDING, maxBytes: 1024 * 1024 },
+			});
+			const publicBucket = env[PUBLIC_BINDING] as R2Bucket;
+			const key = "share/cold.bin";
+
+			const created = await createUpload(app, key, 600 * 1024);
+			expect(created.status).toBe(200);
+			const { uploadId } = (await created.json()) as { uploadId: string };
+
+			const part = new Uint8Array(600 * 1024);
+			const uploaded = await call(
+				app,
+				`/api/buckets/${PUBLIC_BINDING}/multipart/upload?key=${encodeURIComponent(base64(key))}&uploadId=${uploadId}&partNumber=1`,
+				"POST",
+				part,
+				{
+					"Content-Length": String(part.byteLength),
+					"Content-Type": "application/octet-stream",
+				},
+			);
+			expect(uploaded.status).toBe(200);
+			const { etag } = (await uploaded.json()) as { etag: string };
+
+			// Another writer fills the space and this isolate forgets the part
+			// ledger: precisely the cold commit whose total check used to be
+			// skipped, leaving a space that holds more than its settings allow.
+			await publicBucket.put("share/filler.bin", new Uint8Array(600 * 1024));
+			resetMultipartBudgets();
+			resetStorageQuotaCache();
+
+			const completed = await call(
+				app,
+				`/api/buckets/${PUBLIC_BINDING}/multipart/complete`,
+				"POST",
+				{
+					uploadId,
+					key: base64(key),
+					parts: [{ etag, partNumber: 1 }],
+				},
+				{ "Content-Type": "application/json" },
+			);
+
+			expect(completed.status).toBe(507);
+			await completed.text();
+			// The object that broke the budget is gone; the filler survives.
+			expect(await publicBucket.head(key)).toBeNull();
+			expect(await publicBucket.head("share/filler.bin")).not.toBeNull();
 		});
 	});
 });

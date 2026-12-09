@@ -247,6 +247,24 @@ export function cachedStorageUsage(
 }
 
 /**
+ * Force a scan of a scope and return its total.
+ *
+ * `assertStorageQuota` answers "may this write proceed" before the bytes
+ * exist; this answers "what does the scope hold now" after a commit whose
+ * size this isolate never tracked. A cold isolate completing a multipart
+ * upload it did not receive the parts for needs the latter: the cache is empty
+ * and nothing warmed it, so the total has to be read rather than adjusted.
+ */
+export async function measureStorageUsage(
+	bucket: R2Bucket,
+	bucketName: string,
+	prefix: string | undefined,
+	capBytes: number,
+): Promise<number> {
+	return await totalBytes(bucket, bucketName, prefix, capBytes);
+}
+
+/**
  * Move the cached total by the size of a completed write or delete.
  *
  * A bucket with no cached total records nothing: the next check lists once and

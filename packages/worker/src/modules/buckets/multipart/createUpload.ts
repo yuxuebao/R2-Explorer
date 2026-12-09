@@ -3,7 +3,11 @@ import { z } from "zod";
 import { requireBucket } from "../../../foundation/buckets";
 import { decodeJson, decodeKey } from "../../../foundation/encoding";
 import {
+	MAX_PUBLIC_OBJECT_BYTES,
+	PUBLIC_PREFIX,
+	assertAllowedPublicExtension,
 	assertKeyInsidePublicSpace,
+	getPublicSettings,
 	quotaPrefixFor,
 } from "../../../foundation/publicSpace";
 import {
@@ -51,7 +55,20 @@ export class CreateUpload extends OpenAPIRoute {
 		const key = decodeKey(data.query.key);
 		// A multipart upload into the public binding belongs to `share/`.
 		const quotaPrefix = quotaPrefixFor(c.get("config"), data.params.bucket);
-		if (quotaPrefix) assertKeyInsidePublicSpace(key, "key");
+		if (quotaPrefix) {
+			assertKeyInsidePublicSpace(key, "key");
+			// The extension rules apply to the assembled object exactly as they
+			// do to a single `put`; checking here refuses an `.html` upload at
+			// the first request rather than after every part has been sent.
+			assertAllowedPublicExtension(key.slice(PUBLIC_PREFIX.length));
+		}
+
+		// A multipart upload into `share/` is still a write into the public
+		// space: it has to answer to the space's own size and per-object
+		// budgets, not to the bucket's. Left at the bucket defaults, this path
+		// could fill `share/` to 8 GB and accept a 1 GB object while the single
+		// `put` route refused both.
+		const publicSettings = quotaPrefix ? await getPublicSettings(c) : undefined;
 
 		// The complete size is known here even though the object arrives in
 		// parts. Older clients omit it and still get the current-usage check.
@@ -59,7 +76,12 @@ export class CreateUpload extends OpenAPIRoute {
 			bucket,
 			data.params.bucket,
 			data.query.totalSize ?? 0,
-			{ prefix: quotaPrefix },
+			{
+				prefix: quotaPrefix,
+				maxBytes: publicSettings?.maxBytes,
+				maxObjectBytes: publicSettings ? MAX_PUBLIC_OBJECT_BYTES : undefined,
+				overQuotaStatus: publicSettings ? 507 : undefined,
+			},
 		);
 
 		const customMetadata = data.query.customMetadata
