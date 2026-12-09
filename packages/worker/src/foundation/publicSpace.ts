@@ -37,7 +37,7 @@ export const PUBLIC_SETTINGS_KEY = ".r2-explorer/public-space.json";
  * Shipped default. A well-known value on purpose: it keeps a fresh deployment
  * usable without configuration, and the dashboard nags until it is changed.
  */
-export const DEFAULT_PUBLIC_PASSWORD = "share";
+export const DEFAULT_PUBLIC_PASSWORD = "Share2Public";
 export const PUBLIC_PASSWORD_HEADER = "X-Upload-Key";
 
 /** Workers rejects a request body above 100 MB, headers included. */

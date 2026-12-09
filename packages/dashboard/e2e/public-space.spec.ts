@@ -5,7 +5,7 @@ import { b64Encode } from "./helpers";
 // Wrangler listens on 127.0.0.1 only; `localhost` resolves to ::1 first on
 // this machine, where the connection is refused (EACCES).
 const BASE = "http://127.0.0.1:8787";
-const KEY = "share";
+const KEY = "Share2Public";
 // The private bucket the e2e deployment binds; cross-space tests land here.
 const PRIVATE_BUCKET = "MY_BUCKET";
 

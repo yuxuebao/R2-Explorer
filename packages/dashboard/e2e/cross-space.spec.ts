@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { BUCKET, deleteObject, uploadFile } from "./helpers";
 
 const BASE = "http://127.0.0.1:8787";
-const UPLOAD_KEY = "share";
+const UPLOAD_KEY = "Share2Public";
 
 const SOURCE = "e2e-cross-copy.txt";
 const PUBLISHED = "e2e-cross-copy-published.txt";

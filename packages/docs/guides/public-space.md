@@ -228,7 +228,7 @@ dashboard never shows.
 | Requests per address per day (all `/pub/*` and `/public/*`) | 600 | yes |
 | Upload bytes per address per day | 200 MB | yes |
 | Single file | 95 MB | no |
-| Upload key | `share` | yes |
+| Upload key | `Share2Public` | yes |
 
 ### Why 95 MB and not 100 MB
 
@@ -263,7 +263,7 @@ uploads. An upload that finds the space full receives `507` and writes nothing.
 
 ## Upload key
 
-The default key is `share`. It is a well-known value on purpose — the space
+The default key is `Share2Public`. It is a well-known value on purpose — the space
 works out of the box — and the dashboard warns until it is changed.
 
 - Only a PBKDF2 hash is stored, in `my-public-bucket/.r2-explorer/public-space.json`.

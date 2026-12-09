@@ -155,7 +155,7 @@ test.describe("File operations", () => {
 		test.afterEach(async ({ request }) => {
 			await deleteObject(request, "e2e-publish-me.txt");
 			await request.delete("http://127.0.0.1:8787/pub/e2e-publish-me.txt", {
-				headers: { "X-Upload-Key": "share" },
+				headers: { "X-Upload-Key": "Share2Public" },
 			});
 		});
 

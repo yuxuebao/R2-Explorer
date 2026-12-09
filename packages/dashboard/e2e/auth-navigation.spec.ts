@@ -1,7 +1,7 @@
 import { type APIRequestContext, expect, test } from "@playwright/test";
 
 const BASE = "http://127.0.0.1:8788";
-const KEY = "share";
+const KEY = "Share2Public";
 const PATH = "e2e-auth-navigation.txt";
 
 async function seed(request: APIRequestContext) {

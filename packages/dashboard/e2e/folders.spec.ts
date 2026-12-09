@@ -2,7 +2,7 @@ import { type APIRequestContext, expect, test } from "@playwright/test";
 import { BUCKET, b64Encode, uploadFile } from "./helpers";
 
 const BASE = "http://127.0.0.1:8787";
-const PUBLIC_KEY = "share";
+const PUBLIC_KEY = "Share2Public";
 
 /** Remove a folder through the API, which is what the UI calls too. */
 async function dropFolder(request: APIRequestContext, prefix: string) {
