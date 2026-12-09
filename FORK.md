@@ -1,0 +1,74 @@
+# 本仓库的发行定位（Fork 声明）
+
+本仓库是 [G4brym/R2-Explorer](https://github.com/G4brym/R2-Explorer) 的独立发行线（independent
+distribution），**不是上游的镜像，也不向上游 npm 包回传**。上游只作为参考实现与安全补丁来源。
+
+## 与上游的关系
+
+| 项目 | 事实 |
+| --- | --- |
+| 上游 | `git@github.com:G4brym/R2-Explorer.git`，远程名 `upstream` |
+| 分叉点 | `develop` / `main` 已包含上游 `main` 全部提交，当前领先，无待同步提交 |
+| 同步方向 | 单向：`upstream/main` → 本仓库 `develop`，从不反向推送 |
+| npm 包 | 上游发布 `r2-explorer`；本仓库**不发布**同名包（见 `.github/workflows/publish.yml` 的仓库守卫） |
+
+## 发布方式
+
+本仓库的产物是**构建物**，不是 npm 包：
+
+```bash
+pnpm build                                   # dashboard + worker
+pnpm --filter r2-explorer package            # 产出 r2-explorer-<version>.tgz
+```
+
+打 `v*` 标签会触发 `.github/workflows/fork-release.yml`：跑 lint、构建、打 tarball 并作为
+Actions artifact 上传。该工作流不执行 `changeset publish`、不写 npm registry。
+
+## 版本语义
+
+发布版本形如 `<upstream-version>-fork.<n>`，例如 `1.2.0-fork.0`，但**仓库内 `packages/worker/package.json`
+的 `version` 始终保持上游基线**（当前 `1.2.0`）：
+
+- 上游升到 `1.3.0`，合入后仓库版本随之变为 `1.3.0`，第一个发叉版本是 `v1.3.0-fork.0`；
+- 同一基线上的自有修复递增标签：`v1.2.0-fork.1`、`v1.2.0-fork.2`；
+- 打包时由 `.github/workflows/fork-release.yml` 从 tag 派生版本写入 `package.json`，只影响该次 CI 的
+  checkout，不回写仓库；
+- 语义：`1.2.0-fork.n` 与 npm 上的 `1.2.0` **不等价**，禁止互相替换。
+
+不在仓库里手改该 `version` 字段：workspace 包的版本变更会让 pnpm 判定依赖状态过期，下一次
+`pnpm <script>` 会先尝试 `pnpm install`。本机（银河麒麟 V10 SP1）的 install 被安全组件拦截，
+会直接以 255 退出，lint / build / test 全部不可用。
+
+## 数据兼容性
+
+R2 桶内的应用数据前缀 `.r2-explorer/`（share 元数据、notes、邮件、`public-space.json`）是
+**磁盘上的命名空间，不是包名**，独立发行线不得更改。改前缀会让既有部署的分享链接、笔记、
+上传密钥全部失联。
+
+## 同步上游的操作
+
+```bash
+git fetch upstream
+git switch develop
+git merge upstream/main          # 冲突在分支上解，不直接落在 main
+pnpm lint && pnpm test && pnpm test:e2e
+git switch main && git merge --no-ff develop
+```
+
+冲突热点（按上游历史改动频率）：`packages/worker/package.json`、`.github/workflows/*`、
+`README.md`、`packages/dashboard/src/appUtils.js`、`files/FileMenu*`、`pages/files/FilesFolderPage.vue`、
+`components/main/LeftSidebar.vue`、`packages/worker/src/index.ts`（路由注册表）。
+
+## 上游化优先级
+
+下列改动属通用能力而非本 fork 特有能力，优先以 PR 形式提交上游，被吸收后本地冲突面永久下降：
+
+1. `packages/worker/src/index.ts` 的集中路由注册；
+2. `foundation/quota.ts` + `foundation/objectWrite.ts` 的统一写入记账；
+3. `modules/buckets/copyObject.ts` / `moveObject.ts` / 文件夹批量操作；
+4. `.github/workflows/*` 与 `scripts/verify.sh`。
+
+## 署名与许可
+
+代码基于上游 MIT 许可发布。`packages/worker/package.json` 的 `author`、`LICENSE` 与上游版权
+声明必须保留；本 fork 的修改以 `contributors` 字段标注，不替换原作者署名。

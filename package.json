@@ -21,7 +21,8 @@
 		"deploy-dev-worker": "pnpm run --filter r2-explorer-dev-worker deploy",
 		"package": "pnpm run --filter r2-explorer package",
 		"changeset": "changeset",
-		"release": "pnpm build && pnpm --filter r2-explorer publint && changeset publish"
+		"release": "pnpm build && pnpm --filter r2-explorer publint && changeset publish",
+		"release:artifact": "pnpm build && pnpm --filter r2-explorer package"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "1.9.4",

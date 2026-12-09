@@ -1,0 +1,70 @@
+name: Fork Release (build artifact)
+
+# 本仓库是独立发行线：产物是构建物 + GitHub Release 附件，不进 npm。
+# 上游的 publish.yml 负责 npm 发布，且带仓库守卫，在 fork 中不会执行。
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    if: github.repository == 'yuxuebao/R2-Explorer'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24.x'
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # 仓库内的 version 保持上游基线（1.2.0），发叉序号在打包时注入：
+      # 这样本地改版本号不会触发 pnpm 的依赖状态重算（该机器上 install 不可用）。
+      - name: Derive the fork version from the tag
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          case "$TAG" in
+            v*-fork.*) ;;
+            *) echo "fork releases must be tagged v<upstream-version>-fork.<n>, got ${TAG}"; exit 1 ;;
+          esac
+          VERSION="${TAG#v}"
+          node -e "
+            const fs=require('node:fs');
+            const p='packages/worker/package.json';
+            const pkg=JSON.parse(fs.readFileSync(p,'utf8'));
+            pkg.version='${VERSION}';
+            fs.writeFileSync(p, JSON.stringify(pkg,null,'\t')+'\n');
+          "
+          echo "packaging as ${VERSION}"
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Build and package
+        run: pnpm release:artifact
+
+      - name: Upload tarball
+        uses: actions/upload-artifact@v4
+        with:
+          name: r2-explorer-${{ github.ref_name }}
+          path: packages/worker/*.tgz
+          if-no-files-found: error
+
+      - name: Attach to GitHub Release
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes \
+            --target main \
+            packages/worker/*.tgz
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

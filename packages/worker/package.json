@@ -45,14 +45,17 @@
 		"typed"
 	],
 	"author": "Gabriel Massadas",
+	"contributors": [
+		"yuxuebao <yuxuebao@msn.com>"
+	],
 	"license": "MIT",
-	"homepage": "https://r2explorer.com",
+	"homepage": "https://github.com/yuxuebao/R2-Explorer#readme",
 	"repository": {
 		"type": "git",
-		"url": "git+https://github.com/G4brym/R2-Explorer.git"
+		"url": "git+https://github.com/yuxuebao/R2-Explorer.git"
 	},
 	"bugs": {
-		"url": "https://github.com/G4brym/R2-Explorer/issues"
+		"url": "https://github.com/yuxuebao/R2-Explorer/issues"
 	},
 	"devDependencies": {
 		"@cloudflare/vitest-pool-workers": "^0.10.15",
