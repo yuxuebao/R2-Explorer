@@ -98,6 +98,43 @@ git push origin pr/<topic>                      # 推到自己的 fork
 `FORK.md`、`.github/workflows/fork-release.yml`、`release:artifact` 脚本、`packages/worker/package.json`
 的 `contributors` 与改向本仓库的 `repository` 字段，都属于 fork 专属改动，**不得**进入上游 PR。
 
+## 维护约定
+
+本仓库由 fork 维护者直接维护（无人审稿的 PR 流程），因此把「什么算可以合入」写成可执行的判据，
+而不是依赖记忆：
+
+**三条分支同线**：`main`、`develop`、`feat/*` 一律快进到同一提交，不做交叉合并。特性开发在
+`feat/*` 上、同步上游在 `develop` 上，两者都通过 `git merge --ff-only develop` 归拢到 `main`。
+
+**合入前验证门**（三条全绿才算通过，任一失败即停在当前分支修）：
+
+```bash
+./scripts/dev-env.sh exec bash -c 'pnpm lint && pnpm test && pnpm test:e2e'
+git status --porcelain      # 必须为空
+```
+
+**同步上游的节奏**：上游有安全补丁时立即同步；无补丁时每月至少一次。同步只在 `develop` 上做，
+冲突在此解决，`main` 只接受已通过验证门的快进。
+
+**标签只在 `main` 上打**：`v<upstream-version>-fork.<n>`，由 `.github/workflows/fork-release.yml`
+打包成 artifact 与 Release。
+
+**回滚**：优先 `git revert <sha>`（保留历史，可再次前进）；确需把分支整体退回旧提交时用
+`git push --force-with-lease origin <sha>:<branch>`，不用裸 `--force`，避免覆盖他处推送。
+
+**变更记账**：用户可见的行为改动写一份 changeset；fork 专属内容（`FORK.md`、
+`.github/workflows/fork-release.yml`、`release:artifact` 脚本、包元数据改向本仓库）不写 changeset，
+因为它们不对应任何发行版本。
+
+**本机环境事实**（换机需重做，否则验证门会假失败）：
+
+| 事实 | 影响 |
+| --- | --- |
+| git 2.25.1，无 `git diff --no-relative`（2.28+ 才有） | `changeset status` 本机跑不了，改用静态脚本校验 mixed changeset；CI 用新版 git 不受影响 |
+| `pnpm install` 被安全组件拦截（退出 255） | 不要手改 workspace 包的 `version`，会让 pnpm 判定依赖过期进而使 lint/build/test 全部不可用 |
+| workerd 需 glibc ≥ 2.32，本机为 2.31 | 所有命令统一走 `./scripts/dev-env.sh exec <cmd>` |
+| `rm` / `os.remove` 被 trash shim 拦在 `/data/.Trash-1000` 权限上 | 删未跟踪文件用 `git clean -f -- <显式路径>` |
+
 ## 署名与许可
 
 代码基于上游 MIT 许可发布。`packages/worker/package.json` 的 `author`、`LICENSE` 与上游版权
