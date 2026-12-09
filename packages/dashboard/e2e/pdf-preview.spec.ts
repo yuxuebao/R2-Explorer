@@ -92,6 +92,25 @@ test.describe("PDF preview", () => {
 		expect(blob?.size).toBe(pdf.length);
 	});
 
+	test("leaves the native viewer unsandboxed", async ({ page }) => {
+		await page.goto(`/${BUCKET}/files`);
+		await expect(page.locator(`text=${key}`)).toBeVisible({ timeout: 10_000 });
+
+		await page.locator(`text=${key}`).dblclick();
+
+		const frame = page.locator("iframe.pdf-frame");
+		await expect(frame).toBeVisible({ timeout: 15_000 });
+
+		// Chrome's built-in PDF viewer is a scripted plugin page. A `sandbox`
+		// attribute — even `allow-same-origin` on its own — makes Chrome show
+		// "This page has been blocked" where the document should be, so the
+		// preview used to be an empty grey panel. The same happens with a `csp`
+		// attribute: the plugin is disabled along with the scripts. The viewer
+		// therefore needs a plain iframe.
+		expect(await frame.getAttribute("sandbox")).toBeNull();
+		expect(await frame.getAttribute("csp")).toBeNull();
+	});
+
 	test("keeps the object's own MIME type when it is not a PDF", async ({
 		page,
 	}) => {
