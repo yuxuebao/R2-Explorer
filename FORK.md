@@ -12,6 +12,23 @@ distribution），**不是上游的镜像，也不向上游 npm 包回传**。�
 | 同步方向 | 单向：`upstream/main` → 本仓库 `develop`，从不反向推送 |
 | npm 包 | 上游发布 `r2-explorer`；本仓库**不发布**同名包（见 `.github/workflows/publish.yml` 的仓库守卫） |
 
+## 包名（决定：不改名）
+
+包名继续沿用 `r2-explorer` / `r2-explorer-dashboard`，**只隔离发布链，不改标识**。理由与代价：
+
+- 改名要同步改动 7 处（两个 workspace 包名、根 `package.json` 的 `--filter`、`template/wrangler.toml`
+  的 assets 路径、`prepareDeploy.js` 的默认 worker 名、`.changeset/config.json` 的 `ignore`、
+  `docs/getting-started/*`），而这些文件恰好位于上游改动最频繁的一档，每次同步都要在此解冲突；
+- 改名会让「把共享核心提回上游」的 patch 里夹带纯改名差异，PR 不可直接采纳；
+- 现状下 npm 上的 `r2-explorer` 仍是上游的包，本仓库不发布同名包，二者不会互相覆盖。
+
+由此产生的三条使用约束：
+
+1. 不要 `pnpm add r2-explorer` 期望拿到本仓库的代码，那装的是上游包；用本仓库产物只能
+   `npm i ./r2-explorer-<version>-fork.<n>.tgz`；
+2. 仓库内的 `packages/*` 一律以 workspace 协议互相引用，不依赖 registry 解析；
+3. 发布只用 `release:artifact` 或 `v*-fork.*` 标签，禁止 `changeset publish`（`publish.yml` 已按仓库名拦截）。
+
 ## 发布方式
 
 本仓库的产物是**构建物**，不是 npm 包：
@@ -67,6 +84,19 @@ git switch main && git merge --no-ff develop
 2. `foundation/quota.ts` + `foundation/objectWrite.ts` 的统一写入记账；
 3. `modules/buckets/copyObject.ts` / `moveObject.ts` / 文件夹批量操作；
 4. `.github/workflows/*` 与 `scripts/verify.sh`。
+
+提交上游的做法（保持 PR 干净，不带 fork 专属内容）：
+
+```bash
+git switch -c pr/<topic> upstream/main          # 从上游头开分支，不是从 develop
+git cherry-pick <commit>                        # 只摘该能力，解掉 public-space 依赖
+git diff --stat upstream/main                   # 确认 fork 专属文件未进入
+git push origin pr/<topic>                      # 推到自己的 fork
+# 在 GitHub 上向 G4brym/R2-Explorer 开 PR
+```
+
+`FORK.md`、`.github/workflows/fork-release.yml`、`release:artifact` 脚本、`packages/worker/package.json`
+的 `contributors` 与改向本仓库的 `repository` 字段，都属于 fork 专属改动，**不得**进入上游 PR。
 
 ## 署名与许可
 
