@@ -106,12 +106,17 @@ git push origin pr/<topic>                      # 推到自己的 fork
 **三条分支同线**：`main`、`develop`、`feat/*` 一律快进到同一提交，不做交叉合并。特性开发在
 `feat/*` 上、同步上游在 `develop` 上，两者都通过 `git merge --ff-only develop` 归拢到 `main`。
 
-**合入前验证门**（三条全绿才算通过，任一失败即停在当前分支修）：
+**合入前验证门**（单一命令，等价于 lint + unit + build + e2e；`CONTRIBUTING.md` 与 `DELIVERY.md`
+描述同一道门，两者以 `scripts/verify.sh` 的实际行为为准）：
 
 ```bash
-./scripts/dev-env.sh exec bash -c 'pnpm lint && pnpm test && pnpm test:e2e'
+pnpm verify                 # = scripts/verify.sh：lint + unit + build + e2e
+pnpm verify:quick           # 迭代时：lint + unit + build
 git status --porcelain      # 必须为空
 ```
+
+`pnpm hooks:install` 会装 `.githooks/`（commit-msg 校验 Conventional Commits，pre-push 对
+`develop`/`main` 跑 `verify:quick`），把门禁从「记得跑」变成「推不动就推不了」。
 
 **同步上游的节奏**：上游有安全补丁时立即同步；无补丁时每月至少一次。同步只在 `develop` 上做，
 冲突在此解决，`main` 只接受已通过验证门的快进。

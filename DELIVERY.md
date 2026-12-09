@@ -8,14 +8,15 @@
 | --- | --- | --- |
 | 开发 | `develop` 及功能分支 | 提交、变更集、测试 |
 | 预发布 | `workflow_dispatch` 触发 Deploy（`ref=develop`） | 独立 Worker 部署，供冒烟验证 |
-| 发布候选 | `main` | changesets 版本 PR |
-| 正式发布 | `publish.yml` | npm 包 `r2-explorer@x.y.z` + GitHub Release |
+| 发布候选 | `main`（与 `develop` 同一提交，快进） | 可打标签的提交 |
+| 正式发布 | 打 `v<upstream-version>-fork.<n>` 标签 | `fork-release.yml` 产 tarball artifact + GitHub Release，**不进 npm** |
 | 回退 | Deploy（`ref=<已验证 SHA>`） | Worker 回滚到指定提交 |
 
-本 fork 的两个重要约束：
+本 fork 的三个重要约束（详见 [`FORK.md`](FORK.md)）：
 
 - `.github/workflows/deploy.yml` **只手动触发**，push 到 `main`/`develop` 不会自动覆盖线上 Worker。
-- `.github/workflows/publish.yml` 仅在 `G4brym/R2-Explorer` 上游仓库执行；fork 中推送 `main` 会被跳过。
+- `.github/workflows/publish.yml` 仅在 `G4brym/R2-Explorer` 上游仓库执行；fork 中推送 `main` 会被跳过，npm 上的 `r2-explorer` 永远由上游发布。
+- `main`、`develop`、`feat/*` 始终保持**同一提交**（只快进，不做交叉合并）。
 
 ## 一次交付的六个步骤
 
@@ -69,21 +70,32 @@ curl -u "$R2_USER:$R2_PASS" -r 0-99 -s -o /dev/null -D - \
 
 ### 5. 合入 main 并发布
 
+三条分支只快进、不交叉合并：
+
 ```bash
 git fetch origin
-git switch main && git pull --ff-only origin main
-git merge --no-ff develop -m "chore: release develop to main"
-git push origin main
+git switch main && git merge --ff-only develop
+git switch feat/public-space && git merge --ff-only develop   # 存在特性分支时
+git push --atomic origin main develop feat/public-space
 ```
 
-推送后 `publish.yml` 执行：lint → build → `publint` → `changesets/action`。有未消费的 changeset 时先生成 `chore: version packages` PR，合并后再发包；发布成功则创建 `vX.Y.Z` GitHub Release。
+发布由标签触发，不走 npm：
 
-若本 fork 需要走上游发布流程，先在上游开 PR，由维护者合并，不在 fork 内手工 `npm publish`。
+```bash
+git tag v1.2.0-fork.0          # 版本语义见 FORK.md
+git push origin v1.2.0-fork.0  # fork-release.yml：校验 → 注入版本 → lint → build → tarball + Release
+```
+
+`fork-release.yml` 会在该次 CI 的 checkout 里把 tag 版本写入 `packages/worker/package.json`，仓库内的
+`version` 保持上游基线不变。本地只想出构建物时用 `pnpm release:artifact`。
+
+若某个改动值得回到上游，按 [`FORK.md`](FORK.md) 的「提交上游的做法」从 `upstream/main` 开分支，不在
+fork 内手工 `npm publish`。
 
 ### 6. 发布后检查
 
-- [ ] npm 上 `r2-explorer@<version>` 可安装，`publint` 无错
-- [ ] GitHub Release `v<version>` 存在且 notes 正确
+- [ ] GitHub Release `v<upstream-version>-fork.<n>` 存在，附带的 tarball 与本次提交一致
+- [ ] tarball 内 `package/package.json` 的 `version` 等于标签去掉 `v` 的值
 - [ ] `template/package.json` 依赖版本与新版本一致（如本次发布涉及模板）
 - [ ] `packages/docs/` 中受影响的指南已更新
 - [ ] 部署环境冒烟仍通过；如有异常按下方回滚
@@ -96,7 +108,12 @@ git push origin main
 - `minor`：新功能、新接口、新配置项（向后兼容）
 - `major`：破坏性变更（权限模型、配置字段删除、API 形状变化）
 
-`r2-explorer` 是唯一发布包；dashboard、docs、github-action、dev-worker 不单独发版。
+`r2-explorer` 是唯一的可发布包；dashboard、docs、github-action、dev-worker 不单独发版。
+
+Changeset 在本 fork 的用途是**记录**用户可见改动、驱动 CHANGELOG，而不是驱动 npm 发版：`.changeset/config.json`
+的 changelog 指向本仓库，版本号由 `v<upstream-version>-fork.<n>` 标签表达，`packages/worker/package.json`
+的 `version` 保持上游基线（见 [`FORK.md`](FORK.md)）。fork 专属改动（`FORK.md`、`fork-release.yml`、
+`release:artifact` 脚本、包元数据改向本仓库）不写 changeset。
 
 ## 回滚
 
@@ -108,9 +125,11 @@ gh workflow run deploy.yml -f ref=<good-commit-sha>
 
 回退后立即重跑第 4 步冒烟。配置错误（如 `R2EXPLORER_CONFIG`）需恢复上一版 Secret 再部署。
 
-**npm 包**：已发布版本不可变，不执行 unpublish。用新的 `patch` 版本修复并发布，同时在 Issue 中记录受影响版本。
+**npm 包**：本 fork 不发布 npm 包，不存在 unpublish 需求。已打出去的 `-fork.<n>` 标签与其 Release 不可变，
+用新的 `-fork.<n+1>` 修复，并在 Issue 中记录受影响版本。
 
-**develop 上的错误提交**：用 `git revert <sha>` 生成新提交并跑完整门禁，不要强推覆盖历史。
+**develop 上的错误提交**：用 `git revert <sha>` 生成新提交并跑完整门禁，不要强推覆盖历史。确需把分支整体
+退回旧提交时用 `git push --force-with-lease origin <sha>:<branch>`，不用裸 `--force`。
 
 ## 交付清单（每次发布前逐项确认）
 
