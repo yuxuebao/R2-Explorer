@@ -1,6 +1,5 @@
 ---
 "r2-explorer": patch
-"r2-explorer-dashboard": patch
 ---
 
 The remaining review findings, mostly small ones with a security edge.

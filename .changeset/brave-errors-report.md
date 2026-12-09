@@ -1,6 +1,5 @@
 ---
 "r2-explorer": patch
-"r2-explorer-dashboard": patch
 ---
 
 The file browser no longer gets stuck behind a failed request, and the

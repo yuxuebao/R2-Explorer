@@ -1,6 +1,5 @@
 ---
 "r2-explorer": patch
-"r2-explorer-dashboard": patch
 ---
 
 Managing the public space is no longer cheaper than writing to it.
