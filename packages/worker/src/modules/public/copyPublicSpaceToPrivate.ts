@@ -2,6 +2,7 @@ import { OpenAPIRoute } from "chanfana";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { listR2Buckets, requireBucket } from "../../foundation/buckets";
+import { contentTypeFor } from "../../foundation/contentTypes";
 import {
 	PUBLIC_PREFIX,
 	normalizePublicKey,
@@ -25,37 +26,6 @@ import type { AppContext } from "../../types";
  * repeats while `hasMore` is true.
  */
 export const MAX_COPY_BATCH = 12;
-
-/**
- * A file uploaded to the public space is stored as `application/octet-stream`
- * on purpose. Copying it into the private space keeps that type, which would
- * make every copy open as a download instead of a preview, so restore a type
- * for the formats the dashboard renders.
- */
-const CONTENT_TYPES: Record<string, string> = {
-	txt: "text/plain",
-	md: "text/markdown",
-	markdown: "text/markdown",
-	json: "application/json",
-	csv: "text/csv",
-	log: "text/plain",
-	pdf: "application/pdf",
-	png: "image/png",
-	jpg: "image/jpeg",
-	jpeg: "image/jpeg",
-	gif: "image/gif",
-	webp: "image/webp",
-	mp3: "audio/mpeg",
-	mp4: "video/mp4",
-	zip: "application/zip",
-};
-
-function contentTypeFor(key: string): string | undefined {
-	const last = key.split("/").pop() ?? key;
-	const dot = last.lastIndexOf(".");
-	if (dot <= 0) return undefined;
-	return CONTENT_TYPES[last.slice(dot + 1).toLowerCase()];
-}
 
 type CopyPlanItem = {
 	sourceKey: string;

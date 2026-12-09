@@ -2,6 +2,7 @@ import { OpenAPIRoute } from "chanfana";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { requireBucket } from "../../foundation/buckets";
+import { resolveContentType } from "../../foundation/contentTypes";
 import { decodeKeyLenient } from "../../foundation/encoding";
 import { isApiReachableKey } from "../../foundation/shares";
 import type { AppContext } from "../../types";
@@ -82,6 +83,14 @@ function setDownloadHeaders(
 	filePath: string,
 ) {
 	object.writeHttpMetadata(headers);
+	// An upload without a browser-supplied MIME type is stored as
+	// octet-stream. Recover a type from the extension so the dashboard's
+	// previewers can render it; an explicit stored type is left untouched.
+	const storedType = headers.get("content-type");
+	const recovered = resolveContentType(storedType, filePath);
+	if (recovered) {
+		headers.set("content-type", recovered);
+	}
 	headers.set("etag", object.httpEtag);
 	headers.set("accept-ranges", "bytes");
 	const fileName = filePath.split("/").pop() || "download";

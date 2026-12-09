@@ -475,6 +475,92 @@ describe("Object Specific Endpoints", () => {
 		});
 	});
 
+	describe("Content-Type recovery on download", () => {
+		const BUCKET_NAME = "MY_TEST_BUCKET_1";
+
+		const get = async (key: string, headers?: Record<string, string>) => {
+			const base64Key = Buffer.from(key, "utf-8").toString("base64");
+			const request = createTestRequest(
+				`/api/buckets/${BUCKET_NAME}/${base64Key}`,
+				"GET",
+				undefined,
+				headers,
+			);
+			return app.fetch(request, env, createExecutionContext());
+		};
+
+		it("recovers a PDF's type when it was stored as octet-stream", async () => {
+			await MY_TEST_BUCKET_1.put("scan.pdf", "%PDF-1.4 data", {
+				httpMetadata: { contentType: "application/octet-stream" },
+			});
+			const response = await get("scan.pdf");
+			expect(response.status).toBe(200);
+			expect(response.headers.get("content-type")).toBe("application/pdf");
+			await response.text();
+		});
+
+		it("recovers the type on a 206 range response too", async () => {
+			await MY_TEST_BUCKET_1.put("scan.pdf", "%PDF-1.4 data", {
+				httpMetadata: { contentType: "application/octet-stream" },
+			});
+			const response = await get("scan.pdf", { Range: "bytes=0-3" });
+			expect(response.status).toBe(206);
+			expect(response.headers.get("content-type")).toBe("application/pdf");
+			await response.text();
+		});
+
+		it("recovers a type when the object has no stored content type at all", async () => {
+			await MY_TEST_BUCKET_1.put("photo.png", "binary", {});
+			const response = await get("photo.png");
+			expect(response.headers.get("content-type")).toBe("image/png");
+			await response.text();
+		});
+
+		it("does not override an explicit, correct content type", async () => {
+			await MY_TEST_BUCKET_1.put("mislabeled.pdf", "not a pdf", {
+				httpMetadata: { contentType: "text/plain" },
+			});
+			const response = await get("mislabeled.pdf");
+			expect(response.headers.get("content-type")).toBe("text/plain");
+			await response.text();
+		});
+
+		it("leaves executable extensions as octet-stream", async () => {
+			await MY_TEST_BUCKET_1.put("page.html", "<script>x</script>", {
+				httpMetadata: { contentType: "application/octet-stream" },
+			});
+			const response = await get("page.html");
+			expect(response.headers.get("content-type")).toBe(
+				"application/octet-stream",
+			);
+			await response.text();
+		});
+
+		it("leaves unknown extensions as octet-stream", async () => {
+			await MY_TEST_BUCKET_1.put("blob.xyzzy", "data", {
+				httpMetadata: { contentType: "application/octet-stream" },
+			});
+			const response = await get("blob.xyzzy");
+			expect(response.headers.get("content-type")).toBe(
+				"application/octet-stream",
+			);
+			await response.text();
+		});
+
+		it("keeps the Content-Disposition attachment and RFC 5987 filename", async () => {
+			await MY_TEST_BUCKET_1.put("扫描件.pdf", "%PDF-1.4", {
+				httpMetadata: { contentType: "application/octet-stream" },
+			});
+			const response = await get("扫描件.pdf");
+			expect(response.headers.get("content-type")).toBe("application/pdf");
+			const asciiName = "扫描件.pdf".replace(/[^\x20-\x7E]/g, "_");
+			expect(response.headers.get("content-disposition")).toBe(
+				`attachment; filename="${asciiName}"; filename*=UTF-8''${encodeURIComponent("扫描件.pdf")}`,
+			);
+			await response.text();
+		});
+	});
+
 	describe("PutMetadata (POST /api/buckets/:bucket/:key/metadata)", () => {
 		// Note: The route might be POST /api/buckets/:bucket/:key based on putMetadata.ts schema.
 		// Adjusting tests if actual route is just /:key
