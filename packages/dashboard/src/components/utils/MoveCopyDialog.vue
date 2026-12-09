@@ -150,8 +150,21 @@ export default defineComponent({
 		},
 		submit() {
 			const isFolder = this.isFolder;
-			const destination = isFolder ? this.target : trimPath(this.destination);
+			// A folder's path is built from the name field, so a whitespace-only
+			// name would land on `"   /"` rather than be caught by the empty
+			// check below. Trim the file path for the same reason: spaces are
+			// never what a pasted path was meant to carry.
+			const destination = isFolder
+				? this.target
+				: trimPath(this.destination).trim();
 
+			if (isFolder && !this.name.trim()) {
+				this.$q.notify({
+					type: "warning",
+					message: "Enter a folder name",
+				});
+				return;
+			}
 			if (!destination) {
 				this.$q.notify({
 					type: "warning",
