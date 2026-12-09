@@ -64,12 +64,16 @@ R2 桶内的应用数据前缀 `.r2-explorer/`（share 元数据、notes、邮�
 
 ## 同步上游的操作
 
+**仅在收到维护者通知后执行**（无定时任务、无自动同步流水线）：
+
 ```bash
 git fetch upstream
 git switch develop
 git merge upstream/main          # 冲突在分支上解，不直接落在 main
-pnpm lint && pnpm test && pnpm test:e2e
-git switch main && git merge --no-ff develop
+pnpm verify                      # lint + unit + build + e2e，全绿才继续
+git switch main && git merge --ff-only develop
+git switch feat/public-space && git merge --ff-only develop
+git push --atomic origin main develop feat/public-space
 ```
 
 冲突热点（按上游历史改动频率）：`packages/worker/package.json`、`.github/workflows/*`、
@@ -118,8 +122,9 @@ git status --porcelain      # 必须为空
 `pnpm hooks:install` 会装 `.githooks/`（commit-msg 校验 Conventional Commits，pre-push 对
 `develop`/`main` 跑 `verify:quick`），把门禁从「记得跑」变成「推不动就推不了」。
 
-**同步上游的节奏**：上游有安全补丁时立即同步；无补丁时每月至少一次。同步只在 `develop` 上做，
-冲突在此解决，`main` 只接受已通过验证门的快进。
+**同步上游的节奏**：**按需触发，收到维护者通知才同步**——不设定时任务、不建自动同步流水线，
+也不在无人要求时主动 merge 上游。同步只在 `develop` 上做，冲突在此解决，`main` 只接受已通过
+验证门的快进。上游安全补丁同样走这条路径：发现后先报告，得到通知再动手。
 
 **标签只在 `main` 上打**：`v<upstream-version>-fork.<n>`，由 `.github/workflows/fork-release.yml`
 打包成 artifact 与 Release。

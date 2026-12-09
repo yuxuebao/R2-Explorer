@@ -16,7 +16,7 @@
 
 | 分支 | 用途 | 写入方式 |
 | --- | --- | --- |
-| `main` | 发布分支 / 上游同步基线 | 只通过 PR 或 `sync-upstream`，禁止直接 push |
+| `main` | 发布分支 / 上游同步基线 | 只接受 `develop` 的快进（`git merge --ff-only develop`），不直接改内容 |
 | `develop` | 集成分支 | **测试全绿后直接推送，不再逐次确认** |
 | `feat/*`、`fix/*`、`chore/*`、`docs/*`、`test/*`、`refactor/*` | 日常开发分支 | 从 `develop` 切出，完成后并入 `develop` |
 
