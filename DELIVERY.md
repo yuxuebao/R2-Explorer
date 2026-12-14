@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 开发 | `develop` 及功能分支 | 提交、变更集、测试 |
 | 预发布 | `workflow_dispatch` 触发 Deploy（`ref=develop`） | 独立 Worker 部署，供冒烟验证 |
-| 发布候选 | `main`（与 `develop` 同一提交，快进） | 可打标签的提交 |
+| 发布候选 | `main`（仅在维护者要求发版时从 `develop` 快进） | 可打标签的提交 |
 | 正式发布 | 打 `v<upstream-version>-fork.<n>` 标签 | `fork-release.yml` 产 tarball artifact + GitHub Release，**不进 npm** |
 | 回退 | Deploy（`ref=<已验证 SHA>`） | Worker 回滚到指定提交 |
 
@@ -16,7 +16,7 @@
 
 - `.github/workflows/deploy.yml` **只手动触发**，push 到 `main`/`develop` 不会自动覆盖线上 Worker。
 - `.github/workflows/publish.yml` 仅在 `G4brym/R2-Explorer` 上游仓库执行；fork 中推送 `main` 会被跳过，npm 上的 `r2-explorer` 永远由上游发布。
-- `main`、`develop`、`feat/*` 始终保持**同一提交**（只快进，不做交叉合并）。
+- `develop` 是**唯一集成线**：日常开发与上游同步都只推 `develop`，`main` 不自动跟进，平时落后于 `develop` 属正常状态。
 
 ## 一次交付的六个步骤
 
@@ -68,15 +68,20 @@ curl -u "$R2_USER:$R2_PASS" -r 0-99 -s -o /dev/null -D - \
 
 涉及公共空间的改动必须额外检查：`/public` 列表可见、匿名只能在本桶移动、admin 可见 HOME 与 Copy to…、`/public/session` 不会串身份。
 
-### 5. 合入 main 并发布
+### 5. 发布（默认不发版）
 
-三条分支只快进、不交叉合并：
+日常只推 `develop`，**`develop` 的更新不会自动合并到 `main`**：
 
 ```bash
 git fetch origin
-git switch main && git merge --ff-only develop
-git switch feat/public-space && git merge --ff-only develop   # 存在特性分支时
-git push --atomic origin main develop feat/public-space
+git push origin develop        # 唯一常规推送目标
+```
+
+仅当维护者明确要求「发版 / 出快照」时，才把 `main` 快进到 `develop` 当前提交：
+
+```bash
+git switch main && git merge --ff-only develop && git push origin main
+git switch develop
 ```
 
 发布由标签触发，不走 npm：

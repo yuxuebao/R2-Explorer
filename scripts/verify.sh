@@ -59,9 +59,9 @@ step() {
 
 check_changeset() {
 	step 'changeset status'
-	CHECK_REF=origin/main
-	if ! git show-ref --verify --quiet refs/remotes/origin/main; then
-		CHECK_REF=origin/develop
+	CHECK_REF=origin/develop
+	if ! git show-ref --verify --quiet refs/remotes/origin/develop; then
+		CHECK_REF=origin/main
 	fi
 
 	# @changesets/git 内部调用 git diff --no-relative；git < 2.3x 没有该选项。

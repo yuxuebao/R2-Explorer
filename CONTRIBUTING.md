@@ -16,17 +16,17 @@
 
 | 分支 | 用途 | 写入方式 |
 | --- | --- | --- |
-| `main` | 发布分支 / 上游同步基线 | 只接受 `develop` 的快进（`git merge --ff-only develop`），不直接改内容 |
-| `develop` | 集成分支 | **测试全绿后直接推送，不再逐次确认** |
-| `feat/*`、`fix/*`、`chore/*`、`docs/*`、`test/*`、`refactor/*` | 日常开发分支 | 从 `develop` 切出，完成后并入 `develop` |
+| `main` | 发布快照 | 平时**不参与日常集成**；仅维护者要求发版时从 `develop` 快进（`git merge --ff-only develop`），不直接改内容 |
+| `develop` | 唯一集成线 / 上游同步基线 | **测试全绿后直接推送，不再逐次确认**；推送不再连带更新 `main` |
+| `feat/*`、`fix/*`、`chore/*`、`docs/*`、`test/*`、`refactor/*` | 日常开发分支 | 从 `develop` 切出，完成后并入 `develop`，合并后即删 |
 
-命名格式：`<type>/<scope>-<short-slug>`，例如 `feat/public-space-home`、`fix/worker-public-session`。
+命名格式：`<type>/<scope>-<short-slug>`，例如 `feat/folder-zip-download`、`fix/worker-public-session`。
 
 开始前同步基线：
 
 ```bash
 git switch develop && git pull --ff-only origin develop
-git switch -c feat/public-space-home
+git switch -c feat/folder-zip-download
 ```
 
 ## 提交规范
@@ -48,11 +48,11 @@ git switch -c feat/public-space-home
 - 用户可感知的行为、配置、文档站内容：`pnpm changeset`，写清楚「改了什么 / 对使用者的影响」。
 - 纯内部改动（重构、CI、测试、工具）：`pnpm changeset --empty`。
 - CI 用 `pnpm changeset status --since=origin/<PR 的目标分支>` 校验；不要手改 `CHANGELOG.md`。
-- 本仓库 `baseBranch` 为 `main`，`r2-explorer-dashboard` 等包在 `.changeset/config.json` 中忽略版本，只有 `r2-explorer` 发包。
+- 本仓库 `baseBranch` 为 `develop`（唯一集成线，`main` 只是发布快照），`r2-explorer-dashboard` 等包在 `.changeset/config.json` 中忽略版本，只有 `r2-explorer` 发包。
 
 ## 代码评审
 
-- 以下改动必须开 PR 并评审：向 `main` 合入、跨 `worker` + `dashboard` 的协议变更、认证/权限模型变更、公共空间配额与限流变更。
+- 以下改动必须开 PR 并评审：发版快照（`main` 快进）、跨 `worker` + `dashboard` 的协议变更、认证/权限模型变更、公共空间配额与限流变更。
 - `develop` 上的日常迭代按上方规则直推，不逐次等待确认，但必须满足下方「完成定义」。
 - 评审重点：
   - `readonly`、admin、匿名三种身份的行为是否一致；
@@ -73,7 +73,7 @@ pnpm verify:quick  # 快速：lint + unit + build
 - 公共空间、跨桶搬运、目录操作：至少覆盖 `public-space`、`cross-space`、`folders` 三套 E2E。
 - 认证态导航另有 `auth-navigation` E2E（`pnpm test:e2e:auth`），覆盖浏览器缓存 Basic 凭据但 dashboard 没有 session token 的场景。
 - CI `.github/workflows/build.yml` 执行同一组四步；`changeset-check.yml` 校验变更集；二者全绿才算可交付。
-- 本地 `pnpm check:changeset` 对比 `origin/main`（没有该 ref 时用 `origin/develop`）；git < 2.3x 不支持 `--no-relative`，此时退化为变更集存在性检查，CI 仍做完整校验。
+- 本地 `pnpm check:changeset` 对比 `origin/develop`（没有该 ref 时用 `origin/main`）；git < 2.3x 不支持 `--no-relative`，此时退化为变更集存在性检查，CI 仍做完整校验。
 
 麒麟 V10 SP1 主机首次准备环境：
 

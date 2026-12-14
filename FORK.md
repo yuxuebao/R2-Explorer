@@ -8,7 +8,7 @@ distribution），**不是上游的镜像，也不向上游 npm 包回传**。�
 | 项目 | 事实 |
 | --- | --- |
 | 上游 | `git@github.com:G4brym/R2-Explorer.git`，远程名 `upstream` |
-| 分叉点 | `develop` / `main` 已包含上游 `main` 全部提交，当前领先，无待同步提交 |
+| 分叉点 | `develop` 已包含上游 `main` 全部提交，当前领先，无待同步提交（`main` 是发布快照，平时落后于 `develop`） |
 | 同步方向 | 单向：`upstream/main` → 本仓库 `develop`，从不反向推送 |
 | npm 包 | 上游发布 `r2-explorer`；本仓库**不发布**同名包（见 `.github/workflows/publish.yml` 的仓库守卫） |
 
@@ -69,12 +69,12 @@ R2 桶内的应用数据前缀 `.r2-explorer/`（share 元数据、notes、邮�
 ```bash
 git fetch upstream
 git switch develop
-git merge upstream/main          # 冲突在分支上解，不直接落在 main
+git merge upstream/main          # 冲突只在 develop 上解
 pnpm verify                      # lint + unit + build + e2e，全绿才继续
-git switch main && git merge --ff-only develop
-git switch feat/public-space && git merge --ff-only develop
-git push --atomic origin main develop feat/public-space
+git push origin develop          # 只推 develop，不碰 main
 ```
+
+`main` 不参与日常同步。它是一份「已发布快照」，只在维护者明确要求发版时快进（见「维护约定」）。
 
 冲突热点（按上游历史改动频率）：`packages/worker/package.json`、`.github/workflows/*`、
 `README.md`、`packages/dashboard/src/appUtils.js`、`files/FileMenu*`、`pages/files/FilesFolderPage.vue`、
@@ -107,8 +107,17 @@ git push origin pr/<topic>                      # 推到自己的 fork
 本仓库由 fork 维护者直接维护（无人审稿的 PR 流程），因此把「什么算可以合入」写成可执行的判据，
 而不是依赖记忆：
 
-**三条分支同线**：`main`、`develop`、`feat/*` 一律快进到同一提交，不做交叉合并。特性开发在
-`feat/*` 上、同步上游在 `develop` 上，两者都通过 `git merge --ff-only develop` 归拢到 `main`。
+**单一工作线 `develop`**：所有开发、修复、上游同步都落在 `develop` 上，推送到远端也只推
+`develop`。`feat/*` 分支按需临时存在，合并后即删，不作为长期同线分支。
+
+**`main` 是发布快照，不自动跟进**：`develop` 有新提交**不会**自动合并到 `main`。仅当维护者
+明确要求「发版 / 出快照」时，才执行一次快进：
+
+```bash
+git switch main && git merge --ff-only develop && git push origin main
+```
+
+平时 `main` 落后于 `develop` 是正常状态，不是待办。
 
 **合入前验证门**（单一命令，等价于 lint + unit + build + e2e；`CONTRIBUTING.md` 与 `DELIVERY.md`
 描述同一道门，两者以 `scripts/verify.sh` 的实际行为为准）：
@@ -123,11 +132,12 @@ git status --porcelain      # 必须为空
 `develop`/`main` 跑 `verify:quick`），把门禁从「记得跑」变成「推不动就推不了」。
 
 **同步上游的节奏**：**按需触发，收到维护者通知才同步**——不设定时任务、不建自动同步流水线，
-也不在无人要求时主动 merge 上游。同步只在 `develop` 上做，冲突在此解决，`main` 只接受已通过
-验证门的快进。上游安全补丁同样走这条路径：发现后先报告，得到通知再动手。
+也不在无人要求时主动 merge 上游。同步与日常推送都只落在 `develop`，不连带更新 `main`。上游安全
+补丁同样走这条路径：发现后先报告，得到通知再动手。
 
-**标签只在 `main` 上打**：`v<upstream-version>-fork.<n>`，由 `.github/workflows/fork-release.yml`
-打包成 artifact 与 Release。
+**标签打在 `develop` 已通过验证门的提交上**：`v<upstream-version>-fork.<n>`，由
+`.github/workflows/fork-release.yml` 打包成 artifact 与 Release。需要 `main` 与发行版对齐时，
+先把 `main` 快进到该提交，再在该提交上打标签。
 
 **回滚**：优先 `git revert <sha>`（保留历史，可再次前进）；确需把分支整体退回旧提交时用
 `git push --force-with-lease origin <sha>:<branch>`，不用裸 `--force`，避免覆盖他处推送。
