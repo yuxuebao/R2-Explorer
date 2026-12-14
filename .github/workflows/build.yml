@@ -90,3 +90,6 @@ jobs:
           name: playwright-report
           path: packages/dashboard/test-results/
           retention-days: 7
+          # A green run writes nothing here, and the default would annotate
+          # the job with a missing-path warning.
+          if-no-files-found: ignore
