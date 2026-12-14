@@ -58,3 +58,4 @@ scripts/dev-env.sh
 
 # local session records (not part of the deliverable)
 .workbuddy/
+.workbuddy-ai/
