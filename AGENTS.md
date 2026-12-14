@@ -68,6 +68,7 @@ export function R2Explorer(config?: R2ExplorerConfig)
 - `/api/buckets/:bucket/:key/share` - Create public share link
 - `/api/buckets/:bucket/shares` - List all share links
 - `/api/buckets/:bucket/share/:shareId` - Delete/revoke share link
+- `/api/buckets/:bucket/zip` - Download a folder as a streamed ZIP (`?prefix=` base64, `?info=1` for a size summary instead of the archive)
 - `/api/emails/send` - Send emails
 - `/api/public/settings` - Read and update the public space settings
 - `/api/public/clear` - Delete every file in the public space

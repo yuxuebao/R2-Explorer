@@ -32,6 +32,7 @@ import { CreateUpload } from "./modules/buckets/multipart/createUpload";
 import { PartUpload } from "./modules/buckets/multipart/partUpload";
 import { PutMetadata } from "./modules/buckets/putMetadata";
 import { PutObject } from "./modules/buckets/putObject";
+import { ZipFolder } from "./modules/buckets/zipFolder";
 import { dashboardIndex, dashboardRedirect } from "./modules/dashboard";
 import { receiveEmail } from "./modules/emails/receiveEmail";
 import { SendEmail } from "./modules/emails/sendEmail";
@@ -218,6 +219,11 @@ export function R2Explorer(config?: R2ExplorerConfig) {
 	openapi.post("/api/buckets/:bucket/:key/share", CreateShareLink);
 	openapi.get("/api/buckets/:bucket/shares", ListShares);
 	openapi.delete("/api/buckets/:bucket/share/:shareId", DeleteShareLink);
+
+	// Registered before the object routes below, whose `:key` would otherwise
+	// capture "zip" and answer a folder download with a 404 for a file named
+	// zip. Like `shares`, it is a collection route and is listed here with them.
+	openapi.get("/api/buckets/:bucket/zip", ZipFolder);
 
 	// These object routes should be defined last
 	openapi.get("/api/buckets/:bucket/:key", GetObject);

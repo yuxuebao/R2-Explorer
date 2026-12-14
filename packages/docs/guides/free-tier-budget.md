@@ -33,6 +33,7 @@ Three details matter when sizing a budget:
 | Requests per share link | 30 per minute | Worker middleware, before the share metadata lookup |
 | Unknown share ids | 100 per client IP per 10 minutes | Worker middleware, before any bucket read |
 | Failed share passwords | 10 per share per 10 minutes | In-memory counter; no R2 reads or writes |
+| Folder ZIP download | 1000 files / 1 GB uncompressed per archive | `GET /api/buckets/:bucket/zip`; answers 413 above either cap |
 
 The share cap is tighter because that path needs no credentials and every
 download writes its counter back (one Class A operation). At 1,000 per hour one
