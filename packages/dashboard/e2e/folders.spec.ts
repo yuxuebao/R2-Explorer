@@ -42,6 +42,7 @@ test.describe("private folder operations", () => {
 			"e2e-target/",
 			"e2e-merge/",
 			"e2e-zip/",
+			"e2e-sizes/",
 		]) {
 			await dropFolder(request, prefix);
 		}
@@ -196,5 +197,27 @@ test.describe("private folder operations", () => {
 		expect(latin1).toContain("a.txt");
 		expect(latin1).toContain("sub/b.txt");
 		expect(bytes.includes(Buffer.from([0x50, 0x4b, 0x05, 0x06]))).toBe(true);
+	});
+
+	test("sizes a folder only once the Size column is sorted", async ({
+		page,
+		request,
+	}) => {
+		await uploadFile(request, "e2e-sizes/a.txt", "abcde");
+		await uploadFile(request, "e2e-sizes/sub/b.txt", "0123456789");
+		await page.goto(`/${BUCKET}/files`);
+
+		const row = page.locator("tbody tr", { hasText: "e2e-sizes" });
+		await expect(row).toBeVisible({ timeout: 10_000 });
+
+		// Opening the directory must not walk it: the size stays a placeholder
+		// until someone asks for sizes.
+		const sizeCell = row.locator("td").nth(2);
+		await expect(sizeCell).toHaveText("--");
+
+		await page.locator("thead th", { hasText: "Size" }).click();
+
+		// 5 + 10 bytes, summed across the nested file in one walk of this level.
+		await expect(sizeCell).toHaveText("15 Bytes", { timeout: 10_000 });
 	});
 });

@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { requireBucket } from "../../foundation/buckets";
 import { decodeKey } from "../../foundation/encoding";
+import { type WalkedObject, walkFolder } from "../../foundation/folderWalk";
 import { isApiReachableKey } from "../../foundation/shares";
 import {
 	ZIP_MAX_ENTRIES,
@@ -12,12 +13,6 @@ import {
 	zipEntryName,
 } from "../../foundation/zip";
 import type { AppContext } from "../../types";
-
-interface ListedObject {
-	key: string;
-	size: number;
-	uploaded: Date;
-}
 
 /**
  * Every object under a folder prefix, or the reason the archive was refused.
@@ -34,7 +29,7 @@ interface ListedObject {
  * other endpoint.
  */
 interface FolderListing {
-	objects: ListedObject[];
+	objects: WalkedObject[];
 	/** Set when the archive was refused; the route answers 413 with it. */
 	tooLarge?: string;
 }
@@ -43,46 +38,22 @@ async function collectFolder(
 	bucket: R2Bucket,
 	folderPrefix: string,
 ): Promise<FolderListing> {
-	const objects: ListedObject[] = [];
-	let cursor: string | undefined;
-	let totalBytes = 0;
+	const { objects, stopped } = await walkFolder(bucket, folderPrefix, {
+		maxEntries: ZIP_MAX_ENTRIES,
+		maxBytes: ZIP_MAX_TOTAL_BYTES,
+	});
 
-	while (true) {
-		const page = await bucket.list({
-			prefix: folderPrefix,
-			cursor,
-			limit: 1000,
-		});
-
-		for (const object of page.objects) {
-			// The application's own bookkeeping is not part of the folder: share
-			// metadata carries password hashes and the inbox carries raw mail.
-			if (!isApiReachableKey(object.key)) continue;
-			if (object.key === folderPrefix) continue;
-
-			totalBytes += object.size;
-			if (objects.length >= ZIP_MAX_ENTRIES) {
-				return {
-					objects,
-					tooLarge: `This folder holds more than ${ZIP_MAX_ENTRIES} files; download a subfolder instead`,
-				};
-			}
-			if (totalBytes > ZIP_MAX_TOTAL_BYTES) {
-				return {
-					objects,
-					tooLarge: `This folder is larger than ${ZIP_MAX_TOTAL_BYTES} bytes; download a subfolder instead`,
-				};
-			}
-
-			objects.push({
-				key: object.key,
-				size: object.size,
-				uploaded: object.uploaded,
-			});
-		}
-
-		if (!page.truncated) break;
-		cursor = page.cursor;
+	if (stopped === "entries") {
+		return {
+			objects,
+			tooLarge: `This folder holds more than ${ZIP_MAX_ENTRIES} files; download a subfolder instead`,
+		};
+	}
+	if (stopped === "bytes") {
+		return {
+			objects,
+			tooLarge: `This folder is larger than ${ZIP_MAX_TOTAL_BYTES} bytes; download a subfolder instead`,
+		};
 	}
 
 	return { objects };
@@ -95,7 +66,7 @@ async function collectFolder(
  */
 async function* entriesOf(
 	bucket: R2Bucket,
-	objects: ListedObject[],
+	objects: WalkedObject[],
 	folderPrefix: string,
 ): AsyncGenerator<ZipEntry> {
 	for (const object of objects) {

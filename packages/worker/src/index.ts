@@ -20,6 +20,7 @@ import { CreateShareLink } from "./modules/buckets/createShareLink";
 import { DeleteFolder } from "./modules/buckets/deleteFolder";
 import { DeleteObject } from "./modules/buckets/deleteObject";
 import { DeleteShareLink } from "./modules/buckets/deleteShareLink";
+import { FolderSizes } from "./modules/buckets/folderSizes";
 import { GetObject } from "./modules/buckets/getObject";
 import { GetShareLink } from "./modules/buckets/getShareLink";
 import { HeadObject } from "./modules/buckets/headObject";
@@ -224,6 +225,8 @@ export function R2Explorer(config?: R2ExplorerConfig) {
 	// capture "zip" and answer a folder download with a 404 for a file named
 	// zip. Like `shares`, it is a collection route and is listed here with them.
 	openapi.get("/api/buckets/:bucket/zip", ZipFolder);
+	// Same reason as `zip`: an object route would read "folder-sizes" as a key.
+	openapi.get("/api/buckets/:bucket/folder-sizes", FolderSizes);
 
 	// These object routes should be defined last
 	openapi.get("/api/buckets/:bucket/:key", GetObject);

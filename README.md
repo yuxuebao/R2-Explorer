@@ -56,6 +56,7 @@ R2-Explorer transforms your Cloudflare R2 storage experience with a modern, user
   - Right-click context menu for advanced options
   - HTTP/Custom metadata editing
   - **Folder Download** - Download a folder and everything under it as a streamed ZIP archive (up to 1000 files / 1 GB per download)
+  - **Folder Sizes on Demand** - Sort by size to total each folder's contents; the walk runs only when you ask for it
   - **Sharable Links** - Create secure, public URLs for files with optional password protection, expiration times, and download limits
 
 - **👀 File Handling**

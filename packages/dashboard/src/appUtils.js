@@ -382,6 +382,20 @@ export const apiHandler = {
 		const query = prefix ? `?prefix=${encodeURIComponent(encode(prefix))}` : "";
 		return `${base}/buckets/${bucket}/zip${query}`;
 	},
+	/**
+	 * Bytes per folder at one level.
+	 *
+	 * A folder is a prefix in a delimiter listing, so it carries no size of its
+	 * own. This is the request that reads them, and it is deliberately not part
+	 * of the listing: one call walks the whole subtree (up to the worker's page
+	 * budget), so it is spent when someone asks for sizes rather than on every
+	 * directory view.
+	 */
+	folderSizes: (bucket, prefix) => {
+		return api.get(`/buckets/${bucket}/folder-sizes`, {
+			params: { prefix: prefix ? encode(prefix) : "" },
+		});
+	},
 	headFile: async (bucket, key) => {
 		let prefix = "";
 		if (key.includes("/")) {

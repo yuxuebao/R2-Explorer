@@ -101,6 +101,19 @@
               </q-btn>
             </td>
           </template>
+
+          <!-- A folder is a prefix, so it has no size until its subtree is
+               read. The read is a walk, so it is spent when someone asks for
+               sizes by sorting this column, not on every directory view: the
+               header keeps its own sort behaviour and only adds the fetch. -->
+          <template v-slot:header-cell-size="prop">
+            <!-- QTh emits `click` after it has applied the sort, so the sizes
+                 arrive into an already-ordered table and the row update
+                 re-sorts with real numbers. -->
+            <q-th :props="prop" @click="loadFolderSizes">
+              {{ prop.col.label }}
+            </q-th>
+          </template>
         </q-table>
 
         <div v-if="loadingMore" class="q-pa-md text-center">
@@ -134,6 +147,7 @@ import { defineComponent } from "vue";
 import {
 	ROOT_FOLDER,
 	apiHandler,
+	bytesToSize,
 	decode,
 	encode,
 	fileColumns,
@@ -152,6 +166,13 @@ export default defineComponent({
 	data: () => ({
 		loading: false,
 		loadingMore: false,
+		// Folder sizes are only fetched when the Size column is sorted, and the
+		// answer is kept for the lifetime of the view: sorting again, or
+		// switching back and forth, must not walk the subtree each time.
+		loadingSizes: false,
+		sizesLoaded: false,
+		folderSizes: null,
+		partialSizes: false,
 		rows: [],
 		cursor: null,
 		hasMore: true,
@@ -296,7 +317,71 @@ export default defineComponent({
 			this.rows = [];
 			this.cursor = null;
 			this.hasMore = true;
+			// Sizes belong to the level that was walked; another level needs its
+			// own answer, and asking now would spend a walk nobody requested.
+			this.sizesLoaded = false;
+			this.loadingSizes = false;
+			this.folderSizes = null;
+			this.partialSizes = false;
 			await this.fetchFiles();
+		},
+		/**
+		 * Fill in the sizes the listing could not carry.
+		 *
+		 * A delimiter listing answers each folder with a prefix, so displaying
+		 * a folder's size costs one walk of this level. That walk is started by
+		 * sorting the Size column and not by opening the directory, and its
+		 * result is reused for the rest of the visit.
+		 */
+		loadFolderSizes: async function () {
+			if (this.sizesLoaded || this.loadingSizes) {
+				return;
+			}
+			// A level with no folders has nothing to sum; the walk would be pure
+			// cost. Files already carry their own size.
+			if (!this.rows.some((row) => row.type === "folder")) {
+				return;
+			}
+
+			this.loadingSizes = true;
+			try {
+				const response = await apiHandler.folderSizes(
+					this.selectedBucket,
+					this.searchPrefix,
+				);
+
+				this.folderSizes = response.data?.sizes ?? {};
+				// The worker stops at its page budget; what came back is a lower
+				// bound, so those sizes are shown as "≥" rather than as a number.
+				this.partialSizes = response.data?.partial === true;
+				this.sizesLoaded = true;
+				this.rows = this.applyFolderSizes(this.rows);
+			} catch (error) {
+				this.notifyError(error);
+			} finally {
+				this.loadingSizes = false;
+			}
+		},
+		applyFolderSizes: function (rows) {
+			if (!this.folderSizes) {
+				return rows;
+			}
+
+			return rows.map((row) => {
+				if (row.type !== "folder") {
+					return row;
+				}
+				const bytes = this.folderSizes[row.key];
+				if (typeof bytes !== "number") {
+					return row;
+				}
+
+				return {
+					...row,
+					sizeRaw: bytes,
+					size: `${this.partialSizes ? "≥ " : ""}${bytesToSize(bytes)}`,
+				};
+			});
 		},
 		handleSearch: function () {
 			this.resetAndFetchFiles();
@@ -346,7 +431,7 @@ export default defineComponent({
 					this.selectedFolder,
 				);
 
-				this.rows = [...this.rows, ...result.files];
+				this.rows = this.applyFolderSizes([...this.rows, ...result.files]);
 				this.cursor = result.cursor;
 				this.hasMore = result.truncated;
 			} catch (error) {
