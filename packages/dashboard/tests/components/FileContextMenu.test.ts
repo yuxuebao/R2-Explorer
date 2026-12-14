@@ -50,16 +50,40 @@ describe("FileContextMenu", () => {
 			initialRoute: "/my-bucket/files",
 		});
 
-		const text = wrapper.text();
-		expect(text).toContain("Open");
-		expect(text).toContain("Delete");
-		// A folder moves and is deleted like a file; only Rename, Download,
-		// metadata and share links are file-only.
-		expect(text).toContain("Move to…");
-		expect(text).not.toContain("Download");
-		expect(text).not.toContain("Rename");
-		expect(text).not.toContain("Update Metadata");
-		expect(text).not.toContain("Create Share Link");
+		const labels = wrapper
+			.findAllComponents({ name: "QItem" })
+			.map((item) => item.text());
+		expect(labels).toContain("Open");
+		expect(labels).toContain("Delete");
+		// A folder moves and is deleted like a file; only Rename, the plain
+		// Download, metadata and share links are file-only. The folder gets its
+		// own archive entry instead.
+		expect(labels.some((label) => label.startsWith("Move to…"))).toBe(true);
+		expect(labels.some((label) => label.startsWith("Download as ZIP"))).toBe(
+			true,
+		);
+		expect(labels).not.toContain("Download");
+		expect(labels).not.toContain("Rename");
+		expect(labels).not.toContain("Update Metadata");
+		expect(labels.some((label) => label.startsWith("Create Share Link"))).toBe(
+			false,
+		);
+	});
+
+	it("emits downloadFolderZip when the archive entry is clicked", async () => {
+		const wrapper = await mountWithContext(FileContextMenu, {
+			props: { prop: folderProp },
+			initialRoute: "/my-bucket/files",
+		});
+
+		const items = wrapper.findAllComponents({ name: "QItem" });
+		const zipItem = items.find((item) =>
+			item.text().startsWith("Download as ZIP"),
+		);
+		expect(zipItem).toBeTruthy();
+		await zipItem?.trigger("click");
+
+		expect(wrapper.emitted("downloadFolderZip")).toEqual([[folderProp.row]]);
 	});
 
 	it("no longer offers Duplicate for a folder", async () => {

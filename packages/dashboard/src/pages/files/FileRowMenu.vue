@@ -9,6 +9,7 @@
       @copyObject="handlers.copyObject($event)"
       @updateMetadataObject="handlers.updateMetadataObject($event)"
       @createShareLink="handlers.createShareLink($event)"
+      @downloadFolderZip="handlers.downloadFolderZip($event)"
     />
   </q-menu>
 </template>

@@ -47,10 +47,18 @@ test.describe("Context menu", () => {
 		await expect(menu.getByText("Open")).toBeVisible();
 		await expect(menu.getByText("Delete")).toBeVisible();
 
-		// Should NOT have file-only items
-		await expect(menu.getByText("Download")).not.toBeVisible();
-		await expect(menu.getByText("Rename")).not.toBeVisible();
-		await expect(menu.getByText("Update Metadata")).not.toBeVisible();
+		// Should NOT have file-only items. Matched exactly: a folder offers
+		// "Download as ZIP", which a substring match on "Download" would wrongly
+		// count as the file entry.
+		await expect(menu.getByText("Download", { exact: true })).toHaveCount(0);
+		await expect(menu.getByText("Rename", { exact: true })).toHaveCount(0);
+		await expect(
+			menu.getByText("Update Metadata", { exact: true }),
+		).toHaveCount(0);
+		// The folder's own archive entry is the replacement for the file download.
+		await expect(
+			menu.getByText("Download as ZIP", { exact: true }),
+		).toBeVisible();
 	});
 
 	test("opens file via context menu Open", async ({ page }) => {

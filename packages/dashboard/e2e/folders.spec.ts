@@ -1,3 +1,4 @@
+import fs from "node:fs/promises";
 import { type APIRequestContext, expect, test } from "@playwright/test";
 import { BUCKET, b64Encode, uploadFile } from "./helpers";
 
@@ -40,6 +41,7 @@ test.describe("private folder operations", () => {
 			"e2e-dup/",
 			"e2e-target/",
 			"e2e-merge/",
+			"e2e-zip/",
 		]) {
 			await dropFolder(request, prefix);
 		}
@@ -170,5 +172,29 @@ test.describe("private folder operations", () => {
 		await expect(menu.getByText("Move to…", { exact: true })).toBeVisible();
 		await expect(menu.getByText("Copy to…", { exact: true })).toBeVisible();
 		await expect(menu.getByText("Duplicate", { exact: true })).toHaveCount(0);
+	});
+
+	test("downloads a folder as a zip archive", async ({ page, request }) => {
+		await uploadFile(request, "e2e-zip/a.txt", "alpha");
+		await uploadFile(request, "e2e-zip/sub/b.txt", "beta");
+		await page.goto(`/${BUCKET}/files`);
+
+		const menu = await openRowMenu(page, "e2e-zip");
+		const downloadPromise = page.waitForEvent("download");
+		await menu.getByText("Download as ZIP", { exact: true }).click();
+		const download = await downloadPromise;
+
+		expect(download.suggestedFilename()).toBe("e2e-zip.zip");
+		const path = await download.path();
+		expect(path).toBeTruthy();
+		const bytes = await fs.readFile(path as string);
+
+		// The archive is streamed by the worker, so assert on the real bytes:
+		// both paths must be named inside it, and the end-of-central-directory
+		// record must be present or no extractor would open the file at all.
+		const latin1 = bytes.toString("latin1");
+		expect(latin1).toContain("a.txt");
+		expect(latin1).toContain("sub/b.txt");
+		expect(bytes.includes(Buffer.from([0x50, 0x4b, 0x05, 0x06]))).toBe(true);
 	});
 });

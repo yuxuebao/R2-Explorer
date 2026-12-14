@@ -363,6 +363,25 @@ export const apiHandler = {
 
 		return api.get(`/buckets/${bucket}/${encodePathSegment(key)}`, extra);
 	},
+	/**
+	 * What a folder download would contain.
+	 *
+	 * The archive itself is opened by navigating the browser at its URL, which
+	 * the browser streams to disk instead of holding in memory. Asking first
+	 * means an empty or oversized folder is reported as a notification rather
+	 * than as a page that replaces the dashboard with a JSON error.
+	 */
+	folderZipInfo: (bucket, prefix) => {
+		return api.get(`/buckets/${bucket}/zip`, {
+			params: { prefix: prefix ? encode(prefix) : "", info: 1 },
+		});
+	},
+	/** Absolute URL of the folder archive, for a browser-handled download. */
+	folderZipUrl: (bucket, prefix) => {
+		const base = api.defaults.baseURL || `${window.location.origin}/api`;
+		const query = prefix ? `?prefix=${encodeURIComponent(encode(prefix))}` : "";
+		return `${base}/buckets/${bucket}/zip${query}`;
+	},
 	headFile: async (bucket, key) => {
 		let prefix = "";
 		if (key.includes("/")) {

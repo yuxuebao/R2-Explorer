@@ -21,6 +21,18 @@
           </template>
         </q-input>
         <q-btn
+          v-if="selectedFolder"
+          flat
+          dense
+          icon="folder_zip"
+          color="primary"
+          label="Download folder"
+          class="q-mr-sm"
+          @click="downloadFolderZip()"
+        >
+          <q-tooltip>Download this folder and everything under it as a ZIP</q-tooltip>
+        </q-btn>
+        <q-btn
           flat
           dense
           icon="link"
@@ -206,6 +218,7 @@ export default defineComponent({
 				updateMetadataObject: (row) =>
 					this.$refs.options?.updateMetadataObject(row),
 				createShareLink: (row) => this.$refs.shareFile?.openCreateShare(row),
+				downloadFolderZip: (row) => this.downloadFolderZip(row),
 			};
 		},
 	},
@@ -241,6 +254,42 @@ export default defineComponent({
 				});
 			} else {
 				this.$refs.preview.openFile(row);
+			}
+		},
+		/**
+		 * Download a folder as one archive.
+		 *
+		 * The browser performs the download by navigating at the API URL, so the
+		 * archive streams to disk instead of through component state. Asking the
+		 * worker what the folder holds first keeps an empty or oversized folder
+		 * from replacing the dashboard with a raw JSON error page.
+		 */
+		downloadFolderZip: async function (row) {
+			const prefix = row?.key || this.selectedFolder;
+			if (!prefix) {
+				return;
+			}
+
+			try {
+				const info = await apiHandler.folderZipInfo(
+					this.selectedBucket,
+					prefix,
+				);
+				const count = info.data?.count ?? 0;
+
+				const link = document.createElement("a");
+				link.href = apiHandler.folderZipUrl(this.selectedBucket, prefix);
+				document.body.appendChild(link);
+				link.click();
+				link.remove();
+
+				this.q.notify({
+					message: `Preparing ${info.data?.name || "archive"} (${count} files). The browser will download it.`,
+					type: "positive",
+					timeout: 4000,
+				});
+			} catch (error) {
+				this.notifyError(error);
 			}
 		},
 		resetAndFetchFiles: async function () {

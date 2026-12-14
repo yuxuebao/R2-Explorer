@@ -6,6 +6,12 @@
     <q-item clickable v-close-popup @click="downloadObject" v-if="prop.row.type === 'file'">
       <q-item-section>Download</q-item-section>
     </q-item>
+    <q-item clickable v-close-popup @click="downloadFolderZip" v-if="prop.row.type === 'folder'">
+      <q-item-section>
+        <q-item-label>Download as ZIP</q-item-label>
+        <q-item-label caption>This folder and everything under it</q-item-label>
+      </q-item-section>
+    </q-item>
     <q-item clickable v-close-popup @click="renameObject" v-if="prop.row.type === 'file'">
       <q-item-section>Rename</q-item-section>
     </q-item>
@@ -99,6 +105,9 @@ export default {
 		},
 		openObject: function () {
 			this.$emit("openObject", this.prop.row);
+		},
+		downloadFolderZip: function () {
+			this.$emit("downloadFolderZip", this.prop.row);
 		},
 		deleteObject: function () {
 			this.$emit("deleteObject", this.prop.row);
