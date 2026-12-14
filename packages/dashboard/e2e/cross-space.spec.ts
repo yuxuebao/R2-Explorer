@@ -43,6 +43,11 @@ test.describe("cross-space copy", () => {
 		await dialog.getByRole("textbox", { name: "To" }).fill(PUBLISHED);
 		await dialog.getByRole("button", { name: "Copy" }).click();
 
+		// The click resolves once the event is dispatched, not once the copy
+		// request finishes. The dialog only closes after `copyObject` resolves,
+		// so waiting for it keeps the GET below from racing the write.
+		await expect(dialog).toBeHidden();
+
 		// Published, and the private original is untouched.
 		const published = await request.get(`${BASE}/pub/${PUBLISHED}`);
 		expect(published.status()).toBe(200);
