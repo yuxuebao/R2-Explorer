@@ -1,6 +1,6 @@
 # ADR 0004：多 Agent 协作契约与经验沉淀闭环
 
-- 状态：已采纳（2026-12-15）
+- 状态：已采纳（2026-12-15）；第 4 条（PR 门禁采用 LLM Review）被 ADR 0005 取代
 - 相关文件：`AGENTS.md`、`CONTRIBUTING.md`、`.github/copilot-instructions.md`、`.github/pull_request_template.md`、`.github/workflows/agent-pr-review.yml`、`docs/lessons.md`
 
 ## 背景
