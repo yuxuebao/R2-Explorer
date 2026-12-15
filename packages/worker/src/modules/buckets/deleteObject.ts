@@ -1,4 +1,5 @@
 import { OpenAPIRoute } from "chanfana";
+import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { requireBucket } from "../../foundation/buckets";
 import { decodeKey } from "../../foundation/encoding";
@@ -7,6 +8,7 @@ import {
 	quotaPrefixFor,
 } from "../../foundation/publicSpace";
 import { adjustStorageUsage, cachedStorageUsage } from "../../foundation/quota";
+import { isApiReachableKey } from "../../foundation/shares";
 import type { AppContext } from "../../types";
 
 export class DeleteObject extends OpenAPIRoute {
@@ -43,6 +45,11 @@ export class DeleteObject extends OpenAPIRoute {
 		// Only the space's own files can be reached this way; the settings
 		// object at the bucket root stays where it is.
 		if (quotaPrefix) assertKeyInsidePublicSpace(key, "key");
+		if (!isApiReachableKey(key)) {
+			throw new HTTPException(400, {
+				message: "Internal objects cannot be deleted through the API",
+			});
+		}
 
 		// Deleting frees storage, so the cached total must go down by the size
 		// of what was removed; without it a delete would leave the total too

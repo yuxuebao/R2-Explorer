@@ -280,10 +280,10 @@ export default defineComponent({
 		/**
 		 * Download a folder as one archive.
 		 *
-		 * The browser performs the download by navigating at the API URL, so the
-		 * archive streams to disk instead of through component state. Asking the
-		 * worker what the folder holds first keeps an empty or oversized folder
-		 * from replacing the dashboard with a raw JSON error page.
+		 * The archive is fetched through axios rather than by navigating at its
+		 * URL: a navigation cannot carry the Authorization header the SPA keeps
+		 * for Basic Auth. Asking the worker what the folder holds first keeps
+		 * an empty or oversized folder from becoming a failed download.
 		 */
 		downloadFolderZip: async function (row) {
 			const prefix = row?.key || this.selectedFolder;
@@ -291,25 +291,54 @@ export default defineComponent({
 				return;
 			}
 
+			let notif;
 			try {
 				const info = await apiHandler.folderZipInfo(
 					this.selectedBucket,
 					prefix,
 				);
-				const count = info.data?.count ?? 0;
+				const name = info.data?.name || "archive.zip";
 
+				notif = this.q.notify({
+					group: false,
+					spinner: true,
+					message: `Preparing ${name}`,
+					timeout: 0,
+				});
+
+				const response = await apiHandler.folderZip(
+					this.selectedBucket,
+					prefix,
+					(progressEvent) => {
+						if (!progressEvent.total) return;
+						const percent = Math.round(
+							(progressEvent.loaded * 100) / progressEvent.total,
+						);
+						notif({ caption: `${percent}%` });
+					},
+				);
+
+				const url = URL.createObjectURL(response.data);
 				const link = document.createElement("a");
-				link.href = apiHandler.folderZipUrl(this.selectedBucket, prefix);
+				link.href = url;
+				link.download = name;
 				document.body.appendChild(link);
 				link.click();
 				link.remove();
+				// Give the browser a moment to start reading the blob before
+				// releasing it.
+				setTimeout(() => URL.revokeObjectURL(url), 1000);
 
-				this.q.notify({
-					message: `Preparing ${info.data?.name || "archive"} (${count} files). The browser will download it.`,
-					type: "positive",
-					timeout: 4000,
+				notif({
+					spinner: false,
+					icon: "done",
+					message: `Downloaded ${name}`,
+					timeout: 3000,
 				});
 			} catch (error) {
+				if (notif) {
+					notif({ spinner: false, icon: "error", timeout: 3000 });
+				}
 				this.notifyError(error);
 			}
 		},

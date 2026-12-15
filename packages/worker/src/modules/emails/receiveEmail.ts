@@ -2,6 +2,7 @@ import type { ExecutionContext } from "hono";
 import PostalMime from "postal-mime";
 import { getR2Bucket, listR2Buckets } from "../../foundation/buckets";
 import { getCurrentTimestampMilliseconds } from "../../foundation/dates";
+import { publicBucketBinding } from "../../foundation/publicSpace";
 import { adjustStorageUsage, assertStorageQuota } from "../../foundation/quota";
 import type { AppEnv, R2ExplorerConfig } from "../../types";
 
@@ -61,11 +62,17 @@ export async function receiveEmail(
 	}
 
 	if (!bucket) {
-		// Bucket not set, default to the first R2 binding. This used to enumerate
-		// raw bindings and accept anything with `.get`/`.put`; the local runtime's
-		// assets stub is an RPC proxy that reports every property as callable, so
-		// incoming mail was written into the assets binding instead of a bucket.
-		const [firstBucket] = listR2Buckets(env);
+		// Bucket not set, default to the first private R2 binding. The public
+		// space's bucket is a view over `share/`; mail written into its root
+		// would sit outside both the public area and the private buckets the
+		// dashboard browses. This used to enumerate raw bindings and accept
+		// anything with `.get`/`.put`; the local runtime's assets stub is an RPC
+		// proxy that reports every property as callable, so incoming mail was
+		// written into the assets binding instead of a bucket.
+		const publicBinding = publicBucketBinding(config);
+		const [firstBucket] = listR2Buckets(env).filter(
+			([name]) => name !== publicBinding,
+		);
 		bucketName = firstBucket?.[0];
 		bucket = firstBucket?.[1];
 	}

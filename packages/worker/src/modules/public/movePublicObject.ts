@@ -11,11 +11,7 @@ import {
 	requireUploadKey,
 	tooManyWrites,
 } from "../../foundation/publicSpace";
-import {
-	adjustStorageUsage,
-	assertStorageQuota,
-	cachedStorageUsage,
-} from "../../foundation/quota";
+import { adjustStorageUsage, assertStorageQuota } from "../../foundation/quota";
 import { assertPublicWriteAllowed } from "../../foundation/requestLimit";
 import type { AppContext } from "../../types";
 
@@ -88,10 +84,10 @@ export async function movePublicObject(c: AppContext) {
 		throw new HTTPException(404, { message: `File not found: ${source}` });
 	}
 
-	const existing =
-		cachedStorageUsage(binding, PUBLIC_PREFIX) === undefined
-			? undefined
-			: await bucket.head(destinationKey);
+	// The quota check below warms a cold cache by listing the scope, which
+	// already counts the destination being replaced; the adjustment after the
+	// move needs that size to avoid leaving the ledger overstated.
+	const existing = await bucket.head(destinationKey);
 
 	const netIncrease = Math.max(0, object.size - (existing?.size ?? 0));
 	try {

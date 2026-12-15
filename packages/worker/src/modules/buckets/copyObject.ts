@@ -10,11 +10,7 @@ import {
 	getPublicSettings,
 	publicBucketBinding,
 } from "../../foundation/publicSpace";
-import {
-	adjustStorageUsage,
-	assertStorageQuota,
-	cachedStorageUsage,
-} from "../../foundation/quota";
+import { adjustStorageUsage, assertStorageQuota } from "../../foundation/quota";
 import { isApiReachableKey } from "../../foundation/shares";
 import type { AppContext } from "../../types";
 
@@ -123,16 +119,11 @@ export class CopyObject extends OpenAPIRoute {
 
 		// Copying onto an existing key replaces it instead of adding storage.
 		// Charge the net increase so an in-place refresh is not refused just
-		// because the bucket is nearly full. Cross-bucket, the destination total
-		// is only consulted when this isolate has it cached: a listing on every
-		// copy would cost more than the accounting is worth.
-		const usageCached = destinationIsPublic
-			? cachedStorageUsage(destinationName, PUBLIC_PREFIX) !== undefined
-			: cachedStorageUsage(destinationName) !== undefined;
-		const existing =
-			sameBucket || usageCached
-				? await targetBucket.head(destinationKey)
-				: undefined;
+		// because the bucket is nearly full. The destination is always headed:
+		// the quota check below warms a cold cache by listing the scope, which
+		// already counts the object being replaced, so the adjustment after the
+		// copy needs its size to avoid counting those bytes twice.
+		const existing = await targetBucket.head(destinationKey);
 		const netIncrease = Math.max(0, object.size - (existing?.size ?? 0));
 		try {
 			if (destinationIsPublic) {

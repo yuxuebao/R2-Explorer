@@ -1082,4 +1082,66 @@ describe("Bookkeeping objects", () => {
 
 		expect(await bucket.head("stolen.json")).toBeNull();
 	});
+
+	it("cannot be overwritten, deleted or given metadata through the API", async () => {
+		const secret = '{"hash":"secret"}';
+		await bucket.put(SETTINGS, secret);
+
+		const putResponse = await app.fetch(
+			createTestRequest(
+				`/api/buckets/${BUCKET}/upload?key=${encodeURIComponent(btoa(SETTINGS))}`,
+				"POST",
+				"overwritten",
+				{ "Content-Length": "11" },
+			),
+			env,
+			createExecutionContext(),
+		);
+		expect(putResponse.status).toBe(400);
+		await putResponse.text();
+
+		const deleteResponse = await app.fetch(
+			createTestRequest(
+				`/api/buckets/${BUCKET}/delete`,
+				"POST",
+				{ key: btoa(SETTINGS) },
+				{ "Content-Type": "application/json" },
+			),
+			env,
+			createExecutionContext(),
+		);
+		expect(deleteResponse.status).toBe(400);
+		await deleteResponse.text();
+
+		const metadataResponse = await app.fetch(
+			createTestRequest(
+				objectUrl(SETTINGS),
+				"POST",
+				{ customMetadata: { note: "changed" } },
+				{ "Content-Type": "application/json" },
+			),
+			env,
+			createExecutionContext(),
+		);
+		expect(metadataResponse.status).toBe(400);
+		await metadataResponse.text();
+
+		const folderResponse = await app.fetch(
+			createTestRequest(
+				`/api/buckets/${BUCKET}/folder`,
+				"POST",
+				{ key: btoa(".r2-explorer/evil") },
+				{ "Content-Type": "application/json" },
+			),
+			env,
+			createExecutionContext(),
+		);
+		expect(folderResponse.status).toBe(400);
+		await folderResponse.text();
+
+		const stored = await bucket.get(SETTINGS);
+		expect(stored).not.toBeNull();
+		expect(await stored?.text()).toBe(secret);
+		expect(await bucket.head(".r2-explorer/evil/")).toBeNull();
+	});
 });

@@ -191,12 +191,32 @@ describe("forEachShare", () => {
 		const { bucket, state } = fakeBucket([objects]);
 		const found: string[] = [];
 
-		await forEachShare(bucket, (shareId) => found.push(shareId));
+		await forEachShare(bucket, (shareId) => found.push(shareId), {
+			budget: 100,
+		});
 
 		expect(found).toHaveLength(45);
 		// Parallel, but never more than the batch size at once.
 		expect(state.peakInFlight).toBeGreaterThan(1);
 		expect(state.peakInFlight).toBeLessThanOrEqual(20);
+	});
+
+	it("stops at the subrequest budget and reports truncation", async () => {
+		const objects = Array.from({ length: 60 }, (_, index) =>
+			legacyShareObject(`s${index}`),
+		);
+		const { bucket, state } = fakeBucket([objects]);
+		const found: string[] = [];
+
+		const result = await forEachShare(bucket, (shareId) => found.push(shareId));
+
+		expect(result.truncated).toBe(true);
+		// The listing itself plus every body read stays inside the budget.
+		expect(state.listCursor.length + state.getKeys.length).toBeLessThanOrEqual(
+			40,
+		);
+		expect(found.length).toBeGreaterThan(0);
+		expect(found.length).toBeLessThan(60);
 	});
 
 	it("skips objects that are missing, unreadable, or unnamed", async () => {

@@ -213,16 +213,27 @@ function defaultsFrom(config: R2ExplorerConfig): PublicSpaceSettings {
  * every upload and listing.
  */
 const SETTINGS_TTL_MS = 60 * 1000;
-const settingsCache = new Map<
-	string,
-	{ value: StoredPublicSpaceSettings; at: number }
->();
+type SettingsEntry = { value: StoredPublicSpaceSettings; at: number };
+// Keyed by the bucket binding object as well as the binding name: one isolate
+// can serve more than one environment (tests, local multi-config setups), and
+// two buckets that share a binding name must not read each other's settings.
+let settingsCache = new WeakMap<R2Bucket, Map<string, SettingsEntry>>();
+
+function settingsForBucket(bucket: R2Bucket): Map<string, SettingsEntry> {
+	let entries = settingsCache.get(bucket);
+	if (!entries) {
+		entries = new Map();
+		settingsCache.set(bucket, entries);
+	}
+	return entries;
+}
 
 async function readStoredSettings(
 	bucket: R2Bucket,
 	binding: string,
 ): Promise<StoredPublicSpaceSettings> {
-	const cached = settingsCache.get(binding);
+	const entries = settingsForBucket(bucket);
+	const cached = entries.get(binding);
 	if (cached && Date.now() - cached.at < SETTINGS_TTL_MS) {
 		return cached.value;
 	}
@@ -242,7 +253,7 @@ async function readStoredSettings(
 		stored = {};
 	}
 
-	settingsCache.set(binding, { value: stored, at: Date.now() });
+	entries.set(binding, { value: stored, at: Date.now() });
 	return stored;
 }
 
@@ -347,7 +358,7 @@ export async function savePublicSettings(
 	}
 
 	await bucket.put(PUBLIC_SETTINGS_KEY, JSON.stringify(next));
-	settingsCache.set(binding, { value: next, at: Date.now() });
+	settingsForBucket(bucket).set(binding, { value: next, at: Date.now() });
 
 	return await getPublicSettings(c);
 }
@@ -594,7 +605,7 @@ export function recordUploadBytes(
 
 /** Drop cached settings and ledgers. Used by tests. */
 export function resetPublicSpaceState(): void {
-	settingsCache.clear();
+	settingsCache = new WeakMap();
 	uploadLedgers.clear();
 }
 

@@ -18,7 +18,17 @@ import type { AppContext, ShareMetadata } from "../../types";
 const SHARE_READ_BATCH = 20;
 
 /**
- * Visit every share metadata object in the bucket, one list page at a time.
+ * Maximum R2 subrequests (list + body reads) one listing may spend.
+ *
+ * Workers Free stops a request at 50 subrequests. Concurrency alone does not
+ * bound that: legacy shares without a summary cost one `get` each, so a page
+ * of many old shares would still exceed the limit and answer 500. The walk
+ * stops when the budget is spent and reports `truncated` instead.
+ */
+export const SHARE_SUBREQUEST_BUDGET = 40;
+
+/**
+ * Visit share metadata objects in the bucket, one list page at a time.
  *
  * `bucket.list` returns at most 1000 keys per call and flags `truncated` when
  * there are more. The caller used to read only the first page, which silently
@@ -27,15 +37,25 @@ const SHARE_READ_BATCH = 20;
  * Shares carry their listable fields in the custom metadata, so the common
  * case reads nothing but the listing itself. Only shares created before that
  * existed — or objects whose metadata is unreadable — need a body read, and
- * those fall back to a bounded batch of `get` calls.
+ * those fall back to bounded batches of `get` calls within the subrequest
+ * budget. Returns whether the budget stopped the walk early.
  */
 export async function forEachShare(
 	bucket: R2Bucket,
 	visit: (shareId: string, summary: ShareSummary) => void,
-): Promise<void> {
+	options: { budget?: number } = {},
+): Promise<{ truncated: boolean }> {
+	const budget = Math.max(1, options.budget ?? SHARE_SUBREQUEST_BUDGET);
+	let used = 0;
+	let truncated = false;
 	let cursor: string | undefined;
 
 	do {
+		if (used + 1 > budget) {
+			truncated = true;
+			break;
+		}
+		used++;
 		const page = await bucket.list({
 			prefix: SHARE_METADATA_PREFIX,
 			cursor,
@@ -60,9 +80,21 @@ export async function forEachShare(
 			}
 		}
 
-		// Legacy shares: read the bodies, still in bounded batches.
-		for (let start = 0; start < needsBody.length; start += SHARE_READ_BATCH) {
-			const batch = needsBody.slice(start, start + SHARE_READ_BATCH);
+		// Legacy shares: read the bodies in bounded batches until the
+		// subrequest budget runs out.
+		let index = 0;
+		while (index < needsBody.length) {
+			const remaining = budget - used;
+			if (remaining <= 0) {
+				truncated = true;
+				break;
+			}
+			const batch = needsBody.slice(
+				index,
+				index + Math.min(SHARE_READ_BATCH, remaining),
+			);
+			index += batch.length;
+			used += batch.length;
 			const loaded = await Promise.all(
 				batch.map(async ({ shareId, key }) => {
 					const shareObject = await bucket.get(key);
@@ -101,8 +133,11 @@ export async function forEachShare(
 			visit(item.shareId, item.summary);
 		}
 
+		if (truncated) break;
 		cursor = page.truncated ? page.cursor : undefined;
 	} while (cursor);
+
+	return { truncated };
 }
 
 export class ListShares extends OpenAPIRoute {
@@ -135,6 +170,8 @@ export class ListShares extends OpenAPIRoute {
 									hasPassword: z.boolean(),
 								}),
 							),
+							/** True when the subrequest budget stopped the walk early. */
+							truncated: z.boolean().optional(),
 						}),
 					},
 				},
@@ -152,7 +189,7 @@ export class ListShares extends OpenAPIRoute {
 		const now = Date.now();
 		const origin = new URL(c.req.url).origin;
 
-		await forEachShare(bucket, (shareId, summary) => {
+		const { truncated } = await forEachShare(bucket, (shareId, summary) => {
 			const isExpired = !!(summary.expiresAt && now > summary.expiresAt);
 
 			shares.push({
@@ -169,6 +206,6 @@ export class ListShares extends OpenAPIRoute {
 			});
 		});
 
-		return c.json({ shares });
+		return c.json(truncated ? { shares, truncated } : { shares });
 	}
 }

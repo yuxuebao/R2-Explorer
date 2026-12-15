@@ -12,6 +12,7 @@ import {
 	getPublicSettings,
 	quotaPrefixFor,
 } from "../../foundation/publicSpace";
+import { isApiReachableKey } from "../../foundation/shares";
 import type { AppContext } from "../../types";
 
 export class PutObject extends OpenAPIRoute {
@@ -81,6 +82,11 @@ export class PutObject extends OpenAPIRoute {
 		// stores the upload-key hash sits at the bucket root, and no upload has
 		// business replacing it.
 		if (quotaPrefix) assertKeyInsidePublicSpace(key, "key");
+		if (!isApiReachableKey(key)) {
+			throw new HTTPException(400, {
+				message: "Internal objects cannot be uploaded through the API",
+			});
+		}
 
 		// An admin write into `share/` has to answer to the space's own budget,
 		// not just the bucket's. Charging only the bucket total let this route

@@ -1,4 +1,5 @@
 import { OpenAPIRoute } from "chanfana";
+import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { requireBucket } from "../../foundation/buckets";
 import { decodeKey } from "../../foundation/encoding";
@@ -6,6 +7,7 @@ import {
 	assertKeyInsidePublicSpace,
 	quotaPrefixFor,
 } from "../../foundation/publicSpace";
+import { isApiReachableKey } from "../../foundation/shares";
 import type { AppContext } from "../../types";
 
 export class CreateFolder extends OpenAPIRoute {
@@ -44,6 +46,11 @@ export class CreateFolder extends OpenAPIRoute {
 		// bucket root would shadow the space's own bookkeeping.
 		if (quotaPrefixFor(c.get("config"), bucketName)) {
 			assertKeyInsidePublicSpace(folderKey, "key", { allowFolderMarker: true });
+		}
+		if (!isApiReachableKey(folderKey)) {
+			throw new HTTPException(400, {
+				message: "Internal folders cannot be created through the API",
+			});
 		}
 
 		return await bucket.put(folderKey, ""); // Empty body for folder markers

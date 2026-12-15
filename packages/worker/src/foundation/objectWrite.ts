@@ -1,8 +1,4 @@
-import {
-	adjustStorageUsage,
-	assertStorageQuota,
-	cachedStorageUsage,
-} from "./quota";
+import { adjustStorageUsage, assertStorageQuota } from "./quota";
 
 /**
  * Where a write lands in the storage ledger.
@@ -35,9 +31,11 @@ export interface WriteScope {
  * instead refuses an in-place refresh on a bucket with no room for a second
  * copy of a file it already holds.
  *
- * `head` only runs when this isolate holds a cached total. Without one the
- * quota check lists the scope from scratch and starts from the truth, so the
- * read would only be spent to learn what the listing says anyway.
+ * `head` always runs, even when this isolate holds no cached total: the quota
+ * check below warms the cache by listing the scope, and that listing already
+ * counts the object being replaced. Settling the write against a `previous`
+ * of zero would then add the whole new size on top of the old one and leave
+ * the ledger overstated until the next re-list.
  *
  * A rejection leaves the request body untouched; the caller decides whether to
  * cancel it, because the two upload paths disagree about whether cancelling an
@@ -48,10 +46,7 @@ export async function chargeObjectWrite(
 	key: string,
 	scope: WriteScope,
 ): Promise<number> {
-	const previous =
-		cachedStorageUsage(scope.binding, scope.prefix) === undefined
-			? undefined
-			: await bucket.head(key);
+	const previous = await bucket.head(key);
 	const previousSize = previous?.size ?? 0;
 
 	await assertStorageQuota(

@@ -453,20 +453,35 @@ export default {
 			}
 			const newFile = new Blob([this.fileDataEdited], blobProperties);
 
-			await apiHandler.uploadObjects(
-				newFile,
-				this.file.key,
-				this.selectedBucket,
-				(progressEvent) => {
-					notif({
-						caption: `${Number.parseInt((progressEvent.loaded * 100) / newFile.size)}%`,
-					});
-				},
-				{
-					httpMetadata: preservedHttpMetadata,
-					customMetadata: this.file.customMetadata,
-				},
-			);
+			try {
+				await apiHandler.uploadObjects(
+					newFile,
+					this.file.key,
+					this.selectedBucket,
+					(progressEvent) => {
+						notif({
+							caption: `${Number.parseInt((progressEvent.loaded * 100) / newFile.size)}%`,
+						});
+					},
+					{
+						httpMetadata: preservedHttpMetadata,
+						customMetadata: this.file.customMetadata,
+					},
+				);
+			} catch (error) {
+				notif({
+					icon: "error",
+					spinner: false,
+					caption: "",
+					message:
+						error?.response?.data?.msg ??
+						error?.message ??
+						"Failed to update file",
+					timeout: 5000,
+				});
+				// Keep the editor open with the pending text so the user can retry.
+				return;
+			}
 
 			notif({
 				icon: "done", // we add an icon

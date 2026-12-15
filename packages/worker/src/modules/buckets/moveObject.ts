@@ -10,11 +10,7 @@ import {
 	getPublicSettings,
 	publicBucketBinding,
 } from "../../foundation/publicSpace";
-import {
-	adjustStorageUsage,
-	assertStorageQuota,
-	cachedStorageUsage,
-} from "../../foundation/quota";
+import { adjustStorageUsage, assertStorageQuota } from "../../foundation/quota";
 import { isApiReachableKey } from "../../foundation/shares";
 import type { AppContext } from "../../types";
 
@@ -110,16 +106,14 @@ export class MoveObject extends OpenAPIRoute {
 		const sourcePrefix = sourceIsPublic ? PUBLIC_PREFIX : undefined;
 		const destinationPrefix = destinationIsPublic ? PUBLIC_PREFIX : undefined;
 
-		let existing: R2Object | null = null;
-		if (sameBucket) {
-			if (cachedStorageUsage(bucketName, destinationPrefix) !== undefined) {
-				existing = await bucket.head(newKey);
-			}
-		} else {
-			const totalIsCached =
-				cachedStorageUsage(destinationName, destinationPrefix) !== undefined;
-			if (totalIsCached) existing = await targetBucket.head(newKey);
-
+		// Always head the destination: the quota check below warms a cold cache
+		// by listing the scope, which already counts the object being replaced,
+		// so the adjustment after the move needs its size to avoid counting
+		// those bytes twice.
+		const existing = await targetBucket.head(newKey);
+		// A same-bucket move leaves the total unchanged except for the object
+		// the destination held before; only a cross-bucket move is charged.
+		if (!sameBucket) {
 			const extra = Math.max(0, object.size - (existing?.size ?? 0));
 			try {
 				if (destinationIsPublic) {

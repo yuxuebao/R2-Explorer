@@ -98,6 +98,40 @@ describe("Public space", () => {
 			await uploadResponse.text();
 		});
 
+		it("keeps settings separate for buckets that share a binding name", async () => {
+			const app = createTestApp({
+				publicSpace: { bucket: "PUBLIC_BUCKET", maxBytes: 4 * 1024 * 1024 },
+			});
+			const bucketA = env.MY_TEST_PUBLIC_BUCKET as R2Bucket;
+			const bucketB = env.MY_TEST_BUCKET_2 as R2Bucket;
+			await bucketA.put(
+				".r2-explorer/public-space.json",
+				JSON.stringify({ maxBytes: 2 * 1024 * 1024 }),
+			);
+			const envA = { ...env, PUBLIC_BUCKET: bucketA } as typeof env;
+			const envB = { ...env, PUBLIC_BUCKET: bucketB } as typeof env;
+
+			const first = await app.fetch(
+				createTestRequest("/public/config"),
+				envA,
+				createExecutionContext(),
+			);
+			expect(((await first.json()) as { limitBytes: number }).limitBytes).toBe(
+				2 * 1024 * 1024,
+			);
+
+			const second = await app.fetch(
+				createTestRequest("/public/config"),
+				envB,
+				createExecutionContext(),
+			);
+			// The cached settings from the first bucket must not leak through
+			// the shared binding name.
+			expect(((await second.json()) as { limitBytes: number }).limitBytes).toBe(
+				4 * 1024 * 1024,
+			);
+		});
+
 		it("answers with only what a visitor needs", async () => {
 			const app = publicApp();
 
@@ -1508,6 +1542,62 @@ describe("Public space", () => {
 		});
 
 		describe("ledger scope", () => {
+			it("does not double-count the object a cold-cache overwrite replaces", async () => {
+				const app = adminApp();
+				const publicBucket = env[PUBLIC_BINDING] as R2Bucket;
+				await publicBucket.put("share/cold.txt", "abcd");
+				// No listing yet: the quota check will scan the scope and count
+				// the old 4 bytes before the overwrite settles.
+				resetStorageQuotaCache();
+
+				const response = await upload(app, "/pub/cold.txt", "0123456789");
+				expect(response.status).toBe(200);
+				await response.text();
+
+				expect(cachedStorageUsage(PUBLIC_BINDING, "share/")).toBe(10);
+			});
+
+			it("does not double-count the object a cold-cache private overwrite replaces", async () => {
+				const app = adminApp();
+				const privateBucket = env[PRIVATE_BINDING] as R2Bucket;
+				await privateBucket.put("cold.txt", "abcd");
+				resetStorageQuotaCache();
+
+				const response = await call(
+					app,
+					`/api/buckets/${PRIVATE_BINDING}/upload?key=${encodeURIComponent(base64("cold.txt"))}`,
+					"POST",
+					"0123456789",
+					{ "Content-Length": "10" },
+				);
+				expect(response.status).toBe(200);
+				await response.text();
+
+				expect(cachedStorageUsage(PRIVATE_BINDING)).toBe(10);
+			});
+
+			it("does not double-count the destination a cold-cache move replaces", async () => {
+				const app = adminApp();
+				const publicBucket = env[PUBLIC_BINDING] as R2Bucket;
+				await publicBucket.put("share/source.txt", "0123456789");
+				await publicBucket.put("share/dest.txt", "abcd");
+				resetStorageQuotaCache();
+
+				const response = await call(
+					app,
+					"/pub/move",
+					"POST",
+					JSON.stringify({ source: "source.txt", destination: "dest.txt" }),
+					{ ...KEY_HEADER, "Content-Type": "application/json" },
+				);
+				expect(response.status).toBe(200);
+				await response.text();
+
+				// The 10-byte source replaces the 4-byte destination, so the
+				// scope still holds 10 bytes.
+				expect(cachedStorageUsage(PUBLIC_BINDING, "share/")).toBe(10);
+			});
+
 			it("charges an authenticated upload to the space's own total", async () => {
 				const app = adminApp();
 				await upload(app, "/pub/first.txt", "aaaa");

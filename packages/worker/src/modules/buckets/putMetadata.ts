@@ -8,6 +8,7 @@ import {
 	quotaPrefixFor,
 } from "../../foundation/publicSpace";
 import { MAX_OBJECT_BYTES, adjustStorageUsage } from "../../foundation/quota";
+import { isApiReachableKey } from "../../foundation/shares";
 import type { AppContext } from "../../types";
 
 /**
@@ -81,6 +82,11 @@ export class PutMetadata extends OpenAPIRoute {
 		// The settings object that stores the upload-key hash sits at the bucket
 		// root and is not part of the space's contents.
 		if (quotaPrefix) assertKeyInsidePublicSpace(filePath, "key");
+		if (!isApiReachableKey(filePath)) {
+			throw new HTTPException(400, {
+				message: "Internal objects cannot be modified through the API",
+			});
+		}
 
 		// Validate the expiry before the body is read: a rejected request must
 		// not leave an unread object body behind.

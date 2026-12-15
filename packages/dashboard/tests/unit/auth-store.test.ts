@@ -246,6 +246,7 @@ describe("auth-store", () => {
 		it("clears storage and redirects to login", async () => {
 			sessionStorage.setItem("r2_explorer_session_token", "some-token");
 			localStorage.setItem("r2_explorer_session_token", "some-token");
+			api.defaults.headers.common["Authorization"] = "Basic some-token";
 
 			const mockRouter = { replace: vi.fn() };
 
@@ -253,6 +254,7 @@ describe("auth-store", () => {
 
 			expect(sessionStorage.getItem("r2_explorer_session_token")).toBeNull();
 			expect(localStorage.getItem("r2_explorer_session_token")).toBeNull();
+			expect(api.defaults.headers.common["Authorization"]).toBeUndefined();
 			expect(mockRouter.replace).toHaveBeenCalledWith({ name: "login" });
 		});
 	});

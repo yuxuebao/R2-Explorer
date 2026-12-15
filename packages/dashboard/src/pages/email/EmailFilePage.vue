@@ -14,7 +14,7 @@
 <!--              <q-tooltip>More older</q-tooltip>-->
 <!--            </q-btn>-->
             <template v-if="fileHead">
-              <q-btn push icon="mark_email_unread" @click="markAsUnread" v-if="fileHead.customMetadata.read === 'true'">
+              <q-btn push icon="mark_email_unread" @click="markAsUnread" v-if="fileHead.customMetadata?.read === 'true'">
                 <q-tooltip>Mark email as unread</q-tooltip>
               </q-btn>
               <q-btn push icon="mark_email_read" @click="markAsRead" v-else>
@@ -206,12 +206,12 @@ export default defineComponent({
 			apiHandler
 				.headFile(this.selectedBucket, this.filePath)
 				.then(async (obj) => {
-					if (obj.customMetadata.read === "false") {
+					if (obj.customMetadata?.read === "false") {
 						this.fileHead = await apiHandler.updateMetadata(
 							this.selectedBucket,
 							this.filePath,
 							{
-								...obj.customMetadata,
+								...(obj.customMetadata ?? {}),
 								read: "true",
 							},
 						);

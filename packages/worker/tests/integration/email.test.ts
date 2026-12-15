@@ -1,6 +1,7 @@
 import { createExecutionContext, env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { R2Explorer } from "../../src/index"; // Changed to named import
+import { receiveEmail } from "../../src/modules/emails/receiveEmail";
 import type { R2ExplorerEmail } from "../../src/modules/emails/receiveEmail"; // For typing
 import { createTestApp, createTestRequest } from "./setup";
 
@@ -205,6 +206,42 @@ describe("Email Endpoints", () => {
 			if (!attachmentObject) return;
 			const attachmentText = await attachmentObject.text();
 			expect(attachmentText.trim()).toBe("Attachment content.");
+		});
+
+		it("skips the public bucket when choosing the default target", async () => {
+			const written: Record<string, string[]> = { PUB: [], PRIV: [] };
+			const makeBucket = (name: string) =>
+				({
+					async list() {
+						return { objects: [], truncated: false, cursor: undefined };
+					},
+					async head() {
+						return null;
+					},
+					async put(key: string) {
+						written[name].push(key);
+						return { size: 1 };
+					},
+					async createMultipartUpload() {
+						throw new Error("not used");
+					},
+				}) as unknown as R2Bucket;
+
+			const fakeEnv = {
+				PUB: makeBucket("PUB"),
+				PRIV: makeBucket("PRIV"),
+			} as unknown as typeof env;
+
+			const rawEmailString =
+				"From: default-sender@example.com\nTo: default-receiver@example.com\nSubject: Public bucket skip\n\nBody.";
+			const mockEvent = createMockEmailEvent(rawEmailString);
+
+			await receiveEmail(mockEvent as any, fakeEnv, createExecutionContext(), {
+				publicSpace: { bucket: "PUB" },
+			} as any);
+
+			expect(written.PUB).toEqual([]);
+			expect(written.PRIV.length).toBeGreaterThan(0);
 		});
 
 		it.skip("should process and store an email in the default bucket if targetBucket not specified", async () => {

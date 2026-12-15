@@ -73,6 +73,10 @@ export const useAuthStore = defineStore("auth", {
 		},
 		async LogOut(router) {
 			clearSessionToken();
+			// The in-memory axios defaults outlive the store: without clearing
+			// them a back-navigation after logout would still send the old
+			// credentials until a reload.
+			delete api.defaults.headers.common["Authorization"];
 			// Do not let the public page keep showing Home/Copy to… from the
 			// hint we carried when this tab left the private space.
 			clearPublicSessionHint();

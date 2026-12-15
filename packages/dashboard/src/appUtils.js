@@ -366,21 +366,32 @@ export const apiHandler = {
 	/**
 	 * What a folder download would contain.
 	 *
-	 * The archive itself is opened by navigating the browser at its URL, which
-	 * the browser streams to disk instead of holding in memory. Asking first
-	 * means an empty or oversized folder is reported as a notification rather
-	 * than as a page that replaces the dashboard with a JSON error.
+	 * Asking first means an empty or oversized folder is reported as a
+	 * notification rather than as a failed download.
 	 */
 	folderZipInfo: (bucket, prefix) => {
 		return api.get(`/buckets/${bucket}/zip`, {
 			params: { prefix: prefix ? encode(prefix) : "", info: 1 },
 		});
 	},
-	/** Absolute URL of the folder archive, for a browser-handled download. */
-	folderZipUrl: (bucket, prefix) => {
-		const base = api.defaults.baseURL || `${window.location.origin}/api`;
-		const query = prefix ? `?prefix=${encodeURIComponent(encode(prefix))}` : "";
-		return `${base}/buckets/${bucket}/zip${query}`;
+	/**
+	 * Download the folder archive through axios.
+	 *
+	 * A plain `<a href>` navigation cannot carry the Authorization header the
+	 * dashboard keeps in memory (and sessionStorage), so under Basic Auth the
+	 * request would 401 and prompt for credentials again. Fetching the archive
+	 * as a blob keeps the same credentials every other API call uses; the
+	 * caller turns it into an object URL and saves it under the suggested name.
+	 */
+	folderZip: (bucket, prefix, onDownloadProgress) => {
+		const extra = { responseType: "blob" };
+		if (onDownloadProgress) {
+			extra.onDownloadProgress = onDownloadProgress;
+		}
+		return api.get(`/buckets/${bucket}/zip`, {
+			...extra,
+			params: { prefix: prefix ? encode(prefix) : "" },
+		});
 	},
 	/**
 	 * Bytes per folder at one level.
