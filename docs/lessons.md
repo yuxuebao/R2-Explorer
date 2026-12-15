@@ -1,0 +1,64 @@
+# 项目踩坑与经验库 (Lessons Learned)
+
+> 本文件由维护者与各 Coding Agent 共同维护。新增条目按【现象 → 根因 → 解决方案】精简记录，每条不超过 5 行；提交代码或 PR 前若遇到下列未收录的坑，请直接追加。
+
+## 环境与本机工具链
+
+### [2026-12-09] 银河麒麟 V10 SP1 上 `pnpm install` 被拦截
+- **现象**: `pnpm install` 静默退出 255，随后 lint/build/test 全部不可用。
+- **根因**: 集群安全组件拦截 install；手改 workspace 包 `version` 会让 pnpm 判定依赖状态过期，下次任何 `pnpm <script>` 都会先尝试 install。
+- **解决方案**: 不手改 `packages/*/package.json` 的 `version`（fork 发布版本由 `fork-release.yml` 在 CI 注入），统一走 `./scripts/dev-env.sh exec <cmd>`。
+
+### [2026-12-09] workerd 需要 glibc ≥ 2.32
+- **现象**: 本机 glibc 2.31 直接跑 vitest/workerd 报 GLIBC 版本缺失。
+- **根因**: workerd 二进制基于更新的 glibc 构建。
+- **解决方案**: 用 `scripts/dev-env.sh` 提供的自带运行时与启动器执行所有命令；`.dev-runtime/` 与脚本本身不进版本库。
+
+### [2026-12-09] 本机 git 2.25.1 不支持 `git diff --no-relative`
+- **现象**: `pnpm changeset status` 报参考不存在，变更集校验失败。
+- **根因**: `--no-relative` 在 git 2.28+ 才有，旧 git 将参数当 ref 解析。
+- **解决方案**: 本机用静态脚本校验 changeset 的包名；`scripts/verify.sh` 在旧 git 退化为存在性检查，CI 使用新版 git 不受影响。
+
+### [2026-12-09] `rm` / `os.remove` 被 trash shim 拦截
+- **现象**: 删除未跟踪文件时抛 `PermissionDenied`（`/data/.Trash-1000`）。
+- **根因**: 主机 trash shim 接管删除操作且目标目录不可写。
+- **解决方案**: 删未跟踪文件统一用 `git clean -f -- <显式路径>`，不用 `rm -rf`。
+
+### [2026-12-09] 工作流路径忽略与根 `docs/`
+- **现象**: 仅修改 `docs/**`、`README.md` 的 PR 不会触发 build/changeset 工作流。
+- **根因**: `.github/workflows/build.yml` 与 `changeset-check.yml` 的 `paths-ignore` 已包含 `docs/**`。
+- **解决方案**: 把经验库与 ADR 放在根 `docs/` 下即可免于触发重构建；改动 CI/代码时仍须附空 changeset。
+
+## Worker 与 API
+
+### [2026-12-14] 字面量路由必须注册在 `:key` 对象路由之前
+- **现象**: `GET /api/buckets/:bucket/zip`、`/folder-sizes` 被对象路由的 `:key` 捕获，返回 404 或把 `zip` 当文件名。
+- **根因**: Hono 按注册顺序匹配，`:key` 会命中任意单段路径。
+- **解决方案**: 集合类字面量路由（`shares`、`zip`、`folder-sizes` 等）统一注册在对象路由之前，并在 `AGENTS.md` 路由表登记。
+
+### [2026-12-14] 空 query 参数 `?prefix=` 在 Zod 中被解析成 `null`
+- **现象**: dashboard 根目录请求 `?prefix=` 时 `z.string().optional()` 校验失败返回 400，前端静默失败。
+- **根因**: 空查询值被 chanfana/查询解析器视为 `null`，不是 `undefined`。
+- **解决方案**: 可空查询参数用 `z.string().nullable().optional()`；集成测试要发送与前端完全一致的形状（含空值），不要省略参数。
+
+### [2026-12-14] 目录 ZIP 与目录大小必须复用同一遍历器并设预算
+- **现象**: 目录视图只拿到 `CommonPrefixes` 前缀，没有 size；若每次视图都遍历子树会按 `1+ceil(N/1000)` 次 Class A 消耗 R2 额度。
+- **根因**: R2 delimited list 不返回子目录元数据；免费版 Worker 仅 50 subrequest/请求。
+- **解决方案**: 共用 `foundation/folderWalk.ts`；ZIP 限制 1000 条 / 1 GB；目录大小仅在点击 Size 排序时查询，页预算 5 页、结果缓存 60s、超出标 `partial` 显示下界。
+
+## Dashboard 与测试
+
+### [2026-12-14] Quasar QTable 本地排序不会触发 `request` 事件
+- **现象**: 点击 Size 表头只会本地排序，无法挂载"排序时才统计目录大小"的逻辑。
+- **根因**: `request` 仅在分页/服务端排序变化时发出，本地 `sortBy` 变化不触发。
+- **解决方案**: 用 `header-cell-size` 插槽自行渲染 `q-th` 并绑定点击处理，仅在层级存在文件夹时请求统计。
+
+### [2026-12-14] E2E 文本子串匹配命中同义菜单项
+- **现象**: 点击 "Download" 的用例失败，实际匹配到了 "Download as ZIP"。
+- **根因**: Playwright `getByText` 默认子串/模糊匹配。
+- **解决方案**: 菜单项断言使用精确匹配（`exact: true` 或完整 role 名），避免新功能文案破坏既有选择器。
+
+### [2026-12-14] 混合 changeset 与 ignore 列表
+- **现象**: 变更集声明了被 `.changeset/config.json` 忽略的包，CI `changeset status` 失败。
+- **根因**: 忽略列表中的包不能出现在 changeset 声明里。
+- **解决方案**: 变更集只声明 `r2-explorer`；本机旧 git 下用静态检查（declared 包名 ∩ ignore 列表）提前拦截。

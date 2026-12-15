@@ -10,7 +10,7 @@
 | 开发者 | 从 `develop` 开分支、写代码与测试、通过本地门禁、提交变更集 |
 | 评审者 | 检查权限边界、R2 分页/subrequest 预算、缓存与鉴权行为、测试覆盖 |
 
-代码归属按目录映射在 [`.github/CODEOWNERS`](.github/CODEOWNERS)；跨包改动需对应归属人知晓。
+代码归属按目录映射在 [`.github/CODEOWNERS`](.github/CODEOWNERS)；跨包改动需对应归属人知晓。多 Agent 协作契约见 [`AGENTS.md`](AGENTS.md)，踩坑经验库见 [`docs/lessons.md`](docs/lessons.md)，架构决策见 [`docs/adr/`](docs/adr/)；改动涉及未被收录的坑或重要选型时，提交前同步更新这两处。
 
 ## 分支模型
 
