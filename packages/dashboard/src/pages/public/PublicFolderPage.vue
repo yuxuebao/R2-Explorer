@@ -286,6 +286,7 @@ export default defineComponent({
 		prefixes: [],
 		notes: [],
 		usedBytes: null,
+		usedBytesCapped: false,
 		loadError: "",
 
 		key: storedPublicKey(),
@@ -473,7 +474,7 @@ export default defineComponent({
 			if (this.usedBytes === null || this.usedBytes === undefined) {
 				return `${limit} available in total`;
 			}
-			return `${bytesToSize(this.usedBytes)} of ${limit} used`;
+			return `${this.usedBytesCapped ? "≥ " : ""}${bytesToSize(this.usedBytes)} of ${limit} used`;
 		},
 	},
 	watch: {
@@ -593,6 +594,7 @@ export default defineComponent({
 						),
 					);
 					this.usedBytes = listed.usage?.used ?? null;
+					this.usedBytesCapped = Boolean(listed.usage?.capped);
 					if (listed.usage?.limit) this.config.limitBytes = listed.usage.limit;
 					truncated = Boolean(listed.truncated);
 					cursor = listed.cursor;
@@ -629,6 +631,7 @@ export default defineComponent({
 			this.cursor = page.cursor;
 			this.truncated = Boolean(page.truncated);
 			this.usedBytes = page.usage?.used ?? null;
+			this.usedBytesCapped = Boolean(page.usage?.capped);
 			if (page.usage?.limit) this.config.limitBytes = page.usage.limit;
 		},
 		async loadMore() {

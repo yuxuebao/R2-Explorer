@@ -190,6 +190,8 @@ describe("GET /api/buckets/:bucket/zip", () => {
 	it("leaves the application's bookkeeping out of the archive", async () => {
 		await bucket.put("docs/a.txt", "hello");
 		await bucket.put(".r2-explorer/public-space.json", '{"hash":"secret"}');
+		await bucket.put(".r2-explorer/notes/private.md", "note");
+		await bucket.put(".r2-explorer/emails/raw.eml", "raw mail");
 
 		const response = await zip(app, "");
 		const entries = parseZip(new Uint8Array(await response.arrayBuffer()));
@@ -218,8 +220,11 @@ describe("GET /api/buckets/:bucket/zip", () => {
 
 	it("answers 404 for an internal prefix", async () => {
 		await bucket.put(".r2-explorer/public-space.json", "{}");
+		await bucket.put(".r2-explorer/notes/private.md", "note");
 		const response = await zip(app, ".r2-explorer/");
 		expect(response.status).toBe(404);
+		const notes = await zip(app, ".r2-explorer/notes/");
+		expect(notes.status).toBe(404);
 	});
 
 	it("refuses a folder larger than one archive may hold", async () => {

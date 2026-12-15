@@ -5,7 +5,10 @@ import {
 	publicBucketBinding,
 	requirePublicBucket,
 } from "../../foundation/publicSpace";
-import { cachedStorageUsage } from "../../foundation/quota";
+import {
+	cachedStorageUsage,
+	cachedStorageUsageCapped,
+} from "../../foundation/quota";
 import type { AppContext } from "../../types";
 
 /**
@@ -64,6 +67,7 @@ export async function listPublicObjects(c: AppContext) {
 	});
 
 	const used = cachedStorageUsage(binding, PUBLIC_PREFIX);
+	const capped = cachedStorageUsageCapped(binding, PUBLIC_PREFIX);
 
 	return Response.json({
 		objects: listed.objects.map((object) => ({
@@ -84,6 +88,7 @@ export async function listPublicObjects(c: AppContext) {
 		usage: {
 			used: used ?? null,
 			limit: settings.maxBytes,
+			capped,
 		},
 	});
 }

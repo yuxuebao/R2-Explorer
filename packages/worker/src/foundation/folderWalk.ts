@@ -11,7 +11,7 @@
  * budget instead of a byte budget.
  */
 
-import { isApiReachableKey } from "./shares";
+import { isInternalKey } from "./shares";
 
 export interface WalkedObject {
 	key: string;
@@ -48,9 +48,10 @@ const PAGE_SIZE = 1000;
 /**
  * Collect the objects under `folderPrefix`, one listing page at a time.
  *
- * The application's own bookkeeping is skipped: share metadata carries
- * password hashes and the inbox carries raw mail, so neither may be summed
- * into a folder the user is looking at.
+ * Everything under `.r2-explorer/` is skipped, including the Notes and Email
+ * trees. Those two are reachable through their authenticated APIs, but an
+ * archive or a size report must not silently carry raw mail or unrelated app
+ * data into a folder the user is looking at.
  */
 export async function walkFolder(
 	bucket: R2Bucket,
@@ -75,7 +76,7 @@ export async function walkFolder(
 		pages++;
 
 		for (const object of page.objects) {
-			if (!isApiReachableKey(object.key)) continue;
+			if (isInternalKey(object.key)) continue;
 			// The folder's own marker object: a zero-byte `prefix/` key.
 			if (object.key === folderPrefix) continue;
 

@@ -52,7 +52,7 @@
           <div class="text-subtitle1 q-mb-sm">Usage</div>
           <div class="text-body2">
             <span v-if="usage.usedBytes === null">Unknown until the space is listed again</span>
-            <span v-else>{{ bytesToSize(usage.usedBytes) }} of {{ bytesToSize(settings.maxBytes) }}</span>
+            <span v-else>{{ usage.capped ? "≥ " : "" }}{{ bytesToSize(usage.usedBytes) }} of {{ bytesToSize(settings.maxBytes) }}</span>
             · {{ bytesToSize(settings.maxBytes) }} cap · {{ bytesToSize(fixed.maxObjectBytes) }} per file
           </div>
         </q-card-section>
@@ -90,7 +90,7 @@ export default defineComponent({
 		},
 		settings: {},
 		fixed: {},
-		usage: { usedBytes: null },
+		usage: { usedBytes: null, capped: false },
 		saving: false,
 		clearing: false,
 		actionResult: "",

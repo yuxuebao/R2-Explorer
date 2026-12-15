@@ -81,15 +81,17 @@ git push origin develop        # 唯一常规推送目标
 
 ```bash
 git switch main && git merge --ff-only develop && git push origin main
+```
+
+发布只从 `main` 发出，由标签触发，不走 npm：
+
+```bash
+git tag v1.2.0-fork.0          # 在 main 的已发布提交上打标签；版本语义见 FORK.md
+git push origin v1.2.0-fork.0  # fork-release.yml：校验在 main → 注入版本 → lint → build → tarball + Release
 git switch develop
 ```
 
-发布由标签触发，不走 npm：
-
-```bash
-git tag v1.2.0-fork.0          # 版本语义见 FORK.md
-git push origin v1.2.0-fork.0  # fork-release.yml：校验 → 注入版本 → lint → build → tarball + Release
-```
+`develop` 是开发分支，不在 `develop` 上打发布标签；`fork-release.yml` 会拒绝不在 `main` 上的标签提交。
 
 `fork-release.yml` 会在该次 CI 的 checkout 里把 tag 版本写入 `packages/worker/package.json`，仓库内的
 `version` 保持上游基线不变。本地只想出构建物时用 `pnpm release:artifact`。

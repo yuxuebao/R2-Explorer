@@ -4,7 +4,7 @@ import { z } from "zod";
 import { requireBucket } from "../../foundation/buckets";
 import { decodeKey } from "../../foundation/encoding";
 import { walkFolder } from "../../foundation/folderWalk";
-import { isApiReachableKey } from "../../foundation/shares";
+import { isInternalKey } from "../../foundation/shares";
 import type { AppContext } from "../../types";
 
 /**
@@ -110,7 +110,7 @@ export class FolderSizes extends OpenAPIRoute {
 			? decodeKey(data.query.prefix, "prefix")
 			: "";
 
-		if (prefix && !isApiReachableKey(prefix)) {
+		if (prefix && isInternalKey(prefix)) {
 			throw new HTTPException(404, { message: "Folder Not Found" });
 		}
 

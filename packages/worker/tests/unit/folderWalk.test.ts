@@ -76,6 +76,16 @@ describe("walkFolder", () => {
 				size: 5,
 				uploaded: new Date(0),
 			},
+			{
+				key: ".r2-explorer/notes/secret.md",
+				size: 7,
+				uploaded: new Date(0),
+			},
+			{
+				key: ".r2-explorer/emails/message.eml",
+				size: 11,
+				uploaded: new Date(0),
+			},
 		]);
 
 		const result = await walkFolder(bucket, "");

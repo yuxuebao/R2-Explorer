@@ -5,7 +5,10 @@ import {
 	getPublicSettings,
 	publicBucketBinding,
 } from "../../foundation/publicSpace";
-import { cachedStorageUsage } from "../../foundation/quota";
+import {
+	cachedStorageUsage,
+	cachedStorageUsageCapped,
+} from "../../foundation/quota";
 import type { AppContext } from "../../types";
 
 /**
@@ -33,12 +36,15 @@ export async function getPublicConfig(c: AppContext) {
 	}
 
 	const settings = await getPublicSettings(c);
-	const used = cachedStorageUsage(publicBucketBinding(config), PUBLIC_PREFIX);
+	const binding = publicBucketBinding(config);
+	const used = cachedStorageUsage(binding, PUBLIC_PREFIX);
+	const capped = cachedStorageUsageCapped(binding, PUBLIC_PREFIX);
 
 	return Response.json({
 		enabled: true,
 		limitBytes: settings.maxBytes,
 		usedBytes: used ?? null,
+		usedBytesCapped: capped,
 		maxUploadBytes: MAX_PUBLIC_OBJECT_BYTES,
 		uploadBytesPerDay: settings.uploadBytesPerDay,
 		notesEnabled: config.apps?.notes?.enabled !== false,

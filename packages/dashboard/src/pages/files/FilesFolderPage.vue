@@ -154,6 +154,9 @@ import {
 	notifyApiError,
 } from "../../appUtils";
 
+/** Archives above this size get a confirmation before being buffered in the tab. */
+const LARGE_ZIP_WARN_BYTES = 256 * 1024 * 1024;
+
 export default defineComponent({
 	name: "FilesIndexPage",
 	components: {
@@ -284,6 +287,11 @@ export default defineComponent({
 		 * URL: a navigation cannot carry the Authorization header the SPA keeps
 		 * for Basic Auth. Asking the worker what the folder holds first keeps
 		 * an empty or oversized folder from becoming a failed download.
+		 *
+		 * A response blob is held in the tab until the save starts, so a large
+		 * archive can consume a lot of memory. Warn before starting one; the
+		 * size reported by `folderZipInfo` also supplies the progress total when
+		 * the streamed response has no Content-Length.
 		 */
 		downloadFolderZip: async function (row) {
 			const prefix = row?.key || this.selectedFolder;
@@ -298,6 +306,22 @@ export default defineComponent({
 					prefix,
 				);
 				const name = info.data?.name || "archive.zip";
+				const totalBytes = Number(info.data?.bytes) || 0;
+
+				if (totalBytes > LARGE_ZIP_WARN_BYTES) {
+					const confirmed = await new Promise((resolve) => {
+						this.q
+							.dialog({
+								title: "Large folder download",
+								message: `This archive is about ${bytesToSize(totalBytes)}. Downloading it as one file can take a while and use a lot of browser memory. Continue?`,
+								cancel: true,
+								persistent: true,
+							})
+							.onOk(() => resolve(true))
+							.onCancel(() => resolve(false));
+					});
+					if (!confirmed) return;
+				}
 
 				notif = this.q.notify({
 					group: false,
@@ -310,10 +334,9 @@ export default defineComponent({
 					this.selectedBucket,
 					prefix,
 					(progressEvent) => {
-						if (!progressEvent.total) return;
-						const percent = Math.round(
-							(progressEvent.loaded * 100) / progressEvent.total,
-						);
+						const total = progressEvent.total || totalBytes;
+						if (!total) return;
+						const percent = Math.round((progressEvent.loaded * 100) / total);
 						notif({ caption: `${percent}%` });
 					},
 				);

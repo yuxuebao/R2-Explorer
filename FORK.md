@@ -38,8 +38,9 @@ pnpm build                                   # dashboard + worker
 pnpm --filter r2-explorer package            # 产出 r2-explorer-<version>.tgz
 ```
 
-打 `v*` 标签会触发 `.github/workflows/fork-release.yml`：跑 lint、构建、打 tarball 并作为
-Actions artifact 上传。该工作流不执行 `changeset publish`、不写 npm registry。
+打 `v*` 标签会触发 `.github/workflows/fork-release.yml`：先校验标签提交位于 `main` 上（否则
+直接失败，不产生 Release），再跑 lint、构建、打 tarball 并作为 Actions artifact 上传。该工作流
+不执行 `changeset publish`、不写 npm registry。
 
 ## 版本语义
 
@@ -135,9 +136,10 @@ git status --porcelain      # 必须为空
 也不在无人要求时主动 merge 上游。同步与日常推送都只落在 `develop`，不连带更新 `main`。上游安全
 补丁同样走这条路径：发现后先报告，得到通知再动手。
 
-**标签打在 `develop` 已通过验证门的提交上**：`v<upstream-version>-fork.<n>`，由
-`.github/workflows/fork-release.yml` 打包成 artifact 与 Release。需要 `main` 与发行版对齐时，
-先把 `main` 快进到该提交，再在该提交上打标签。
+**Release 只从 `main` 发出**：`v<upstream-version>-fork.<n>` 标签必须打在 `main` 上，由
+`.github/workflows/fork-release.yml` 打包成 artifact 与 Release。发版时先把 `main` 快进到通过
+验证门的 `develop` 提交并推送，再在 `main` 的该提交上打标签；`develop` 是开发分支，不在
+`develop` 上打发布标签（标签不在 `main` 上时工作流会拒绝）。
 
 **回滚**：优先 `git revert <sha>`（保留历史，可再次前进）；确需把分支整体退回旧提交时用
 `git push --force-with-lease origin <sha>:<branch>`，不用裸 `--force`，避免覆盖他处推送。

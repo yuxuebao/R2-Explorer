@@ -87,6 +87,8 @@ describe("GET /api/buckets/:bucket/folder-sizes", () => {
 		await bucket.put("docs/a.txt", "hello");
 		await bucket.put(".r2-explorer/public-space.json", '{"hash":"secret"}');
 		await bucket.put(".r2-explorer/sharable-links/x.json", '{"pass":"secret"}');
+		await bucket.put(".r2-explorer/notes/private.md", "note");
+		await bucket.put(".r2-explorer/emails/raw.eml", "raw mail");
 
 		const result = await sizes(app, "");
 
@@ -111,6 +113,15 @@ describe("GET /api/buckets/:bucket/folder-sizes", () => {
 		);
 
 		expect(response.status).toBe(404);
+		const notes = await app.fetch(
+			createTestRequest(
+				`/api/buckets/${BUCKET}/folder-sizes?prefix=${encodeURIComponent(b64(".r2-explorer/notes/"))}`,
+				"GET",
+			),
+			env,
+			createExecutionContext(),
+		);
+		expect(notes.status).toBe(404);
 	});
 
 	it("serves a repeat call from the isolate cache", async () => {

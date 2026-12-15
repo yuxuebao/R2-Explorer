@@ -4,7 +4,7 @@ import { z } from "zod";
 import { requireBucket } from "../../foundation/buckets";
 import { decodeKey } from "../../foundation/encoding";
 import { type WalkedObject, walkFolder } from "../../foundation/folderWalk";
-import { isApiReachableKey } from "../../foundation/shares";
+import { isInternalKey } from "../../foundation/shares";
 import {
 	ZIP_MAX_ENTRIES,
 	ZIP_MAX_TOTAL_BYTES,
@@ -150,7 +150,7 @@ export class ZipFolder extends OpenAPIRoute {
 		const folderPrefix =
 			requested && !requested.endsWith("/") ? `${requested}/` : requested;
 
-		if (folderPrefix && !isApiReachableKey(folderPrefix)) {
+		if (folderPrefix && isInternalKey(folderPrefix)) {
 			throw new HTTPException(404, { message: "Folder Not Found" });
 		}
 

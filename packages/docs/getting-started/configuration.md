@@ -13,7 +13,6 @@ Here is all the available options:
 | `publicSpace`      | `object`  or `undefined`  | Enables the anonymous space, see below                                        | `{ bucket: "PUBLIC_BUCKET" }`                              |
 | `emailRouting`     | `object`  or `undefined`  | Customize Email Explorer, read more [here](/guides/setup-email-explorer.html) | `https://demo.r2explorer.com`                             |
 | `apps`             | `object`  or `undefined`  | Enable or disable dashboard apps, see below                                   | `{ notes: { enabled: false } }`                           |
-| `cacheAssets`      | `boolean`  or `undefined` | Cache dashboard assets by 5 minutes, default: `true`                          | `true`                                                    |
 | `buckets`          | `object`  or `undefined`  | Configure bucket-specific settings like public URLs                           | `{ BUCKET: { publicUrl: "https://cdn.example.com" } }`    |
 
 `readonly` is not the same thing as "requires credentials". With `readonly` unset

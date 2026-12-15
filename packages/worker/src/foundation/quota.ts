@@ -35,7 +35,16 @@ export const MULTIPART_BUDGET_TTL_MS = 24 * 60 * 60 * 1000;
  * every `CACHE_TTL_MS` and picks up writes made by other isolates.
  */
 const CACHE_TTL_MS = 5 * 60 * 1000;
-const usageCache = new Map<string, { bytes: number; at: number }>();
+/**
+ * `capped` records that the walk ran out of pages before reaching the end of
+ * the scope, so `bytes` is a lower bound rather than the exact total. Callers
+ * that display usage can mark it as such, and the quota check documents that
+ * a bucket past the page cap can overshoot the budget.
+ */
+const usageCache = new Map<
+	string,
+	{ bytes: number; capped: boolean; at: number }
+>();
 
 /**
  * How many listing pages one check may walk.
@@ -82,26 +91,32 @@ async function totalBytes(
 	bucketName: string,
 	prefix: string | undefined,
 	capBytes: number,
-): Promise<number> {
+): Promise<{ bytes: number; capped: boolean }> {
 	const key = scopeKey(bucketName, prefix);
 	const cached = usageCache.get(key);
 	if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
-		return cached.bytes;
+		return { bytes: cached.bytes, capped: cached.capped };
 	}
 
 	let bytes = 0;
 	let cursor: string | undefined;
 	let pages = 0;
-	do {
-		if (++pages > MAX_LIST_PAGES) break;
+	let capped = false;
+	while (true) {
+		if (pages >= MAX_LIST_PAGES) {
+			capped = true;
+			break;
+		}
 		const listed = await bucket.list({ limit: 1000, cursor, prefix });
+		pages++;
 		for (const object of listed.objects) bytes += object.size;
-		cursor = listed.truncated ? listed.cursor : undefined;
 		if (bytes > capBytes) break;
-	} while (cursor);
+		if (!listed.truncated) break;
+		cursor = listed.cursor;
+	}
 
-	usageCache.set(key, { bytes, at: Date.now() });
-	return bytes;
+	usageCache.set(key, { bytes, capped, at: Date.now() });
+	return { bytes, capped };
 }
 
 /**
@@ -149,7 +164,12 @@ export async function assertStorageQuota(
 		return;
 	}
 
-	const used = await totalBytes(bucket, bucketName, options?.prefix, maxBytes);
+	const { bytes: used } = await totalBytes(
+		bucket,
+		bucketName,
+		options?.prefix,
+		maxBytes,
+	);
 	if (used + extraBytes > maxBytes) {
 		throw new HTTPException(overQuotaStatus, {
 			message: `${label} storage quota exceeded (${used} bytes used, ${maxBytes} byte limit)`,
@@ -247,6 +267,18 @@ export function cachedStorageUsage(
 }
 
 /**
+ * Whether the cached total is a lower bound from a page-capped walk.
+ *
+ * Undefined cache answers false: there is no reported number to qualify.
+ */
+export function cachedStorageUsageCapped(
+	bucketName: string,
+	prefix?: string,
+): boolean {
+	return usageCache.get(scopeKey(bucketName, prefix))?.capped ?? false;
+}
+
+/**
  * Force a scan of a scope and return its total.
  *
  * `assertStorageQuota` answers "may this write proceed" before the bytes
@@ -261,7 +293,8 @@ export async function measureStorageUsage(
 	prefix: string | undefined,
 	capBytes: number,
 ): Promise<number> {
-	return await totalBytes(bucket, bucketName, prefix, capBytes);
+	const { bytes } = await totalBytes(bucket, bucketName, prefix, capBytes);
+	return bytes;
 }
 
 /**
@@ -283,6 +316,7 @@ export function adjustStorageUsage(
 
 	usageCache.set(key, {
 		bytes: Math.max(0, cached.bytes + deltaBytes),
+		capped: cached.capped,
 		at: cached.at,
 	});
 }

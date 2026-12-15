@@ -71,13 +71,17 @@ export function R2Explorer(config?: R2ExplorerConfig)
 - `/api/buckets/:bucket/zip` - Download a folder as a streamed ZIP (`?prefix=` base64, `?info=1` for a size summary instead of the archive)
 - `/api/buckets/:bucket/folder-sizes` - Bytes per folder at one level (`?prefix=` base64; one capped walk, `partial: true` past the page budget)
 - `/api/emails/send` - Send emails
-- `/api/public/settings` - Read and update the public space settings
+- `/api/public/settings` - Read (`GET`) or update (`POST`) the public space settings; writes pass through `requirePublicManager`
 - `/api/public/clear` - Delete every file in the public space
 - `/api/public/copy-to-private` - Copy the public space into a private bucket
 - `/share/:shareId` - Public access to shared file (no auth required)
 - `/public/session` - Whether this browser holds the dashboard credentials
 - `/public/config` - Public space settings a visitor may see
-- `/pub` and `/pub/*` - Anonymous public space (upload key required to write)
+- `/pub` - List the anonymous public space (`GET`)
+- `/pub/move` - Rename or move one file inside the public space (`POST`)
+- `/pub/folder/move` - Move a folder inside the public space (`POST`)
+- `/pub/folder/delete` - Delete a folder inside the public space (`POST`)
+- `/pub/*` - Public object access: `GET`/`HEAD` download, `PUT` upload or create folder, `DELETE` file; writes require the upload key (`X-Upload-Key`)
 
 #### 2. Dashboard Package (`packages/dashboard/`)
 - **Technology:** Vue 3, Quasar Framework, Vite
@@ -239,12 +243,27 @@ Two authentication methods supported:
 - **Basic Auth:** Hono's `basicAuth` middleware with custom verifier
 - **Cloudflare Access:** `@hono/cloudflare-access` middleware
 
-Middleware chain: CORS → RateLimit → ReadOnly → Authentication → API Routes
+Middleware chain (in registration order):
 
-`RateLimit` runs first so an abusive client cannot spend Workers request quota,
-PBKDF2 CPU or R2 operations. `ReadOnly` blocks the write verbs on `/api/*`,
-`/pub` and `/pub/*`. Authentication is assembled only when `basicAuth` or
-`cfAccessTeamName` is configured; with neither, `/api/*` is open by design.
+1. Config injection on `*`
+2. CORS on `/api/*` (only when `cors: true`)
+3. `requestRateLimit` on `/api/*` (1000/hour), `/share/*` (300/hour), `/pub`,
+   `/pub/*` and `/public/*` (per-IP daily cap from the public settings, default
+   600); `/pub` matches both registrations and is counted once
+4. `ReadOnly` on `/api/*`, `/pub` and `/pub/*` when `readonly: true` (not
+   `/public/*`)
+5. Authentication on `/api/*` when `basicAuth` or `cfAccessTeamName` is
+   configured; with neither, `/api/*` is open by design. When CF Access is
+   configured, `/public/session` additionally runs a verdict-only guard so the
+   page can report whether the browser is an administrator
+6. `requirePublicManager` on `/api/public/*`: no-op when dashboard auth is
+   configured, for `GET`/`HEAD`, or while the default upload key is in force;
+   otherwise requires `X-Upload-Key`
+7. Route handlers (public write/move/delete handlers also charge the per-IP
+   daily write and upload-byte allowances)
+
+`RateLimit` runs before authentication and any R2 work so an abusive client
+cannot spend Workers request quota, PBKDF2 CPU or R2 operations.
 
 ### 5. Read-Only Mode
 - Default mode for safety

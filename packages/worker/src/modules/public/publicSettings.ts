@@ -9,7 +9,10 @@ import {
 	PUBLIC_PREFIX,
 	publicBucketBinding,
 } from "../../foundation/publicSpace";
-import { cachedStorageUsage } from "../../foundation/quota";
+import {
+	cachedStorageUsage,
+	cachedStorageUsageCapped,
+} from "../../foundation/quota";
 import type { AppContext } from "../../types";
 
 /**
@@ -30,10 +33,9 @@ export class GetPublicSpaceSettings extends OpenAPIRoute {
 
 	async handle(c: AppContext) {
 		const settings = await getPublicSettings(c);
-		const used = cachedStorageUsage(
-			publicBucketBinding(c.get("config")),
-			PUBLIC_PREFIX,
-		);
+		const binding = publicBucketBinding(c.get("config"));
+		const used = cachedStorageUsage(binding, PUBLIC_PREFIX);
+		const capped = cachedStorageUsageCapped(binding, PUBLIC_PREFIX);
 
 		return {
 			settings: {
@@ -49,6 +51,7 @@ export class GetPublicSpaceSettings extends OpenAPIRoute {
 			},
 			usage: {
 				usedBytes: used ?? null,
+				capped,
 			},
 		};
 	}

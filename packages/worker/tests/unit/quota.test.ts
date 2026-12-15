@@ -4,6 +4,7 @@ import {
 	MAX_TOTAL_BYTES,
 	assertStorageQuota,
 	cachedStorageUsage,
+	cachedStorageUsageCapped,
 	resetStorageQuotaCache,
 } from "../../src/foundation/quota";
 
@@ -47,6 +48,7 @@ describe("storage quota listing", () => {
 
 		// The bound is cached: the next write must not walk the pages again.
 		expect(cachedStorageUsage(BUCKET)).toBe(20 * 50);
+		expect(cachedStorageUsageCapped(BUCKET)).toBe(true);
 		await expect(
 			assertStorageQuota(bucket, BUCKET, 1024),
 		).resolves.toBeUndefined();
@@ -65,6 +67,10 @@ describe("storage quota listing", () => {
 		});
 		// One page was enough to know; the rest would only cost subrequests.
 		expect(calls()).toBe(1);
+	});
+
+	it("marks a missing cache as not capped", () => {
+		expect(cachedStorageUsageCapped("NO_CACHE_BUCKET")).toBe(false);
 	});
 
 	it("still refuses a single object above the per-object cap", async () => {
