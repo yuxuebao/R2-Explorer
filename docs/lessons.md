@@ -17,7 +17,7 @@
 ### [2026-12-09] 本机 git 2.25.1 不支持 `git diff --no-relative`
 - **现象**: `pnpm changeset status` 报参考不存在，变更集校验失败。
 - **根因**: `--no-relative` 在 git 2.28+ 才有，旧 git 将参数当 ref 解析。
-- **解决方案**: 本机用静态脚本校验 changeset 的包名；`scripts/verify.sh` 在旧 git 退化为存在性检查，CI 使用新版 git 不受影响。
+- **解决方案**: 本机旧 git 下 `scripts/verify.sh` 退化为变更集文件存在性检查，不校验包名，需人工确认只声明 `r2-explorer`；CI 使用新版 git 做完整校验。
 
 ### [2026-12-09] `rm` / `os.remove` 被 trash shim 拦截
 - **现象**: 删除未跟踪文件时抛 `PermissionDenied`（`/data/.Trash-1000`）。
@@ -28,6 +28,11 @@
 - **现象**: 仅修改 `docs/**`、`README.md` 的 PR 不会触发 build/changeset 工作流。
 - **根因**: `.github/workflows/build.yml` 与 `changeset-check.yml` 的 `paths-ignore` 已包含 `docs/**`。
 - **解决方案**: 把经验库与 ADR 放在根 `docs/` 下即可免于触发重构建；改动 CI/代码时仍须附空 changeset。
+
+### [2026-12-15] GitHub Actions 默认 bash 开启 pipefail
+- **现象**: `git diff ... | head -c 35000` 在 diff 超过 35 KB 时步骤退出 141，后续 AI Review 不执行。
+- **根因**: Actions 默认 `bash -e -o pipefail`，`head` 提前关闭管道使 `git diff` 收到 SIGPIPE。
+- **解决方案**: 先把完整输出重定向到文件，再对文件执行 `head -c` 截断，避免管道 SIGPIPE。
 
 ## Worker 与 API
 
@@ -61,4 +66,4 @@
 ### [2026-12-14] 混合 changeset 与 ignore 列表
 - **现象**: 变更集声明了被 `.changeset/config.json` 忽略的包，CI `changeset status` 失败。
 - **根因**: 忽略列表中的包不能出现在 changeset 声明里。
-- **解决方案**: 变更集只声明 `r2-explorer`；本机旧 git 下用静态检查（declared 包名 ∩ ignore 列表）提前拦截。
+- **解决方案**: 变更集只声明 `r2-explorer`；本机旧 git 下需人工核对声明的包名与 `.changeset/config.json` 的 ignore 列表无交集。

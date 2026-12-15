@@ -18,7 +18,7 @@
 | --- | --- | --- |
 | `main` | 发布快照 | 平时**不参与日常集成**；仅维护者要求发版时从 `develop` 快进（`git merge --ff-only develop`），不直接改内容 |
 | `develop` | 唯一集成线 / 上游同步基线 | **测试全绿后直接推送，不再逐次确认**；推送不再连带更新 `main` |
-| `feat/*`、`fix/*`、`chore/*`、`docs/*`、`test/*`、`refactor/*` | 日常开发分支 | 从 `develop` 切出，完成后并入 `develop`，合并后即删 |
+| `feat/*`、`fix/*`、`chore/*`、`docs/*`、`test/*`、`refactor/*`、`ci/*`、`perf/*` | 日常开发分支 | 从 `develop` 切出，完成后并入 `develop`，合并后即删 |
 
 命名格式：`<type>/<scope>-<short-slug>`，例如 `feat/folder-zip-download`、`fix/worker-public-session`。
 
