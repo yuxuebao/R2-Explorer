@@ -67,3 +67,10 @@
 - **现象**: 变更集声明了被 `.changeset/config.json` 忽略的包，CI `changeset status` 失败。
 - **根因**: 忽略列表中的包不能出现在 changeset 声明里。
 - **解决方案**: 变更集只声明 `r2-explorer`；本机旧 git 下需人工核对声明的包名与 `.changeset/config.json` 的 ignore 列表无交集。
+
+## CI 与协作流程
+
+### [2026-12-15] PR 门禁的 AI Review 层因缺少 `LLM_API_KEY` 永远被跳过
+- **现象**: `agent-pr-review.yml` 的 `ai-code-review` job 每次只输出 warning 就结束，PR 下没有任何 AI 评论。
+- **根因**: 工作流依赖 `secrets.LLM_API_KEY`，而仓库 Secrets 只有 Cloudflare 部署用的三项，该分支成为死代码，且把 diff 发第三方与确定性门禁原则冲突。
+- **解决方案**: 删除 LLM job，改用 `agent-pr-gate.yml` 确定性门禁 + 本地 Coding Agent 按 `docs/skills/pr-review/SKILL.md` 语义审查（见 ADR 0005）。

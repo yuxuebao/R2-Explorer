@@ -7,7 +7,7 @@
 1. **先读经验库**：动手前阅读 [`docs/lessons.md`](docs/lessons.md)，其中记录了本项目的环境限制与高发坑（路由顺序、空 query 参数、R2/Worker 额度预算、E2E 选择器等）。
 2. **尊重架构决策**：[`docs/adr/`](docs/adr/) 中已采纳的决定（发行线策略、包名与发布链、目录 ZIP/大小统计、多 Agent 契约）未经用户确认不得推翻；新增重要选型时按 `NNNN-<slug>.md` 追加 ADR。
 3. **强制沉淀**：当你修复了非显而易见的 Bug、绕过了环境限制，或用户纠正了你的做法时，提交前必须向 `docs/lessons.md` 追加一条不超过 5 行的【现象 → 根因 → 解决方案】记录。
-4. **PR 交接**：开 PR 时使用 [`.github/pull_request_template.md`](.github/pull_request_template.md) 完整填写；`.github/workflows/agent-pr-review.yml` 会自动检查分支命名与交接单完整性，并在配置 `LLM_API_KEY` 后对照本文件与经验库发表 AI Review 评论。
+4. **PR 交接**：开 PR 时使用 [`.github/pull_request_template.md`](.github/pull_request_template.md) 完整填写；`.github/workflows/agent-pr-gate.yml` 只做确定性门禁（分支命名与 ADR 变更黄色提示、交接单完整性与验证项勾选红灯），并在 PR 下发布交接报告评论；**不调用外部 LLM**。语义级 Review 由本地 Coding Agent 按 [`docs/skills/pr-review/SKILL.md`](docs/skills/pr-review/SKILL.md) 对照本文件、`docs/lessons.md`、`docs/adr/` 与 PR Diff 完成后用 `gh pr comment` 回写。
 5. **本 fork 工作线**：日常开发/修复/上游同步只落 `develop` 并只推 `develop`；`main` 是发布快照，仅在维护者要求发版时快进。
 
 ## Project Overview
