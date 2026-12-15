@@ -11,6 +11,7 @@ description: 对照 AGENTS.md、docs/lessons.md 与 docs/adr 审查 Pull Request
    ```bash
    gh pr view <PR_NUMBER> --json title,body,headRefName,baseRefName,files,commits
    ```
+   若交接评论里的「交接单摘要」与当前正文不一致，说明正文在审查后被改过，需要重新读取最新正文与 Diff 再下结论。
 2. 获取完整 Diff（排除锁文件与大产物）：
    ```bash
    gh pr diff <PR_NUMBER> > "${TMPDIR:-/tmp}/pr_<PR_NUMBER>.diff"
@@ -25,9 +26,13 @@ description: 对照 AGENTS.md、docs/lessons.md 与 docs/adr 审查 Pull Request
    - 【交接单一致性】代码实际改动与 PR 描述中的变更摘要、验证结果是否一致；
    - 【潜在 Bug 与风险】边界条件、权限/身份一致性、资源释放、并发与缓存问题。
 5. 输出中文审查报告：结论（✅ 通过 / ⚠️ 建议修改 / ❌ 拒绝合并）+ 具体问题与可执行修改建议（带文件路径与行号），不写客套话。
-6. 将报告写入 `review.md`，再发布到 PR：
+6. 将报告写入临时文件（仓库外目录或 `.tmp/`，不要提交），再发布到 PR：
    ```bash
    gh pr comment <PR_NUMBER> --body-file review.md
+   ```
+7. 回评后移除待审标签，表示语义审查已完成：
+   ```bash
+   gh pr edit <PR_NUMBER> --remove-label needs:review
    ```
 
 ## 大 PR 与二进制文件

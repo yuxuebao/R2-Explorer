@@ -1,6 +1,6 @@
 # ADR 0005：PR 门禁改为纯确定性检查，语义 Review 回归本地 Coding Agent
 
-- 状态：已采纳（2026-12-15）
+- 状态：已采纳（2026-12-15）；第 2 条的机器人豁免与第 4 条的待审标签由 ADR 0006 修订
 - 取代：ADR 0004 第 4 条（PR 门禁采用 LLM Review 的部分）
 - 相关文件：`.github/workflows/agent-pr-gate.yml`、`AGENTS.md`、`CONTRIBUTING.md`、`.github/pull_request_template.md`、`.github/copilot-instructions.md`、`docs/skills/pr-review/SKILL.md`、`docs/lessons.md`
 

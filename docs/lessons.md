@@ -74,3 +74,8 @@
 - **现象**: `agent-pr-review.yml` 的 `ai-code-review` job 每次只输出 warning 就结束，PR 下没有任何 AI 评论。
 - **根因**: 工作流依赖 `secrets.LLM_API_KEY`，而仓库 Secrets 只有 Cloudflare 部署用的三项，该分支成为死代码，且把 diff 发第三方与确定性门禁原则冲突。
 - **解决方案**: 删除 LLM job，改用 `agent-pr-gate.yml` 确定性门禁 + 本地 Coding Agent 按 `docs/skills/pr-review/SKILL.md` 语义审查（见 ADR 0005）。
+
+### [2026-12-15] 机器人 PR 无法填中文交接单导致门禁红灯
+- **现象**: dependabot/renovate 的 PR 分支名不合约定、正文是英文自动文案，门禁要求人工补交接单才能变绿。
+- **根因**: 门禁按人工 PR 同一标准检查，而机器人无法满足命名与模板章节要求。
+- **解决方案**: 门禁识别 `author.type=Bot` 或 `dependabot/*`、`renovate/*` 分支后跳过命名与交接单检查，其余检查照常（见 `agent-pr-gate.yml` 与 ADR 0005）。
