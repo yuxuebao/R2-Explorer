@@ -53,6 +53,7 @@ git switch -c feat/folder-zip-download
 ## 代码评审
 
 - 以下改动必须开 PR 并评审：发版快照（`main` 快进）、跨 `worker` + `dashboard` 的协议变更、认证/权限模型变更、公共空间配额与限流变更。
+- 开 PR 时 `.github/workflows/agent-pr-gate.yml` 自动检查交接单完整性与「验证」勾选并发布交接报告评论；分支命名与已有 ADR 改动只发黄色提示。语义审查由本地 Coding Agent 按 `docs/skills/pr-review/SKILL.md` 执行（源文件在库内，复制到 `.workbuddy-ai/skills/pr-review/` 即可）。
 - `develop` 上的日常迭代按上方规则直推，不逐次等待确认，但必须满足下方「完成定义」。
 - 评审重点：
   - `readonly`、admin、匿名三种身份的行为是否一致；
