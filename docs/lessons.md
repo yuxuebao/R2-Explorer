@@ -79,3 +79,18 @@
 - **现象**: dependabot/renovate 的 PR 分支名不合约定、正文是英文自动文案，门禁要求人工补交接单才能变绿。
 - **根因**: 门禁按人工 PR 同一标准检查，而机器人无法满足命名与模板章节要求。
 - **解决方案**: 门禁识别 `author.type=Bot` 或 `dependabot/*`、`renovate/*` 分支后跳过命名与交接单检查，其余检查照常（见 `agent-pr-gate.yml` 与 ADR 0005）。
+
+### [2026-12-16] git diff 默认转义中文路径导致路径联动被绕过
+- **现象**: `git diff --name-only` 输出 `"packages/worker/\346\265\213\350\257\225.ts"`，前导引号使 `startsWith('packages/worker/')` 为 false，worker/dashboard 路径校验与文件名校验全部失效。
+- **根因**: git 默认 `core.quotepath=true` 会把非 ASCII 字节转义并加引号。
+- **解决方案**: 门禁中所有 `git diff` 统一加 `-c core.quotepath=false`，并保留非 ASCII 文件名红灯校验。
+
+### [2026-12-16] edited 事件重打 needs:review 标签
+- **现象**: 语义审查后移除 `needs:review`，仅修改 PR 标题或错别字再次触发 `edited`，标签被重新打回。
+- **根因**: `handoff-report` 对所有通过的运行无条件 `addLabels`，未比较交接评论里的正文摘要。
+- **解决方案**: 读取已有评论中的 `bodyDigest` 与 `✅ 通过`，仅当 `action === 'edited'` 且摘要一致时跳过打标。
+
+### [2026-12-16] PR 模板与门禁语言规范漂移
+- **现象**: 仓库模板为中文标题、门禁接受中英文别名，而协作规范要求 PR 标题与正文标题行为英文 ASCII；同时 SKILL 命令把审查报告写到仓库根目录 `review.md`。
+- **根因**: 落地时沿用了旧中文模板，未同步英文强制校验与英文标题四段式。
+- **解决方案**: 模板改为 `Summary / Verification & Testing / Lessons Learned / Risks & Handoff`，门禁只认英文别名并校验标题/标题行/文件路径 ASCII；审查报告写入 `/tmp/review_<PR>.md`。

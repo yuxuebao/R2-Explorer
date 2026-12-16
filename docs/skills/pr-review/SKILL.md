@@ -19,6 +19,7 @@ description: 对照 AGENTS.md、docs/lessons.md 与 docs/adr 审查 Pull Request
    Windows 原生 shell 若没有 `/tmp`，可改用仓库外临时目录或当前目录下的 `.tmp/`（记得清理且勿提交）。
    若 `gh` 未安装或未登录，降级为：使用 Coding Agent 的 GitHub 连接器/MCP 或 `gh` CLI 读取 PR；或让用户在对话中粘贴 Diff；或 `git fetch origin pull/<PR_NUMBER>/head:pr-<PR_NUMBER> && git diff origin/<base>...pr-<PR_NUMBER>`。
 3. 读取仓库契约：`AGENTS.md`、`CONTRIBUTING.md`、`docs/lessons.md`、`docs/adr/*.md`。
+   门禁语言约束：PR 标题、PR 正文 Markdown 标题行与变更文件路径必须为英文（ASCII）；模板固定使用 `Summary` / `Verification & Testing` / `Lessons Learned` / `Risks & Handoff` 四个英文标题，正文内容语言不限。
 4. 按以下维度审查并给出结论：
    - 【红线与规范合规性】是否违反 `AGENTS.md`（硬编码密钥、吞错误、无关重构、未同步文档或变更说明）；
    - 【历史经验防复发】是否重犯 `docs/lessons.md` 已记录的坑；
@@ -26,10 +27,12 @@ description: 对照 AGENTS.md、docs/lessons.md 与 docs/adr 审查 Pull Request
    - 【交接单一致性】代码实际改动与 PR 描述中的变更摘要、验证结果是否一致；
    - 【潜在 Bug 与风险】边界条件、权限/身份一致性、资源释放、并发与缓存问题。
 5. 输出中文审查报告：结论（✅ 通过 / ⚠️ 建议修改 / ❌ 拒绝合并）+ 具体问题与可执行修改建议（带文件路径与行号），不写客套话。
-6. 将报告写入临时文件（仓库外目录或 `.tmp/`，不要提交），再发布到 PR：
+6. 将报告写入仓库外的临时文件（不要写在仓库根目录，避免误提交），再发布到 PR：
    ```bash
-   gh pr comment <PR_NUMBER> --body-file review.md
+   REPORT="${TMPDIR:-/tmp}/review_<PR_NUMBER>.md"
+   gh pr comment <PR_NUMBER> --body-file "$REPORT"
    ```
+   Windows 原生 shell 没有 `/tmp` 时改用仓库外临时目录，或当前目录下已忽略的 `.tmp/`（并确保不提交）。
 7. 回评后移除待审标签，表示语义审查已完成：
    ```bash
    gh pr edit <PR_NUMBER> --remove-label needs:review

@@ -7,7 +7,7 @@
 1. **先读经验库**：动手前阅读 [`docs/lessons.md`](docs/lessons.md)，其中记录了本项目的环境限制与高发坑（路由顺序、空 query 参数、R2/Worker 额度预算、E2E 选择器等）。
 2. **尊重架构决策**：[`docs/adr/`](docs/adr/) 中已采纳的决定（发行线策略、包名与发布链、目录 ZIP/大小统计、多 Agent 契约）未经用户确认不得推翻；新增重要选型时按 `NNNN-<slug>.md` 追加 ADR。
 3. **强制沉淀**：当你修复了非显而易见的 Bug、绕过了环境限制，或用户纠正了你的做法时，提交前必须向 `docs/lessons.md` 追加一条不超过 5 行的【现象 → 根因 → 解决方案】记录。
-4. **PR 交接**：开 PR 时使用 [`.github/pull_request_template.md`](.github/pull_request_template.md) 完整填写；`.github/workflows/agent-pr-gate.yml` 只做确定性门禁（人工 PR：分支命名与 ADR 变更黄色提示，交接单章节非空、验证项勾选与改动路径联动为红灯；机器人 PR 跳过命名与交接单检查；草稿 PR 跳过），并在 PR 下发布交接报告评论与 `needs:review` 标签；**不调用外部 LLM**。语义级 Review 由本地 Coding Agent 按 [`docs/skills/pr-review/SKILL.md`](docs/skills/pr-review/SKILL.md) 对照本文件、`docs/lessons.md`、`docs/adr/` 与 PR Diff 完成后用 `gh pr comment` 回写，并移除 `needs:review` 标签。
+4. **PR 交接**：开 PR 时使用 [`.github/pull_request_template.md`](.github/pull_request_template.md) 完整填写（四个英文标题：`Summary` / `Verification & Testing` / `Lessons Learned` / `Risks & Handoff`；PR 标题、正文 Markdown 标题行与变更文件路径必须为 ASCII 英文，正文内容语言不限，验证项接受 `N/A` / `not applicable` / `不适用`）；`.github/workflows/agent-pr-gate.yml` 只做确定性门禁（上述英文规范对人工与机器人 PR 均生效；人工 PR 另有分支命名与 ADR 变更黄色提示，交接单章节非空、验证项勾选与改动路径联动为红灯；机器人 PR 跳过命名与交接单检查；草稿 PR 跳过），并在 PR 下发布交接报告评论与 `needs:review` 标签（仅首次通过、新推送或正文摘要变化时打标）；**不调用外部 LLM**。语义级 Review 由本地 Coding Agent 按 [`docs/skills/pr-review/SKILL.md`](docs/skills/pr-review/SKILL.md) 对照本文件、`docs/lessons.md`、`docs/adr/` 与 PR Diff 完成后用 `gh pr comment` 回写，并移除 `needs:review` 标签。
 5. **本 fork 工作线**：日常开发/修复/上游同步只落 `develop` 并只推 `develop`；`main` 是发布快照，仅在维护者要求发版时快进。
 
 ## Project Overview

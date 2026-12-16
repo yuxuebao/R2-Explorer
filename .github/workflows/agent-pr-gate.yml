@@ -29,7 +29,7 @@ jobs:
       contents: read
     steps:
       - name: 检出代码
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -58,7 +58,7 @@ jobs:
           #    新增 ADR 与更新 README 属于正常流程，仅对已有 ADR 的修改/删除/重命名发出提醒。
           #    用 --name-status 而非 pathspec，才能捕获「把 ADR 重命名/移出 docs/adr/」的情况：
           #    rename 的 --name-only 只输出新路径，若新路径已在目录外就会被 pathspec 过滤掉。
-          MODIFIED_ADRS=$(git diff --name-status --diff-filter=MDR "$BASE_SHA...$HEAD_SHA" -- \
+          MODIFIED_ADRS=$(git -c core.quotepath=false diff --name-status --diff-filter=MDR "$BASE_SHA...$HEAD_SHA" -- \
             | awk -F '\t' '
                 $1 ~ /^R/ && $2 ~ /^docs\/adr\// && $2 != "docs/adr/README.md" { print $2 }
                 ($1 == "M" || $1 == "D") && $2 ~ /^docs\/adr\// && $2 != "docs/adr/README.md" { print $2 }
@@ -67,11 +67,11 @@ jobs:
             echo "::warning::检测到修改/删除/移出了已有的 docs/adr/ 架构决策文件（按规范给旧 ADR 标注「被 ADR-XXXX 取代」也会触发本提示），请确认已获得人工架构师授权：$(printf '%s' "$MODIFIED_ADRS" | tr '\n' ' ')"
           fi
 
-          # 3. 导出改动文件清单，供交接单的验证项路径联动使用
-          git diff --name-only "$BASE_SHA...$HEAD_SHA" -- . > changed_files.txt
+          # 3. 导出改动文件清单（core.quotepath=false 保留原始 UTF-8 路径，便于校验文件名与路径联动）
+          git -c core.quotepath=false diff --name-only "$BASE_SHA...$HEAD_SHA" -- . > changed_files.txt
 
       - name: 检查 PR 交接单是否按模板填写
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           IS_BOT: ${{ github.event.pull_request.user.type == 'Bot' || startsWith(github.head_ref, 'dependabot/') || startsWith(github.head_ref, 'renovate/') }}
         with:
@@ -79,14 +79,22 @@ jobs:
             const fs = require('fs');
             const pr = context.payload.pull_request;
             const body = pr.body || '';
+            const title = pr.title || '';
+            const changedFiles = fs.existsSync('changed_files.txt')
+              ? fs.readFileSync('changed_files.txt', 'utf8').split(/\r?\n/).filter(Boolean)
+              : [];
 
-            if (process.env.IS_BOT === 'true') {
-              core.info('机器人 PR（author.type=Bot 或 dependabot/renovate 分支）：跳过分支命名与交接单章节检查。');
+            // 语言规范（强制）：PR 标题、正文 Markdown 标题行与变更文件路径必须是英文（ASCII），
+            // 正文内容语言不限；Bot PR 与人工 PR 同样校验。
+            if (!/^[\x20-\x7E]+$/.test(title)) {
+              core.setFailed(`PR 标题必须使用英文（ASCII 字符），当前标题包含非英文内容: ${title}`);
               return;
             }
-
-            // 人工 PR 与机器人 PR 的其余检查一致；机器人 PR 的豁免只针对无法自动满足的交接单与命名。
-            // 正文由系统生成时，可由维护者或 Coding Agent 用 gh pr edit 按模板补全后重跑。
+            const nonAsciiFiles = changedFiles.filter((file) => /[^\x20-\x7E]/.test(file));
+            if (nonAsciiFiles.length > 0) {
+              core.setFailed(`变更的文件名/路径必须使用英文（ASCII 字符）: ${nonAsciiFiles.slice(0, 20).join(', ')}${nonAsciiFiles.length > 20 ? ` 等共 ${nonAsciiFiles.length} 个` : ''}`);
+              return;
+            }
 
             // 按一/二/三级标题切分，只匹配真正的标题行（忽略代码块内的 # 行），
             // 且子标题（###）不会截断父章节（##）的正文。
@@ -123,21 +131,34 @@ jobs:
               }
             }
 
-            // 标题精确匹配（英文别名忽略大小写）：允许前导编号（如「1. 」）与尾部括号说明（如「（自检）」），
-            // 但不接受「验证补充说明」这类包含式误命中。
+            // PR 正文的所有 Markdown 标题必须为英文（ASCII）；正文段落语言不限。
+            const nonEnglishHeadings = blocks.filter((block) => /[^\x20-\x7E]/.test(block.title)).map((block) => block.title);
+            if (nonEnglishHeadings.length > 0) {
+              core.setFailed(`PR 正文的章节标题必须使用英文（ASCII 字符），发现非英文标题: ${nonEnglishHeadings.join(', ')}`);
+              return;
+            }
+
+            if (process.env.IS_BOT === 'true') {
+              core.info('机器人 PR（author.type=Bot 或 dependabot/renovate 分支）：跳过分支命名与交接单章节检查。');
+              return;
+            }
+
+            // 人工 PR 与机器人 PR 的其余检查一致；机器人 PR 的豁免只针对无法自动满足的交接单与命名。
+            // 正文由系统生成时，可由维护者或 Coding Agent 用 gh pr edit 按模板补全后重跑。
+
+            // 标题精确匹配（仅英文标题，忽略大小写）：允许前导编号（如「1. 」）与尾部括号说明（如「(self-check)」），
+            // 但不接受「Verification Notes」这类包含式误命中。
             const titleMatches = (title, name) => {
               const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
               return new RegExp(`^(?:\\d+[.、\\s]*)?${escaped}(?:[（(].*[)）])?$`, 'i').test(title);
             };
 
-            // 与 .github/pull_request_template.md 的章节标题一致；aliases 接受中英文别名。
+            // 与 .github/pull_request_template.md 的英文章节标题一致；aliases 仅接受英文同义标题。
             const sectionSpecs = [
-              { name: '变更目的', aliases: ['变更目的', '变更摘要', 'Summary', 'Purpose', 'Change Summary'] },
-              { name: '影响范围', aliases: ['影响范围', 'Scope', 'Impact', 'Impact Scope'] },
-              { name: '实现说明', aliases: ['实现说明', 'Implementation', 'Implementation Notes', 'Approach'] },
-              { name: '验证', aliases: ['验证', '验证与测试结果', 'Verification', 'Verification & Testing', 'Testing', 'Test Results'] },
-              { name: '交付项', aliases: ['交付项', '交付物', 'Deliverables', 'Checklist'] },
-              { name: '经验沉淀', aliases: ['经验沉淀', 'Lessons', 'Lessons Learned'] },
+              { name: 'Summary', aliases: ['Summary', 'Purpose', 'Change Summary', 'Overview'] },
+              { name: 'Verification & Testing', aliases: ['Verification & Testing', 'Verification and Testing', 'Verification', 'Testing', 'Test Results'] },
+              { name: 'Lessons Learned', aliases: ['Lessons Learned', 'Lessons', 'Self-check', 'Self Check'] },
+              { name: 'Risks & Handoff', aliases: ['Risks & Handoff', 'Risks and Handoff', 'Review Notes', 'Risks'] },
             ];
             const findBlock = (spec) => blocks.find((item) => spec.aliases.some((alias) => titleMatches(item.title, alias)));
             const stripComments = (text) => text.replace(/<!--[\s\S]*?-->/g, '').trim();
@@ -164,42 +185,41 @@ jobs:
               return;
             }
 
-            const verificationSpec = sectionSpecs.find((spec) => spec.name === '验证');
+            const verificationSpec = sectionSpecs.find((spec) => spec.name === 'Verification & Testing');
             const verificationBlock = findBlock(verificationSpec);
             const ticked = verificationBlock.checked.filter((line) => /^\s*-\s*\[[xX]\]/.test(line));
             if (ticked.length === 0) {
-              core.setFailed('PR 交接单的「验证」中未勾选任何已完成的验证项（请将对应项改为 [x]；代码块里的 [x] 不算）。若本次变更无需或无法在本地运行验证（纯文档、配置等），请勾选模板中的「不适用」项并在下方写明依据或 CI 结果链接。');
+              core.setFailed('PR 交接单的「Verification & Testing」中未勾选任何已完成的验证项（请将对应项改为 [x]；代码块里的 [x] 不算）。若本次变更无需或无法在本地运行验证（纯文档、配置等），请勾选模板中的「N/A」项并在下方写明依据或 CI 结果链接。');
               return;
             }
 
-            // 路径联动：改动命中某个包时，验证项必须勾选对应条目，或勾选「不适用」并写明依据。
-            const isNotApplicable = ticked.some((line) => line.includes('不适用'));
+            // 路径联动：改动命中某个包时，验证项必须勾选对应条目，或勾选「N/A / not applicable / 不适用」并写明依据。
+            const isNotApplicable = ticked.some((line) => /(不适用|N\/A|not applicable)/i.test(line));
             if (isNotApplicable) {
               const justification = verificationBlock.lines
                 .filter((line) => !/^\s*-\s*\[[ xX]\]/.test(line))
-                .filter((line) => !/^\s*```/.test(line))
-                .filter((line) => !line.trim().startsWith('验证命令与关键输出'))
+                .filter((line) => !/^\s*(```|~~~)/.test(line))
+                .filter((line) => !/^\s*>/.test(line))
+                .filter((line) => !/verification commands|验证命令/i.test(line))
                 .join('\n')
                 .replace(/<!--[\s\S]*?-->/g, '')
                 .replace(/（贴入关键命令行输出摘要[^）]*）/g, '')
                 .trim();
               if (justification.length < 8) {
-                core.setFailed('PR 交接单勾选了「不适用」，但未在「验证」章节下方写明依据（至少 8 个字符的说明或 CI 结果链接）。');
+                core.setFailed('PR 交接单勾选了「N/A」，但未在「Verification & Testing」章节下方写明依据（至少 8 个字符的说明或 CI 结果链接）。');
                 return;
               }
             }
 
-            const changed = fs.existsSync('changed_files.txt')
-              ? fs.readFileSync('changed_files.txt', 'utf8').split(/\r?\n/).filter(Boolean)
-              : [];
-            const hasDashboard = changed.some((file) => file.startsWith('packages/dashboard/'));
-            const hasWorker = changed.some((file) => file.startsWith('packages/worker/'));
-            if (hasDashboard && !isNotApplicable && !ticked.some((line) => /e2e/i.test(line))) {
-              core.setFailed('改动命中 packages/dashboard/**：请在「验证」勾选「涉及 UI 的改动已补 E2E」，或勾选「不适用」并写明依据。');
+            const hasDashboard = changedFiles.some((file) => file.startsWith('packages/dashboard/'));
+            const hasWorker = changedFiles.some((file) => file.startsWith('packages/worker/'));
+            if (hasDashboard && !isNotApplicable && !ticked.some((line) => /(已补\s*E2E|E2E\s*(coverage|covered|tests?|用例)|UI\s*(改动|changes?).*E2E)/i.test(line))) {
+              core.setFailed('改动命中 packages/dashboard/**：请在「Verification & Testing」勾选「涉及 UI 的改动已补 E2E」，或勾选「N/A」并写明依据。');
               return;
             }
             if (hasWorker && !isNotApplicable && !ticked.some((line) => /测试|test/i.test(line))) {
-              core.setFailed('改动命中 packages/worker/**：请在「验证」勾选「新增/修改了测试」，或勾选「不适用」并写明依据。');
+              core.setFailed('改动命中 packages/worker/**：请在「Verification & Testing」勾选「新增/修改了测试」，或勾选「N/A」并写明依据。');
+              return;
             }
 
   # =================================================================
@@ -218,7 +238,7 @@ jobs:
       issues: write
     steps:
       - name: 检出代码
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -241,11 +261,11 @@ jobs:
             ':!**/Gemfile.lock'
             ':!**/composer.lock'
           )
-          git diff --stat "$BASE_SHA...$HEAD_SHA" -- . "${LOCK_EXCLUDES[@]}" > pr_stat.txt
-          git diff --name-only "$BASE_SHA...$HEAD_SHA" -- . "${LOCK_EXCLUDES[@]}" > changed_files.txt
+          git -c core.quotepath=false diff --stat "$BASE_SHA...$HEAD_SHA" -- . "${LOCK_EXCLUDES[@]}" > pr_stat.txt
+          git -c core.quotepath=false diff --name-only "$BASE_SHA...$HEAD_SHA" -- . "${LOCK_EXCLUDES[@]}" > changed_files.txt
 
       - name: 发布/更新交接评论
-        uses: actions/github-script@v9
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
           GATE_RESULT: ${{ needs.rule-gatekeeper.result }}
           IS_BOT: ${{ github.event.pull_request.user.type == 'Bot' || startsWith(github.head_ref, 'dependabot/') || startsWith(github.head_ref, 'renovate/') }}
@@ -256,6 +276,8 @@ jobs:
             const marker = '<!-- coding-agent-pr-handoff -->';
             const gatePassed = process.env.GATE_RESULT === 'success';
             const isBot = process.env.IS_BOT === 'true';
+            const action = context.payload.action;
+            const NEEDS_REVIEW_LABEL = 'needs:review';
             const read = (p) => (fs.existsSync(p) ? fs.readFileSync(p, 'utf8').trim() : '');
             const files = read('changed_files.txt').split('\n').filter(Boolean);
             // 行内代码需要选择比内容中反引号串更长的围栏，避免破坏 Markdown 结构。
@@ -315,7 +337,7 @@ jobs:
                 '1. 读取 `AGENTS.md`、`docs/lessons.md`、`docs/adr/` 与 PR 交接单；',
                 `2. 运行 \`gh pr diff ${pr.number}\` 获取完整 Diff；`,
                 '3. 按「红线合规 / 历史经验防复发 / 架构决策一致 / 交接单一致 / 潜在 Bug」输出结论（✅ 通过 / ⚠️ 建议修改 / ❌ 拒绝合并）；',
-                `4. 用 \`gh pr comment ${pr.number} --body-file review.md\` 回写审查意见；`,
+                `4. 用 \`gh pr comment ${pr.number} --body-file /tmp/review_${pr.number}.md\` 回写审查意见；`,
                 `5. 回评后执行 \`gh pr edit ${pr.number} --remove-label needs:review\` 移除待审标签。`,
                 '',
               ] : []),
@@ -340,6 +362,10 @@ jobs:
                 comment.body.includes(marker)
               );
 
+              // 标题编辑等不改变正文摘要的 edited 事件：此前已通过且摘要一致时不重新打 needs:review
+              const previousBody = existing && existing.body ? existing.body : '';
+              const sameDigestAlreadyPassed = previousBody.includes(bodyDigest) && previousBody.includes('✅ 通过');
+
               if (existing) {
                 await github.rest.issues.updateComment({
                   owner: context.repo.owner,
@@ -358,12 +384,14 @@ jobs:
 
               // 语义 Review 落点：人工 PR 门禁通过后打上 needs:review，本地 Agent 回评后移除；
               // 门禁失败时移除残留标签；机器人 PR 不进入语义 Review 队列。
-              if (gatePassed && !isBot) {
+              // edited 事件仅在正文摘要变化（或此前未通过）时重新打标，避免改标题/错别字把审查后已移除的标签重新打上。
+              const shouldAddLabel = gatePassed && !isBot && !(action === 'edited' && sameDigestAlreadyPassed);
+              if (shouldAddLabel) {
                 await github.rest.issues.addLabels({
                   owner: context.repo.owner,
                   repo: context.repo.repo,
                   issue_number: pr.number,
-                  labels: ['needs:review'],
+                  labels: [NEEDS_REVIEW_LABEL],
                 });
               } else if (!gatePassed) {
                 try {
@@ -371,7 +399,7 @@ jobs:
                     owner: context.repo.owner,
                     repo: context.repo.repo,
                     issue_number: pr.number,
-                    name: 'needs:review',
+                    name: NEEDS_REVIEW_LABEL,
                   });
                 } catch (err) {
                   // 标签本就不存在时 GitHub 返回 404，忽略即可

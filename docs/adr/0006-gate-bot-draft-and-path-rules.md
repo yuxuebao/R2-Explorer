@@ -1,6 +1,6 @@
 # ADR 0006：门禁对机器人/草稿 PR 的豁免、验证项路径联动与待审标签
 
-- 状态：已采纳（2026-12-15）
+- 状态：已采纳（2026-12-15）；第 3 条交接单检查与第 5 条待审标签由 ADR 0007 增补
 - 修订：ADR 0005 第 2 条（原「不按作者身份豁免」的机器人部分）与第 4 条（补充待审标签）
 - 相关文件：`.github/workflows/agent-pr-gate.yml`、`AGENTS.md`、`CONTRIBUTING.md`、`docs/skills/pr-review/SKILL.md`、`docs/lessons.md`
 

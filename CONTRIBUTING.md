@@ -53,10 +53,11 @@ git switch -c feat/folder-zip-download
 ## 代码评审
 
 - 以下改动必须开 PR 并评审：发版快照（`main` 快进）、跨 `worker` + `dashboard` 的协议变更、认证/权限模型变更、公共空间配额与限流变更。
-- 开 PR 时 `.github/workflows/agent-pr-gate.yml` 自动检查交接单（章节非空、验证项勾选、改动路径联动）并发布交接报告评论；分支命名与已有 ADR 改动只发黄色提示；草稿 PR 跳过门禁，标记 ready for review 后才校验。
-- 机器人 PR（作者为 Bot，或 `dependabot/*`、`renovate/*` 分支）跳过分支命名与交接单检查，其余检查（changeset、build）照常；因此不需要为 dependabot PR 手工补交接单。
-- 语义审查由本地 Coding Agent 按 `docs/skills/pr-review/SKILL.md` 执行（源文件在库内，复制到 `.workbuddy-ai/skills/pr-review/` 即可）。门禁通过后 `handoff-report` 会自动给人工 PR 打 `needs:review` 标签；Agent 回评后用 `gh pr edit <PR> --remove-label needs:review` 移除，PR 合并前不应残留该标签。
+- 开 PR 时 `.github/workflows/agent-pr-gate.yml` 自动检查：PR 标题、正文 Markdown 标题行与变更文件路径必须为英文 ASCII（人工与机器人 PR 均校验）；交接单使用四个英文章节 `Summary` / `Verification & Testing` / `Lessons Learned` / `Risks & Handoff`（章节非空、验证项勾选且支持路径联动），并发布交接报告评论；分支命名与已有 ADR 改动只发黄色提示；草稿 PR 跳过门禁，标记 ready for review 后才校验。
+- 机器人 PR（作者为 Bot，或 `dependabot/*`、`renovate/*` 分支）跳过分支命名与交接单检查，其余检查（英文规范、changeset、build）照常；因此不需要为 dependabot PR 手工补交接单。
+- 语义审查由本地 Coding Agent 按 `docs/skills/pr-review/SKILL.md` 执行（源文件在库内，复制到 `.workbuddy-ai/skills/pr-review/` 即可）。门禁通过后 `handoff-report` 会自动给人工 PR 打 `needs:review` 标签（仅首次通过、新推送或正文摘要变化时重新打标；改标题等摘要不变的 `edited` 事件不会重打）；Agent 回评后用 `gh pr edit <PR> --remove-label needs:review` 移除，PR 合并前不应残留该标签。
 - 仓库 ruleset `agent-pr-gate` 对 `develop` 与 `main` 要求 `1. 硬性规则与 PR 模板检查`。为保留 `develop` 直推流程，`RepositoryRole:5`（admin）配置了 always bypass——管理员本人的直推与 PR 合并不会被该 check 拦截；对非 admin 贡献者的 PR 该 check 硬生效。若取消 bypass，则所有改动都必须走 PR 且门禁通过后才能合入。
+- 发布 tag 由 ruleset `protect-release-tags` 保护（`refs/tags/v*` 禁止更新/删除，仅 admin 可创建）；`fork-release.yml` 的 `release` job 绑定 GitHub Environment `release`（部署策略仅允许 `v*-fork.*` tag，需维护者审批）。`agent-pr-gate.yml`、`fork-release.yml`、`deploy.yml` 的 Action 固定到 commit SHA，由 Dependabot 的 `github-actions` 生态更新。
 - `develop` 上的日常迭代按上方规则直推，不逐次等待确认，但必须满足下方「完成定义」。
 - 评审重点：
   - `readonly`、admin、匿名三种身份的行为是否一致；
