@@ -48,6 +48,11 @@ const getMultipartChunkSize = () => {
 		: DEFAULT_MULTIPART_CHUNK_SIZE;
 };
 
+// A dropped folder tree is walked in the browser; cap nesting and file count
+// so a pathological selection cannot hang the tab or exhaust memory.
+const MAX_DROP_DEPTH = 64;
+const MAX_DROP_FILES = 10000;
+
 export default {
 	data: () => ({
 		isHover: false,
@@ -309,44 +314,72 @@ export default {
 
 			this.$bus.emit("fetchFiles");
 		},
-		async traverseFileTree(item, path, folders, depth) {
+		async traverseFileTree(item, path, folders, depth, state) {
 			path = path || "";
+			if (!item) return;
 
 			// Root files are handled outside
 			if (item.isFile && depth > 0) {
-				const filePromise = new Promise((resolve, reject) => {
-					item.file((file) => {
-						folders[path].push(file);
-
-						resolve();
-					});
-				});
-
-				await filePromise;
-			} else if (item.isDirectory) {
-				const newPath = path ? `${path}/${item.name}` : item.name;
-				if (folders[newPath] === undefined) {
-					folders[newPath] = [];
+				if (state.fileCount >= MAX_DROP_FILES) {
+					if (!state.limitReported) {
+						state.limitReported = true;
+						state.errors.push(
+							`Only the first ${MAX_DROP_FILES} files in a drop are uploaded`,
+						);
+					}
+					return;
 				}
 
-				// Get folder contents
-				const dirReader = item.createReader();
-
-				const promise = new Promise((resolve, reject) => {
-					dirReader.readEntries(async (entries) => {
-						for (let i = 0; i < entries.length; i++) {
-							await this.traverseFileTree(
-								entries[i],
-								newPath,
-								folders,
-								depth + 1,
-							);
-						}
-						resolve();
+				try {
+					const file = await new Promise((resolve, reject) => {
+						item.file(resolve, reject);
 					});
-				});
+					if (folders[path] === undefined) folders[path] = [];
+					folders[path].push(file);
+					state.fileCount += 1;
+				} catch (error) {
+					state.errors.push(
+						`${item.name || path}: ${error?.message || "could not be read"}`,
+					);
+				}
+				return;
+			}
 
-				await promise;
+			if (!item.isDirectory) return;
+			const newPath = path ? `${path}/${item.name}` : item.name;
+			if (folders[newPath] === undefined) {
+				folders[newPath] = [];
+			}
+			if (depth >= MAX_DROP_DEPTH) {
+				state.errors.push(`${newPath}: folder nesting is too deep`);
+				return;
+			}
+
+			// readEntries returns at most 100 entries per call and an empty batch
+			// at the end; calling it once silently truncated larger folders.
+			const dirReader = item.createReader();
+			while (true) {
+				let entries;
+				try {
+					entries = await new Promise((resolve, reject) => {
+						dirReader.readEntries(resolve, reject);
+					});
+				} catch (error) {
+					state.errors.push(
+						`${newPath}: ${error?.message || "could not read folder"}`,
+					);
+					return;
+				}
+				if (!entries || entries.length === 0) break;
+				for (const entry of entries) {
+					await this.traverseFileTree(
+						entry,
+						newPath,
+						folders,
+						depth + 1,
+						state,
+					);
+				}
 			}
 		},
 		async drop(event) {
@@ -354,19 +387,32 @@ export default {
 				return;
 			}
 
-			// files uploaded on root
-			const rootFiles = event.dataTransfer.files;
+			const dataTransfer = event.dataTransfer;
+			if (!dataTransfer) {
+				this.isHover = false;
+				return;
+			}
 
-			// folders and files
-			const items = await event.dataTransfer.items;
+			// DataTransfer is only readable during the synchronous drop event:
+			// awaiting anything invalidates it. Capture root files and every
+			// entry before the first await, otherwise a multi-item drop only
+			// processed the first entry.
+			const rootFiles = Array.from(dataTransfer.files ?? []);
+			const entries = [];
+			for (const item of Array.from(dataTransfer.items ?? [])) {
+				const entry =
+					typeof item.webkitGetAsEntry === "function"
+						? item.webkitGetAsEntry()
+						: typeof item.getAsEntry === "function"
+							? item.getAsEntry()
+							: null;
+				if (entry) entries.push(entry);
+			}
+
 			const folders = {};
-
-			for (const item of items) {
-				// webkitGetAsEntry is where the magic happens
-				const entry = item.webkitGetAsEntry();
-				if (entry) {
-					await this.traverseFileTree(entry, "", folders, 0);
-				}
+			const state = { fileCount: 0, errors: [], limitReported: false };
+			for (const entry of entries) {
+				await this.traverseFileTree(entry, "", folders, 0, state);
 			}
 
 			// Root files also include the root folders
@@ -377,14 +423,33 @@ export default {
 				}
 			}
 
+			const hasFolders = Object.keys(folders).some((key) => key !== "");
+			if (cleanedRootFiles.length === 0 && !hasFolders) {
+				this.isHover = false;
+				if (state.errors.length > 0) {
+					this.notifyDropErrors(state.errors);
+				}
+				return;
+			}
+
 			folders[""] = cleanedRootFiles;
 
-			// console.log(cleanedRootFiles)
-			// console.log(folders)
-
 			this.uploadFiles(folders);
-
 			this.isHover = false;
+
+			if (state.errors.length > 0) {
+				this.notifyDropErrors(state.errors);
+			}
+		},
+		notifyDropErrors(errors) {
+			const shown = errors.slice(0, 3).join("; ");
+			this.q.notify({
+				type: "warning",
+				message: `Some dropped items could not be read: ${shown}${
+					errors.length > 3 ? ` and ${errors.length - 3} more` : ""
+				}`,
+				timeout: 10000,
+			});
 		},
 	},
 	mounted() {
