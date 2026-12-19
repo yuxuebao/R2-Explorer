@@ -28,6 +28,7 @@ export default defineConfig({
 					{ text: "Free-tier Usage Budget", link: "/guides/free-tier-budget" },
 				],
 			},
+			{ text: "API Reference", link: "/api-reference" },
 			{ text: "Live Demo", link: "https://demo.r2explorer.com/" },
 		],
 		sidebar: [
@@ -60,6 +61,10 @@ export default defineConfig({
 					{ text: "Free-tier Usage Budget", link: "/guides/free-tier-budget" },
 					{ text: "Troubleshooting", link: "/guides/troubleshooting" },
 				],
+			},
+			{
+				text: "Reference",
+				items: [{ text: "API Reference", link: "/api-reference" }],
 			},
 		],
 		socialLinks: [

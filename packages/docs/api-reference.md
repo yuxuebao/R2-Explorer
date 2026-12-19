@@ -1,0 +1,328 @@
+# API Reference
+
+R2 Explorer exposes a JSON API on the same origin as the dashboard. This page is
+the human-readable companion to the machine-generated OpenAPI 3.1 document:
+
+- **Interactive (Swagger UI):** `<your-origin>/docs`
+- **ReDoc:** `<your-origin>/redocs`
+- **Raw spec:** `<your-origin>/openapi.json` (also `.yaml`)
+
+> [!IMPORTANT]
+> These document routes only work when they are in the Worker's `run_worker_first`
+> list. The shipped `wrangler.toml` and the deployment action include them. If a
+> document URL returns the dashboard HTML instead, see
+> [Troubleshooting](#documentation-urls-return-the-dashboard).
+
+All request/response shapes below are derived from the generated OpenAPI spec and
+the route source. When a field is marked `base64`, it is the UTF-8 bytes of the
+value encoded with standard base64 (the same convention the dashboard uses).
+
+## Authentication
+
+Most endpoints are protected, but there are three distinct access classes:
+
+| Class | Endpoints | Credential |
+| --- | --- | --- |
+| Dashboard auth | `/api/*` (except `/api/public/*` reads) | Basic Auth (`Authorization: Basic …`) or Cloudflare Access, per instance config |
+| Public share | `GET /share/:shareId` | None; optional `?password=` when the share is protected |
+| Anonymous space | `/pub`, `/pub/*`, `/public/config`, `/public/session` | None for reads; `X-Upload-Key` for writes when a custom key is set |
+
+Two runtime rules matter for API callers:
+
+- **Read-only mode** (the default): every write route under `/api/*` and `/pub*`
+  returns `403`. Writes require `readonly: false` in the Worker config.
+- **Rate limits:** `/api/*` 1000 requests/hour/IP, `/share/*` 300/hour/IP. Exceeding
+  them returns `429`. Public-space traffic has its own per-day budgets (see
+  [Public Space](./guides/public-space.md)).
+
+A `bucket` path parameter is always the **binding name** from `wrangler.toml`
+(e.g. `files`), not the real R2 bucket name.
+
+## Server
+
+### `GET /api/server/config`
+
+Returns version, the non-secret part of the config, the authenticated identity
+(when auth is enabled), and the list of buckets the dashboard may use.
+
+Response fields include `version`, `config`, `auth` (`{ type, username }`),
+`buckets` (`[{ name, publicUrl }]`) and `publicSpace`
+(`{ enabled, binding, prefix }`). `basicAuth` credentials and bucket definitions
+are never returned.
+
+## Buckets
+
+### `GET /api/buckets/:bucket`
+
+List objects in a bucket.
+
+| Query | Type | Notes |
+| --- | --- | --- |
+| `limit` | number | Page size |
+| `prefix` | base64 string | Only keys under this prefix |
+| `cursor` | string | Pagination cursor from a previous response |
+| `delimiter` | string | Use `/` to fold keys into `delimitedPrefixes` |
+| `startAfter` | string | Resume after this key |
+| `include` | `httpMetadata[]` / `customMetadata[]` | Extra metadata to return |
+
+Returns an R2 list result: `objects` (`{ key, size, etag, uploaded, httpMetadata?,
+customMetadata? }`), `delimitedPrefixes`, `truncated`, and `cursor` when
+truncated. Internal bookkeeping keys (`.r2-explorer/`) are filtered out.
+
+### `GET /api/buckets/:bucket/:key`
+
+Download an object. `:key` is a **base64** path parameter. Supports the standard
+`Range` header: returns `200` for the full body, `206` for a satisfiable range,
+`416` when the range cannot be satisfied, and `404` for a missing object.
+The stored `Content-Type` is used when present; legacy `application/octet-stream`
+objects get a type inferred from the file extension for browser preview.
+
+### `HEAD /api/buckets/:bucket/:key`
+
+Head an object without a body. `:key` is base64. Returns metadata headers.
+
+### `GET /api/buckets/:bucket/:key/head`
+
+Same as the `HEAD` route, provided as a `GET` for clients that cannot issue HEAD
+requests.
+
+### `POST /api/buckets/:bucket/upload`
+
+Upload a single object. The raw body is the file content.
+
+| Query / header | Type | Notes |
+| --- | --- | --- |
+| `key` (query) | base64 string | Required destination key |
+| `customMetadata` (query) | base64 JSON | Optional custom metadata object |
+| `httpMetadata` (query) | base64 JSON | Optional HTTP metadata (e.g. `contentType`) |
+| `Content-Length` (header) | string | **Required**; missing returns `411` |
+
+### `POST /api/buckets/:bucket/:key`
+
+Update an object's metadata (no body replacement). `:key` is base64. The JSON
+body follows the shared `Object metadata` schema (`httpMetadata`,
+`customMetadata`).
+
+### `POST /api/buckets/:bucket/delete`
+
+Delete one object. Body: `{ "key": "<base64>" }`.
+
+### `POST /api/buckets/:bucket/move`
+
+Move or rename an object. Body:
+
+```json
+{
+  "oldKey": "<base64>",
+  "newKey": "<base64>",
+  "destinationBucket": "<binding name, optional>"
+}
+```
+
+### `POST /api/buckets/:bucket/copy`
+
+Copy an object, optionally across bucket bindings. Body:
+
+```json
+{
+  "sourceKey": "<base64>",
+  "destinationKey": "<base64>",
+  "sourceBucket": "<binding, optional, defaults to path bucket>",
+  "destinationBucket": "<binding, optional, defaults to source bucket>"
+}
+```
+
+Returns `{ success, key, size, etag }`, plus `unchanged: true` when source and
+destination are identical.
+
+### `POST /api/buckets/:bucket/folder`
+
+Create an empty folder marker. Body: `{ "key": "<base64 folder key>" }`.
+
+### `POST /api/buckets/:bucket/folder/move`
+
+Move a folder incrementally. Body: `{ "key": "<base64>", "destination":
+"<base64>", "limit": <number, optional> }`. Returns a `cursor` when more objects
+remain; repeat with the same body plus `cursor` until it is absent.
+
+### `POST /api/buckets/:bucket/folder/copy`
+
+Copy a folder into another bucket incrementally. Body adds a required
+`destinationBucket` binding to the folder/move fields, plus an optional `cursor`.
+Repeat with `cursor` until it is absent.
+
+### `POST /api/buckets/:bucket/folder/delete`
+
+Delete a folder incrementally. Body: `{ "key": "<base64>", "limit": <number,
+optional> }`. Returns a `cursor` while objects remain.
+
+### `GET /api/buckets/:bucket/folder-sizes`
+
+Bytes per immediate subfolder under a prefix. Query: `prefix` (base64, empty for
+bucket root). Returns `{ sizes, partial }`; `partial: true` means the walk hit
+the 5-page budget and the numbers are lower bounds.
+
+### `GET /api/buckets/:bucket/zip`
+
+Stream a folder as a ZIP archive. Query: `prefix` (base64, empty for the whole
+bucket), `info=1` for a size summary instead of the archive.
+
+- `200` with `application/zip` (or JSON `{ name, count, bytes }` when `info=1`)
+- `404` when the folder is empty
+- `413` when the folder exceeds 1000 entries or 1 GiB
+
+### Multipart upload
+
+Three endpoints implement resumable uploads for large files:
+
+#### `POST /api/buckets/:bucket/multipart/create`
+
+Query: `key` (base64, required), `totalSize` (bytes, optional), `customMetadata`
+and `httpMetadata` (base64 JSON, optional). Returns an `uploadId` to pass to the
+next two calls.
+
+#### `POST /api/buckets/:bucket/multipart/upload`
+
+Upload one part (raw body). Query: `key` (base64), `uploadId`, `partNumber`
+(integer), all required; `Content-Length` header required. Returns the part's
+`etag`.
+
+#### `POST /api/buckets/:bucket/multipart/complete`
+
+Body: `{ "uploadId": "<id>", "parts": [{ "etag": "<etag>", "partNumber": 1 }],
+"key": "<base64>" }`. Commits the parts into the final object.
+
+## Share links
+
+### `POST /api/buckets/:bucket/:key/share`
+
+Create a shareable link. `:key` is a plain path parameter. Body:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `expiresIn` | integer | Seconds, max 2592000 (30 days); `0`/omitted → 864000 (10 days); negative expires immediately |
+| `password` | string | Optional password protection |
+| `maxDownloads` | integer | 0–1000; `0`/omitted → 100 |
+
+Returns `{ shareId, shareUrl, expiresAt }`.
+
+### `GET /api/buckets/:bucket/shares`
+
+List active shares in a bucket. Returns `{ shares, truncated? }`; each share has
+`shareId`, `shareUrl`, `key`, `expiresAt`, `maxDownloads`, `currentDownloads`,
+`createdBy`, `createdAt`, `isExpired`, `hasPassword`.
+
+### `DELETE /api/buckets/:bucket/share/:shareId`
+
+Revoke a share. `:shareId` is the 10-character ID. Returns `{ success: true }`.
+
+### `GET /share/:shareId`
+
+Download a shared file without dashboard auth. Query: `password` (required for
+protected shares). Returns the file body with its original content type.
+Errors: `401` missing/wrong password, `403` download limit reached, `404` unknown
+or revoked ID, `410` expired.
+
+## Emails
+
+### `POST /api/emails/send`
+
+Send an email. Body: `{ subject, from: { email, name }, to: [{ email, name }],
+content: { "text/plain": "…" } }`. On instances without a configured transport
+this returns `501` (MailChannels' free Workers integration was discontinued).
+
+## Public space (authenticated management)
+
+These routes read or manage the anonymous space and require dashboard auth for
+writes. See the [Public Space guide](./guides/public-space.md) for budgets and
+semantics.
+
+### `GET /api/public/settings`
+
+Returns `settings` (`maxBytes`, `writeLimitPerDay`, `requestLimitPerDay`,
+`uploadBytesPerDay`, `hasCustomPassword`), `fixed` (`maxObjectBytes`, `prefix`)
+and `usage` (`usedBytes`, `capped`).
+
+### `POST /api/public/settings`
+
+Update settings. Body (all fields optional; omitted fields keep their value):
+`maxBytes`, `writeLimitPerDay`, `requestLimitPerDay`, `uploadBytesPerDay`,
+`password`. An empty `password` restores the shipped default. Requires the
+dashboard credential or `X-Upload-Key` once a custom key is set.
+
+### `POST /api/public/clear`
+
+Delete every object in the space. Returns `{ success, deleted, bytes, more }`;
+at most 1000 objects are deleted per call — repeat while `more` is `true`.
+
+### `POST /api/public/copy-to-private`
+
+Copy public files into a private bucket. Body:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `keys` | string[] | Paths relative to the public area; omit to copy all |
+| `destinationBucket` | string | Binding name; defaults to the first non-public bucket |
+| `overwrite` | boolean | Replace existing files (default `false`) |
+| `limit` | integer | Files per call, max 12 |
+| `cursor` | string | Resume token returned by a previous call |
+
+Returns `{ success, copied, skipped, bytes, missing, failed, hasMore, cursor }`.
+
+## Anonymous space (`/pub/*`)
+
+These routes are registered outside Chanfana, so they are **not** in the OpenAPI
+spec. Keys are the wildcard remainder of the path and are plain (not base64).
+
+| Method | Path | Write auth | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/pub` | none | List a folder: `prefix`, `delimiter`, `cursor`, `limit` |
+| `GET`, `HEAD` | `/pub/<path>` | none | Download one file |
+| `PUT` | `/pub/<path>` | `X-Upload-Key` | Upload a file; trailing `/` creates a folder |
+| `DELETE` | `/pub/<path>` | `X-Upload-Key` | Delete one file |
+| `POST` | `/pub/move` | `X-Upload-Key` | `{ "source": "…", "destination": "…" }` |
+| `POST` | `/pub/folder/move` | `X-Upload-Key` | Move a folder and its contents |
+| `POST` | `/pub/folder/delete` | `X-Upload-Key` | Delete a folder and its contents |
+| `GET` | `/public/config` | none | Availability, limits and remaining room |
+| `GET` | `/public/session` | none | Whether this browser holds dashboard credentials |
+
+`X-Upload-Key` is only required after an administrator sets a custom key; before
+that there is no write secret. The shipped default key is documented in the
+[Public Space guide](./guides/public-space.md).
+
+## Troubleshooting
+
+### Documentation URLs return the dashboard
+
+If `/openapi.json` or `/docs` returns the dashboard HTML instead of JSON/Swagger,
+the SPA fallback is capturing the request. Add the document paths to the
+`run_worker_first` array in `wrangler.toml`:
+
+```toml
+assets = {
+  directory = "...",
+  binding = "ASSETS",
+  html_handling = "auto-trailing-slash",
+  not_found_handling = "single-page-application",
+  run_worker_first = ["/api/*", "/share/*", "/pub", "/pub/*", "/public/*",
+                      "/openapi.json", "/openapi.yaml", "/docs", "/redocs"]
+}
+```
+
+The default template and deployment action already include them.
+
+### `411 Length Required` on uploads
+
+Both upload endpoints require an explicit `Content-Length` header. Clients that
+stream without one (e.g. `fetch` with a `ReadableStream`) must buffer first or
+set the header manually.
+
+### `429 Too Many Requests`
+
+A per-IP rate limit was hit. Back off and retry; do not parallelize large
+uploads from one address.
+
+### `403` on write routes
+
+Either the instance is in read-only mode, or the credential lacks write access
+to the public space.

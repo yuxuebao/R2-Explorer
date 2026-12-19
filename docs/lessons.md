@@ -46,6 +46,11 @@
 - **根因**: 空查询值被 chanfana/查询解析器视为 `null`，不是 `undefined`。
 - **解决方案**: 可空查询参数用 `z.string().nullable().optional()`；集成测试要发送与前端完全一致的形状（含空值），不要省略参数。
 
+### [2026-12-19] Chanfana 文档路由被 SPA fallback 吞掉
+- **现象**: 线上 `/openapi.json`、`/docs` 返回 dashboard HTML 而非 JSON/Swagger UI；本地单测直接调 `app.fetch` 却正常。
+- **根因**: 这些路由不在 Workers Assets 的 `run_worker_first` 白名单里，请求先被 `not_found_handling = "single-page-application"` 回退成首页。
+- **解决方案**: 在所有 `wrangler*.toml` 与 `prepareDeploy.js` 的 `run_worker_first` 补 `/openapi.json`、`/openapi.yaml`、`/docs`、`/redocs`；用 `wrangler dev` 实测返回类型确认。
+
 ### [2026-12-14] 目录 ZIP 与目录大小必须复用同一遍历器并设预算
 - **现象**: 目录视图只拿到 `CommonPrefixes` 前缀，没有 size；若每次视图都遍历子树会按 `1+ceil(N/1000)` 次 Class A 消耗 R2 额度。
 - **根因**: R2 delimited list 不返回子目录元数据；免费版 Worker 仅 50 subrequest/请求。
