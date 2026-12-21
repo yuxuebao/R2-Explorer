@@ -91,7 +91,7 @@ export function R2Explorer(config?: R2ExplorerConfig)
 - `/public/auth` - Sign in (`POST`, body `{ password }`) or clear the session cookie (`DELETE`)
 - `/public/session` - Whether this browser holds the dashboard credentials
 - `/public/config` - Public space settings a visitor may see (`chatEnabled` and `maxUploadBytes` only after sign-in)
-- `/pub` - List the anonymous public space (`GET`)
+- `/pub` - List the public space (`GET`, requires the space password or session)
 - `/pub/move` - Rename or move one file inside the public space (`POST`)
 - `/pub/folder/move` - Move a folder inside the public space (`POST`)
 - `/pub/folder/delete` - Delete a folder inside the public space (`POST`)

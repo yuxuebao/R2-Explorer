@@ -167,15 +167,27 @@ Downloads use the same sandboxed response as any other public file:
 `X-Content-Type-Options: nosniff`. Any extension is allowed; a `.html` or `.svg`
 attachment can never render as a page on your domain.
 
-Attachments are not deleted automatically. To bound storage, add a lifecycle
-rule on the public bucket for the `share/chat/` prefix (30 days is the intended
-lifetime); expired objects then produce the same *expired* marker in the chat UI.
+Attachments are not deleted automatically. To bound storage, configure the
+public space's lifecycle rule on the `share/` prefix (see
+[Expiry](./public-space.md#expiry)); the 30-day rule documented there covers
+`share/chat/` together with every other public file, and expired objects then
+produce the same *expired* marker in the chat UI. If only attachments should
+expire, add a narrower rule on `share/chat/` instead:
+
+```bash
+wrangler r2 bucket lifecycle add my-public-bucket expire-chat share/chat/ --expire-days 30
+```
+
 Text messages stay in the Durable Object after their attachment expires.
 
 ## Endpoints
 
 User routes use the public-space credential (session cookie, `X-Upload-Key`, or
-verified dashboard administrator):
+verified dashboard administrator). Missing credentials answer `401`, read-only
+mode answers `403`, and a deployment without the `CHAT_ROOM` binding answers
+`503`. Errors are JSON `{ "error": "<code>", "message": "…" }` with codes such
+as `invalid_channel_name`, `channel_limit`, `channel_archived`,
+`message_deleted` and `rate_limited`.
 
 | Method | Path | Purpose |
 | --- | --- | --- |

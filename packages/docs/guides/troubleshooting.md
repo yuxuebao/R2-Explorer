@@ -15,8 +15,11 @@ Common issues and solutions for R2 Explorer.
 assets = { directory = "node_modules/r2-explorer/dashboard", binding = "ASSETS", html_handling = "auto-trailing-slash", not_found_handling = "single-page-application" }
 
 # After (fixed)
-assets = { directory = "node_modules/r2-explorer/dashboard", binding = "ASSETS", html_handling = "auto-trailing-slash", not_found_handling = "single-page-application", run_worker_first = ["/api/*", "/share/*"] }
+assets = { directory = "node_modules/r2-explorer/dashboard", binding = "ASSETS", html_handling = "auto-trailing-slash", not_found_handling = "single-page-application", run_worker_first = ["/api/*", "/share/*", "/pub", "/pub/*", "/public/*", "/chat/*", "/openapi.json", "/openapi.yaml", "/docs", "/redocs"] }
 ```
+
+Without the public-space and chat entries, `/pub` or `/chat/ws` falls through to
+the dashboard HTML instead of reaching the Worker.
 
 After updating, redeploy with `wrangler deploy`.
 
@@ -49,3 +52,23 @@ wrangler deploy
 npm update r2-explorer
 wrangler deploy
 ```
+
+## Public space links return 401
+
+**Symptoms:** After upgrading to the password-gated public space, old `/pub/...` direct links or scripts fail with `401` and `A valid public space password is required`.
+
+**Cause:** Every read under `/pub` now needs the space password, not only writes. Bookmarks and links created before the upgrade carry no credential.
+
+**Fix:** Open `/public` and enter the space password once per browser (the cookie lasts seven days), or have scripts send the `X-Upload-Key` header / sign in with `POST /public/auth` and reuse the `r2e_public_session` cookie. Dashboard administrators skip the gate automatically.
+
+## Chat is missing or `/chat/*` returns 503
+
+**Cause:** Chat needs the public-space bucket, a SQLite-backed Durable Object binding `CHAT_ROOM`, a `v1` migration with `new_sqlite_classes = ["ChatRoom"]`, `export { ChatRoom }`, and `/chat/*` in `run_worker_first`. Setting `chat.enabled: false` also hides it.
+
+**Fix:** Follow the [Chat guide](./chat.md) setup; the GitHub Actions deployment generator adds the binding, migration and export automatically.
+
+## `429` in the public space
+
+**Cause:** One of the public-space allowances was spent: the daily request counter (`/pub`, `/pub/*`, `/public/*`, default 600 per address), the daily write counter (default 200), the daily upload-byte allowance (default 200 MB), ten wrong space passwords per ten minutes, or the chat message rate (10 per 10 seconds, 30 per minute per member). The public-space daily counters are kept per Worker isolate.
+
+**Fix:** Wait for the `Retry-After` interval or raise the editable limits from the dashboard settings. See [Free-tier usage budget](./free-tier-budget.md).

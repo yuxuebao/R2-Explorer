@@ -53,20 +53,33 @@ gh workflow run deploy.yml -f ref=develop
 export WORKER_URL=https://<你的 worker 域名>
 export R2_USER=admin R2_PASS=<从密钥管理器读取>
 
-# 1) 认证：有效口令 200，错误口令 401
-curl -u "$R2_USER:$R2_PASS" -s -o /dev/null -w "%{http_code}\n" "$WORKER_URL/api/buckets"
-curl -u "$R2_USER:wrong" -s -o /dev/null -w "%{http_code}\n" "$WORKER_URL/api/buckets"
+# 1) 认证：有效口令 200，错误口令 401（/api/buckets 本身是 404，需带桶名或文件列表路径）
+curl -u "$R2_USER:$R2_PASS" -s -o /dev/null -w "%{http_code}\n" "$WORKER_URL/api/buckets/files?limit=1"
+curl -u "$R2_USER:wrong" -s -o /dev/null -w "%{http_code}\n" "$WORKER_URL/api/buckets/files?limit=1"
 
-# 2) 公开会话：带 admin token 与匿名各一次，确认 no-store / Vary
-curl -s -D - -o /dev/null -H "Authorization: Basic <admin-token>" "$WORKER_URL/public/session" | grep -iE 'HTTP/|cache-control|vary'
-curl -s -o /dev/null -w "%{http_code}\n" "$WORKER_URL/public/session"
+# 2) 公共空间门禁：匿名读取、聊天均 401，/public/config 只返回最小字段
+curl -s -o /dev/null -w "%{http_code}\n" "$WORKER_URL/pub"
+curl -s -o /dev/null -w "%{http_code}\n" "$WORKER_URL/chat/channels"
+curl -s "$WORKER_URL/public/config"; echo
+curl -s -o /dev/null -w "%{http_code}\n" -X POST -H 'content-type: application/json' \
+  -d '{"password":"wrong"}' "$WORKER_URL/public/auth"
 
-# 3) Range 读取：应返回 206 与 content-range
+# 3) 管理员会话：Basic 换取公共空间 Cookie，再访问 /pub 与聊天频道
+curl -s -D /tmp/public-headers -c /tmp/public-cookies -o /dev/null \
+  -u "$R2_USER:$R2_PASS" -X POST "$WORKER_URL/api/public/session"
+grep -i 'set-cookie: r2e_public_session=' /tmp/public-headers
+curl -s -b /tmp/public-cookies -o /dev/null -w "%{http_code}\n" "$WORKER_URL/pub"
+curl -s -b /tmp/public-cookies -o /dev/null -w "%{http_code}\n" "$WORKER_URL/chat/channels"
+
+# 4) Range 读取：应返回 206 与 content-range
 curl -u "$R2_USER:$R2_PASS" -r 0-99 -s -o /dev/null -D - \
   "$WORKER_URL/api/buckets/<bucket>/<base64-key>" | grep -iE 'HTTP/|content-range|content-length'
+
+# 5) 聊天 Durable Object 与生命周期规则（需 CF_API_TOKEN）
+wrangler r2 bucket lifecycle list my-public-bucket
 ```
 
-涉及公共空间的改动必须额外检查：`/public` 列表可见、匿名只能在本桶移动、admin 可见 HOME 与 Copy to…、`/public/session` 不会串身份。
+涉及公共空间或聊天的改动必须额外检查：匿名 `/pub`、`/chat/channels`、`/chat/ws` 返回 401；`/public/config` 未登录只返回 `enabled/authenticated/authRequired`；管理员 `POST /api/public/session` 拿到 `r2e_public_session` Cookie 后 `/pub` 与 `/chat/channels` 为 200，`/chat/ws` 带 Cookie 且同源 `Origin` 握手返回 101；错口令 10 次/10 分钟后 429；部署日志出现 `env.CHAT_ROOM (ChatRoom)` 绑定；公共桶存在 `share/` 前缀的 30 天生命周期规则（`expire-public`）。
 
 ### 5. 发布（默认不发版）
 
@@ -143,7 +156,8 @@ gh workflow run deploy.yml -f ref=<good-commit-sha>
 - [ ] Issue/需求已记录，验收标准明确
 - [ ] `pnpm verify` 全绿，CI build + changeset check 全绿
 - [ ] changeset 已生成且版本级别正确
-- [ ] 预发布部署完成，认证/公开会话/Range 冒烟通过
-- [ ] 权限相关改动覆盖 anonymous / admin / readonly 三种情形
+- [ ] 预发布部署完成，认证 / 公共空间门禁 / 聊天 / Range 冒烟通过
+- [ ] 权限相关改动覆盖未登录访客 / 口令成员 / 管理员 / readonly 四种情形
+- [ ] 部署日志出现 `CHAT_ROOM` 绑定，公共桶 `share/` 生命周期规则存在
 - [ ] 文档与模板版本同步
 - [ ] 回滚 SHA 已记录，可随时 `deploy.yml -f ref=<sha>`
