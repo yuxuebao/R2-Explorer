@@ -9,7 +9,7 @@ assets = { directory = "node_modules/r2-explorer/dashboard", binding = "ASSETS",
 binding = "BUCKET"
 bucket_name = "bucket"
 
-# Optional: anonymous public space, served under /pub/*.
+# Optional: password-gated public space, served under /public and /pub/*.
 # Create the bucket first (`wrangler r2 bucket create my-public-bucket`), then
 # uncomment. Without this binding the feature reports itself disabled instead of
 # failing requests.

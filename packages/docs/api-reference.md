@@ -19,21 +19,39 @@ value encoded with standard base64 (the same convention the dashboard uses).
 
 ## Authentication
 
-Most endpoints are protected, but there are three distinct access classes:
+Most endpoints are protected, and access falls into four classes:
 
 | Class | Endpoints | Credential |
 | --- | --- | --- |
-| Dashboard auth | `/api/*` (except `/api/public/*` reads) | Basic Auth (`Authorization: Basic …`) or Cloudflare Access, per instance config |
-| Public share | `GET /share/:shareId` | None; optional `?password=` when the share is protected |
-| Anonymous space | `/pub`, `/pub/*`, `/public/config`, `/public/session`, `/public/auth`, `/chat/*` | Public-space session cookie or `X-Upload-Key`; `/public/config` and `/public/session` answer minimal unauthenticated info |
+| Dashboard auth | `/api/*` | Basic Auth (`Authorization: Basic …`) or Cloudflare Access when configured; deployments with neither leave `/api/*` open |
+| Public-space management | writes under `/api/public/*` on deployments **without** dashboard auth | Public-space session cookie or `X-Upload-Key`, once a custom space password exists; reads stay open |
+| Public space (visitor) | `/pub`, `/pub/*`, `/public/auth`, `/public/config`, `/public/session`, `/chat/*` | `r2e_public_session` cookie or `X-Upload-Key` (both carry the same space password), or a verified dashboard administrator; `/public/auth` takes the password in the body, while `/public/config` and `/public/session` answer minimal unauthenticated info |
+| Public share | `GET /share/:shareId` | None; optional `X-Share-Password` header or `?password=` when the share is protected |
 
 Two runtime rules matter for API callers:
 
-- **Read-only mode** (the default): every write route under `/api/*` and `/pub*`
-  returns `403`. Writes require `readonly: false` in the Worker config.
-- **Rate limits:** `/api/*` 1000 requests/hour/IP, `/share/*` 300/hour/IP. Exceeding
-  them returns `429`. Public-space traffic has its own per-day budgets (see
-  [Public Space](./guides/public-space.md)).
+- **Read-only mode** (the default): every write route under `/api/*`, `/pub`,
+  `/pub/*` and `/chat/*` returns `403`. Writes require `readonly: false` in the
+  Worker config. `/public/auth` still works so visitors can sign in.
+- **Rate limits:** the Worker caps requests per client address before any R2
+  work. Exceeding a limit returns `429`; the middleware body is
+  `{ "msg": "Too many requests. Try again later." }` with a `retry-after`
+  header, while chat and Durable Object routes answer
+  `{ "error": "rate_limited", "message": "…" }`.
+
+| Group | Limit | Scope |
+| --- | --- | --- |
+| `/api/*` | 1000 / hour / IP | dashboard and management endpoints |
+| `/share/*` | 300 / hour / IP | public share links |
+| `/chat/*` | 1000 / hour / IP | chat HTTP routes and the WebSocket handshake (messages after the upgrade are handled inside the Durable Object) |
+| `/pub`, `/pub/*`, `/public/*` | `requestLimitPerDay` / day / IP, default 600 | one shared daily counter for the public space; editable in settings |
+| Public-space writes | `writeLimitPerDay` / day / IP, default 200 | upload, delete, move and folder changes; listings are not writes |
+| Public-space upload bytes | `uploadBytesPerDay` / day / IP, default 200 MB | every upload charges its full size, including overwrites |
+| Wrong space passwords | 10 / 10 minutes / IP | `/public/auth` and `X-Upload-Key` on `/pub*`; then `429` with `Retry-After` |
+| Chat message sends | 10 / 10 seconds and 30 / minute per member | Durable Object; `429 rate_limited` |
+
+See the [Public Space guide](./guides/public-space.md) for the quota semantics
+and the [Chat guide](./guides/chat.md) for message limits.
 
 A `bucket` path parameter is always the **binding name** from `wrangler.toml`
 (e.g. `files`), not the real R2 bucket name.
@@ -233,29 +251,37 @@ this returns `501` (MailChannels' free Workers integration was discontinued).
 
 ## Public space (authenticated management)
 
-These routes read or manage the anonymous space and require dashboard auth for
-writes. See the [Public Space guide](./guides/public-space.md) for budgets and
-semantics.
+These routes read or manage the public space and require dashboard auth for
+writes. `/api/public/session` and `/api/public/chat/*` are registered as plain
+Hono routes outside Chanfana and are therefore **not** in the generated OpenAPI
+spec; the shapes below come from the route source. See the
+[Public Space guide](./guides/public-space.md) for budgets and semantics.
 
 ### `GET /api/public/settings`
 
 Returns `settings` (`maxBytes`, `writeLimitPerDay`, `requestLimitPerDay`,
-`uploadBytesPerDay`, `hasCustomPassword`), `fixed` (`maxObjectBytes`, `prefix`)
-and `usage` (`usedBytes`, `capped`).
+`uploadBytesPerDay`, `hasCustomPassword`), `fixed` (`maxObjectBytes` = 95 MB,
+`prefix` = `share/`) and `usage` (`usedBytes`, `capped`; `usedBytes` is `null`
+when this isolate has no cached total).
 
 ### `POST /api/public/settings`
 
 Update settings. Body (all fields optional; omitted fields keep their value):
 `maxBytes`, `writeLimitPerDay`, `requestLimitPerDay`, `uploadBytesPerDay`,
-`password`. An empty `password` restores the shipped default. Requires the
-dashboard credential, a public-space session cookie, or `X-Upload-Key` once a
-custom password is set. Changing the password answers with a fresh session
-cookie.
+`password`. An empty `password` restores the shipped default. On deployments
+with dashboard auth the dashboard credential is enough; otherwise the write
+needs a public-space session cookie or `X-Upload-Key` once a custom password is
+set (and stays open before that). Changing the password rotates the session
+signing secret — invalidating every existing visitor session and chat
+connection — and answers with a fresh session cookie. Response:
+`{ success: true, settings: { maxBytes, writeLimitPerDay, requestLimitPerDay, uploadBytesPerDay, hasCustomPassword } }`.
 
 ### `POST /api/public/clear`
 
 Delete every object in the space. Returns `{ success, deleted, bytes, more }`;
-at most 1000 objects are deleted per call — repeat while `more` is `true`.
+at most 20,000 objects are deleted per call (20 rounds of 1,000) — repeat while
+`more` is `true`. Only `share/` is touched; `.r2-explorer/public-space.json`
+survives.
 
 ### `POST /api/public/copy-to-private`
 
@@ -274,74 +300,175 @@ Returns `{ success, copied, skipped, bytes, missing, failed, hasMore, cursor }`.
 ### `POST /api/public/session`
 
 Mint a public-space session cookie for a verified dashboard administrator, so
-the dashboard can open `/public` without typing the space password again. Refuses
-with `403` on deployments that have no dashboard authentication configured (and
-`401` when Basic Auth is configured and the request carries no valid
-credentials).
+the dashboard can open `/public` without typing the space password again.
+Response: `{ success: true, authenticated: true }` plus a `Set-Cookie` header
+for `r2e_public_session` (`Path=/; HttpOnly; SameSite=Lax; Secure` on HTTPS,
+seven-day lifetime). Refuses with `403` on deployments that have no dashboard
+authentication configured (and `401` when Basic Auth is configured and the
+request carries no valid credentials).
 
 ### `GET /api/public/chat/channels`
 
-List every chat channel, including archived ones.
+List every chat channel, including archived ones. Returns `{ channels: [...] }`
+with the same channel shape as `GET /chat/channels`.
 
 ### `POST /api/public/chat/channels/:id/archive`
 
 Archive or unarchive a channel. Body: `{ "archived": true }` (an empty body
-means archive). Archived channels stay readable but refuse new messages.
+means archive). Archived channels stay readable but refuse new messages with
+`409 channel_archived`. Returns `{ channel }`.
 
 ### `POST /api/public/chat/channels/:id/clear`
 
 Delete every message in the channel and sweep its attachments from the public
 space. Returns `{ success, cleared, deletedObjects, more }`; `more: true` means
-the attachment sweep hit its per-call limit and should be repeated.
+the attachment sweep hit its per-call limit (20,000 objects) and should be
+repeated.
 
 ### `POST /api/public/chat/messages/:id/delete`
 
-Delete any message as an administrator and remove its attachment.
+Delete any message as an administrator and remove its attachment. Returns
+`{ success: true }`.
 
 ## Chat (`/chat/*`)
 
 Chat is registered outside Chanfana and is **not** in the OpenAPI spec. Every
 route uses the public-space credential (session cookie, `X-Upload-Key`, or a
 verified dashboard administrator). See the [Chat guide](./guides/chat.md) for
-the protocol and limits.
+the protocol, limits and WebSocket frames.
 
-| Method | Path | Purpose |
-| --- | --- | --- |
-| `GET` | `/chat/channels` | List channels with message counts |
-| `POST` | `/chat/channels` | Get or create by `{ "name": "…" }`; `409 channel_limit` past the cap |
-| `GET` | `/chat/channels/:id/messages` | History; query `before`, `after`, `limit` (default 50, max 100) |
-| `POST` | `/chat/channels/:id/messages` | Send over HTTP: `{ clientId, body, name?, attachment? }` |
-| `DELETE` | `/chat/messages/:id` | Delete a message (author or administrator) |
-| `GET` | `/chat/ws` | WebSocket upgrade; `?name=` display name, same-origin `Origin` required |
+Errors are JSON `{ "error": "<code>", "message": "…" }` with codes such as
+`invalid_channel_name` / `empty_message` / `body_too_long` (`400`),
+`channel_not_found` / `message_not_found` (`404`), `channel_limit` /
+`channel_archived` / `message_deleted` / `forbidden` (`409` or `403`) and
+`rate_limited` (`429`). Missing credentials answer `401`, read-only mode answers
+`403`, and a deployment without the `CHAT_ROOM` Durable Object binding answers
+`503`.
+
+A **channel** is `{ id, name, createdBy, createdAt, archivedAt, messageCount }`;
+a **message** is `{ id, seq, channel, memberId, name, body, attachment, createdAt }`
+where `attachment` is `null` or `{ key, name, size }`. Timestamps are
+milliseconds since the epoch.
+
+| Method | Path | Request | Response |
+| --- | --- | --- | --- |
+| `GET` | `/chat/channels` | — | `{ channels: [channel] }`, `general` first |
+| `POST` | `/chat/channels` | `{ "name": "…" }` | `201` `{ channel, created: true }`, or `200` `{ channel, created: false }` when the name already exists; `409 channel_limit` past the cap |
+| `GET` | `/chat/channels/:id/messages` | query `before`, `after` (message id), `limit` (default 50, max 100) | `{ channel, messages: [message], hasMore }`; `:id` accepts the channel id or name |
+| `POST` | `/chat/channels/:id/messages` | `{ clientId, body, name?, attachment?: { key, name } }` | `201` `{ message }`; a retry with the same `clientId` returns `{ message, duplicate: true }` |
+| `DELETE` | `/chat/messages/:id` | — | `{ success: true }` (author or administrator); deletes the attachment too |
+| `GET` | `/chat/ws` | WebSocket upgrade, `?name=` display name | `101` upgrade; `426` without `Upgrade: websocket`; `403` when `Origin` does not match the Worker host |
 
 Attachments are uploaded through the ordinary public-space route
 (`PUT /pub/chat/<channelId>/<uuid>-<filename>`) before the message references
-them as `attachment: { key, name }`.
+them as `attachment: { key, name }`. The room checks that the key stays inside
+`chat/<channelId>/` and that the object exists.
 
-## Anonymous space (`/pub/*`)
+## Public space (visitor routes)
 
 These routes are registered outside Chanfana, so they are **not** in the OpenAPI
-spec. Keys are the wildcard remainder of the path and are plain (not base64).
+spec. `/pub/*` keys are the wildcard remainder of the path and are plain (not
+base64) paths relative to `share/`.
 
 | Method | Path | Credential | Purpose |
 | --- | --- | --- | --- |
-| `POST` | `/public/auth` | password in body | Sign in; sets the `r2e_public_session` cookie |
+| `POST` | `/public/auth` | space password in body | Sign in; sets the `r2e_public_session` cookie |
 | `DELETE` | `/public/auth` | none | Clear the session cookie |
-| `GET` | `/pub` | session or `X-Upload-Key` | List a folder: `prefix`, `delimiter`, `cursor`, `limit` |
+| `GET` | `/public/config` | none | Minimal info before sign-in; limits and feature switches afterwards |
+| `GET` | `/public/session` | none | Whether this visitor is signed in or holds dashboard credentials |
+| `GET` | `/pub` | session or `X-Upload-Key` | List a folder |
 | `GET`, `HEAD` | `/pub/<path>` | session or `X-Upload-Key` | Download one file |
-| `PUT` | `/pub/<path>` | session or `X-Upload-Key` | Upload a file; trailing `/` creates a folder |
+| `PUT` | `/pub/<path>` | session or `X-Upload-Key` | Upload a file; trailing `/` creates a folder marker |
 | `DELETE` | `/pub/<path>` | session or `X-Upload-Key` | Delete one file |
 | `POST` | `/pub/move` | session or `X-Upload-Key` | `{ "source": "…", "destination": "…" }` |
 | `POST` | `/pub/folder/move` | session or `X-Upload-Key` | Move a folder and its contents |
 | `POST` | `/pub/folder/delete` | session or `X-Upload-Key` | Delete a folder and its contents |
-| `GET` | `/public/config` | none | Minimal `{enabled, authenticated, authRequired}` before sign-in; limits, remaining room and `chatEnabled` afterwards |
-| `GET` | `/public/session` | none | Whether this browser is signed in or holds dashboard credentials |
 
 `/pub*` requires a valid session cookie or the `X-Upload-Key` header with the
 space password; both are refused with `401` until the space password is
 accepted. A deployment with dashboard credentials treats its verified
 administrator as signed in. The shipped default password is documented in the
 [Public Space guide](./guides/public-space.md).
+
+### `POST /public/auth` and `DELETE /public/auth`
+
+Sign in with `{ "password": "…" }`. Success returns
+`{ "success": true, "authenticated": true }` and sets
+`Set-Cookie: r2e_public_session=…; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=604800`
+(`Secure` on HTTPS; seven-day lifetime). Errors are **plain-text** bodies:
+`400` missing password or non-JSON body, `401` wrong password, `429` too many
+failures (`Retry-After` header; 10 wrong attempts per IP per 10 minutes).
+`DELETE /public/auth` answers `{ "success": true }` and expires the cookie; an
+already-issued token stays valid until its expiry or a password change.
+
+### `GET /public/session`
+
+Always answers `200` with `Cache-Control: no-store` and `Vary: Authorization`.
+Body: `{ admin, authenticated, readonly }`. When `admin` is `true` it adds
+`buckets` (private bucket bindings, public bucket excluded) and
+`publicSpace: { enabled, binding, prefix }`.
+
+### `GET /public/config`
+
+- Without a public bucket: `{ "enabled": false }`.
+- Before sign-in: `{ "enabled": true, "authenticated": false, "authRequired": true }`.
+- After sign-in (or as dashboard administrator) adds `limitBytes`, `usedBytes`
+  (`null` when uncached), `usedBytesCapped`, `maxUploadBytes` (95 MB),
+  `uploadBytesPerDay`, `notesEnabled` and `chatEnabled`.
+
+### `GET /pub`
+
+Query: `prefix` (folder path relative to `share/`; a trailing `/` is added when
+missing), `delimiter` (`""` for a flat listing, anything else means `/`),
+`cursor`, `limit` (default 100, max 1000).
+
+Response:
+`{ objects: [{ key, size, uploaded }], prefixes: [string], truncated, cursor, usage: { used, limit, capped } }`.
+Keys and prefixes are relative to `share/`; `cursor` is `null` when not
+truncated; `usage.used` is `null` when this isolate has no cached total.
+
+### `GET`, `HEAD /pub/<path>`
+
+Download one file. Missing objects answer `404` with
+`{ "msg": "Object Not Found" }`. Every response is forced to
+`Content-Type: application/octet-stream` with `Content-Disposition: attachment`,
+`Content-Security-Policy: sandbox`, `X-Content-Type-Options: nosniff`,
+`Referrer-Policy: no-referrer` and `Cache-Control: public, max-age=300`.
+Range requests are **not** supported (`Accept-Ranges: none`); public files are
+capped at 95 MB.
+
+### `PUT /pub/<path>`
+
+Upload the raw request body. Requirements and errors:
+
+- `Content-Length` header is required (`411` when missing).
+- `413` above 95 MB; `507` when the space quota would be exceeded.
+- `429` when the daily write or upload-byte allowance is spent.
+- A trailing `/` creates a zero-byte folder marker; a non-empty body returns `400`.
+
+The object is stored as `application/octet-stream` with an attachment
+disposition. Response: `{ "success": true, "key": "<relative path>", "size": <bytes> }`.
+
+### `DELETE /pub/<path>`
+
+Delete one file. Returns `{ "success": true, "key": "<relative path>" }`, or
+`404` when it does not exist. Charges one daily write.
+
+### `POST /pub/move`, `/pub/folder/move`, `/pub/folder/delete`
+
+- `/pub/move`: body `{ "source": "…", "destination": "…" }`, both relative to
+  `share/`. Returns `{ success, source, destination, size }`.
+- `/pub/folder/move`: body `{ "source": "…", "destination": "…", "limit"?: n }`.
+  Returns `{ success, source, destination, count, bytes, hasMore, cursor, restart }`.
+- `/pub/folder/delete`: body `{ "path": "…", "limit"?: n }`. Returns
+  `{ success, path, count, bytes, hasMore, cursor, restart }`.
+
+Folder routes work one page per call (up to eight objects); repeat until
+`hasMore` is false. A move or delete reports `restart: true` with `cursor: null`
+instead of a cursor because the listed keys are gone — start the next call from
+the head. None of the three is atomic; see the
+[Public Space guide](./guides/public-space.md) for the merge and page-budget
+rules.
 
 ## Troubleshooting
 
@@ -364,6 +491,26 @@ assets = {
 ```
 
 The default template and deployment action already include them.
+
+### `401` on `/pub/...` links after upgrading
+
+Public-space reads now require the space password, so anonymous direct links
+answer `401` with `A valid public space password is required`. Visitors sign in
+at `/public`; scripts send `X-Upload-Key` or sign in with `POST /public/auth`
+and reuse the `r2e_public_session` cookie.
+
+### `503` on `/chat/*`
+
+The `CHAT_ROOM` Durable Object binding is missing or chat is disabled
+(`chat.enabled: false`). Add the binding, the `v1` SQLite migration,
+`export { ChatRoom }` and `/chat/*` in `run_worker_first`; see the
+[Chat guide](./guides/chat.md).
+
+### `401` or `429` from `/public/auth`
+
+`401` means the space password is wrong; ten wrong attempts per IP in ten
+minutes lock the address out with `429` and a `Retry-After` header. A
+successful sign-in clears the counter.
 
 ### `411 Length Required` on uploads
 

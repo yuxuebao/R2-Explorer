@@ -65,6 +65,9 @@ dashboard itself is unchanged and still requires its own credentials.
 
 4. Deploy and change the space password from the dashboard settings before
    sharing the address.
+5. Recommended: add the 30-day lifecycle rule for `share/` described in
+   [Expiry](#expiry) so stale files and chat attachments are cleaned up
+   automatically.
 
 ## Deploying with GitHub Actions
 
@@ -236,7 +239,9 @@ attachment`, `Content-Security-Policy: sandbox` and `X-Content-Type-Options:
 nosniff`. A page uploaded here can never render as a page on your domain, which
 is the difference between a file space and free hosting for phishing. Any file
 extension is accepted; the sandboxed attachment response is what keeps an
-uploaded `.html` or `.svg` inert.
+uploaded `.html` or `.svg` inert. Range requests are not supported on public
+downloads (`Accept-Ranges: none`); files are capped at 95 MB, so resuming buys
+little. The authenticated `/api/buckets/:bucket/:key` route does support Range.
 
 Paths are validated before anything is read: no leading `/`, no `.`/`..`
 segments, no hidden `.` segments, no backslashes, no control characters, at most

@@ -114,3 +114,8 @@
 - **现象**: `ChatWorkspace` 组件测试里 socket 的 open/welcome/close 回调全部不生效，状态停在 connecting。
 - **根因**: 普通对象赋给组件 `data` 后被 Vue 包成 Proxy，回调里 `this.ws !== ws` 恒为真而直接 return；真实 WebSocket 不会被代理。
 - **解决方案**: 测试用 `markRaw()` 包装假 socket，保持与真实 WebSocket 相同的对象身份语义。
+
+### [2026-12-21] workflow_dispatch 无法触发仅存在于功能分支的新工作流
+- **现象**: 为一次性运维任务在临时分支新增 `r2-lifecycle.yml`，`gh workflow run r2-lifecycle.yml --ref <分支>` 返回 404 `not found on the default branch`。
+- **根因**: GitHub 的 `workflow_dispatch` 要求工作流文件存在于默认分支（本仓库为 `main`），只放在功能分支上无法被发现；`--ref` 只决定运行时检出哪份代码。
+- **解决方案**: 不改 `main`，在临时分支给默认分支已有的 `deploy.yml` 增加可选 `task` 输入与条件 job（`if: inputs.task == 'lifecycle'`，原 `deploy` job 相应跳过），用 `gh workflow run deploy.yml --ref <分支> -f task=lifecycle` 执行；完成后删除临时分支。

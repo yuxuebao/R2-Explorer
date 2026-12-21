@@ -10,18 +10,18 @@ Here is all the available options:
 | `cors`             | `boolean` or `undefined`  | Enables or disables CORS access to the internal API, default: `false`         | `true`                                                    |
 | `cfAccessTeamName` | `string`  or `undefined`  | When set enforces Cloudflare Access in all requests                           | `radar`  (taken from https://radar.cloudflareaccess.com/) |
 | `basicAuth`        | `object` or `object[]`    | Protects `/api/*` with HTTP Basic credentials                                 | `{ username: "admin", password: "secret" }`                |
-| `publicSpace`      | `object`  or `undefined`  | Enables the anonymous space, see below                                        | `{ bucket: "PUBLIC_BUCKET" }`                              |
+| `publicSpace`      | `object`  or `undefined`  | Enables the password-gated public space, see below                             | `{ bucket: "PUBLIC_BUCKET" }`                              |
 | `chat`             | `object`  or `undefined`  | Configures the public-space chat, see below                                   | `{ enabled: false }`                                       |
 | `emailRouting`     | `object`  or `undefined`  | Customize Email Explorer, read more [here](/guides/setup-email-explorer.html) | `https://demo.r2explorer.com`                             |
 | `apps`             | `object`  or `undefined`  | Enable or disable dashboard apps, see below                                   | `{ notes: { enabled: false } }`                           |
 | `buckets`          | `object`  or `undefined`  | Configure bucket-specific settings like public URLs                           | `{ BUCKET: { publicUrl: "https://cdn.example.com" } }`    |
 
 `readonly` is not the same thing as "requires credentials". With `readonly` unset
-it defaults to `true`, which blocks writes on `/api/*`, `/pub` and `/pub/*` — but
-reads stay open to anyone who can reach the Worker. Configure `basicAuth` or
-`cfAccessTeamName` to require a login. Turning `readonly` on also locks the
-anonymous public space: the switch is meant to stop changes, not just the
-dashboard half.
+it defaults to `true`, which blocks writes on `/api/*`, `/pub`, `/pub/*` and
+`/chat/*`. Reads on `/api/*` stay open unless `basicAuth` or
+`cfAccessTeamName` is configured; the public space is always gated by its own
+space password (see below). Turning `readonly` on also locks the public space
+and chat: the switch is meant to stop changes, not just the dashboard half.
 
 `basicAuth` options (one object, or an array for several accounts):
 
@@ -38,7 +38,7 @@ administrator.
 
 | Name                | Type(s)                 | Description                                                        | Examples           |
 |---------------------|-------------------------|--------------------------------------------------------------------|--------------------|
-| `bucket`            | `string`  or `undefined`| Binding name that holds the anonymous space, default: `PUBLIC_BUCKET` | `PUBLIC_BUCKET`  |
+| `bucket`            | `string`  or `undefined`| Binding name that holds the public space, default: `PUBLIC_BUCKET` | `PUBLIC_BUCKET`  |
 | `maxBytes`          | `number`  or `undefined`| Starting storage cap for `share/`, default: 1 GB                    | `1073741824`       |
 | `writeLimitPerDay`  | `number`  or `undefined`| Starting daily write allowance, default: 200                        | `200`              |
 | `requestLimitPerDay`| `number`  or `undefined`| Starting daily read allowance, default: 600                         | `600`              |
@@ -51,8 +51,11 @@ feature reports itself disabled instead of failing every request.
 The space is gated by a shared password (default `Share2Public`, changed from
 the dashboard settings). Visitors sign in at `/public`; the worker then sets an
 HttpOnly session cookie. Reads and writes both need the password or a session,
-and a verified dashboard administrator skips the gate. See
-[Public Space](/guides/public-space.html) for the full model.
+and a verified dashboard administrator skips the gate. Files under `share/`
+never expire on their own; add the 30-day lifecycle rule described in the
+[Public Space guide](/guides/public-space.html#expiry) if the space should
+clean up after itself. See [Public Space](/guides/public-space.html) for the
+full model.
 
 `chat` options (requires the public space bucket and a Durable Object binding):
 
