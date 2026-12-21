@@ -82,14 +82,33 @@ export function R2Explorer(config?: R2ExplorerConfig)
 - `/api/public/settings` - Read (`GET`) or update (`POST`) the public space settings; writes pass through `requirePublicManager`
 - `/api/public/clear` - Delete every file in the public space
 - `/api/public/copy-to-private` - Copy the public space into a private bucket
+- `/api/public/session` - Mint a public-space session cookie for a verified dashboard administrator (`POST`)
+- `/api/public/chat/channels` - List chat channels as an administrator (`GET`)
+- `/api/public/chat/channels/:id/archive` - Archive or unarchive a channel (`POST`)
+- `/api/public/chat/channels/:id/clear` - Delete every message and sweep attachments (`POST`)
+- `/api/public/chat/messages/:id/delete` - Delete any message and its attachment (`POST`)
 - `/share/:shareId` - Public access to shared file (no auth required)
+- `/public/auth` - Sign in (`POST`, body `{ password }`) or clear the session cookie (`DELETE`)
 - `/public/session` - Whether this browser holds the dashboard credentials
-- `/public/config` - Public space settings a visitor may see
+- `/public/config` - Public space settings a visitor may see (`chatEnabled` and `maxUploadBytes` only after sign-in)
 - `/pub` - List the anonymous public space (`GET`)
 - `/pub/move` - Rename or move one file inside the public space (`POST`)
 - `/pub/folder/move` - Move a folder inside the public space (`POST`)
 - `/pub/folder/delete` - Delete a folder inside the public space (`POST`)
-- `/pub/*` - Public object access: `GET`/`HEAD` download, `PUT` upload or create folder, `DELETE` file; writes require the upload key (`X-Upload-Key`)
+- `/pub/*` - Public object access: `GET`/`HEAD` download, `PUT` upload or create folder, `DELETE` file; reads and writes require a public-space session or `X-Upload-Key`
+- `/chat/channels` - List or create chat channels (`GET`/`POST`)
+- `/chat/channels/:id/messages` - Read history or send a message over HTTP (`GET`/`POST`)
+- `/chat/messages/:id` - Delete a message (`DELETE`, author or administrator)
+- `/chat/ws` - Chat WebSocket upgrade; same-origin `Origin` required
+
+### Chat storage
+
+Chat state lives in a single SQLite-backed Durable Object (`ChatRoom`, class in
+`packages/worker/src/chat/ChatRoom.ts`, bound as `CHAT_ROOM`, object name
+`global`). Channels, messages and members are SQLite tables; attachments are
+ordinary public-space objects under `share/chat/<channelId>/`. The browser uses
+WebSocket Hibernation; the Worker derives the member id from the public session
+so clients cannot impersonate each other. See `packages/docs/guides/chat.md`.
 
 #### 2. Dashboard Package (`packages/dashboard/`)
 - **Technology:** Vue 3, Quasar Framework, Vite
@@ -129,6 +148,19 @@ type R2ExplorerConfig = {
   } | false;
   showHiddenFiles?: boolean;    // Show files starting with .
   basicAuth?: BasicAuth | BasicAuth[]; // Basic authentication
+  publicSpace?: {               // Anonymous password-gated space
+    bucket?: string;            // Default: PUBLIC_BUCKET
+    maxBytes?: number;
+    writeLimitPerDay?: number;
+    requestLimitPerDay?: number;
+    uploadBytesPerDay?: number;
+  };
+  chat?: {                      // Public-space chat (needs CHAT_ROOM DO binding)
+    enabled?: boolean;          // Default: true
+    binding?: string;           // Default: CHAT_ROOM
+    maxChannels?: number;       // Default: 50, max: 200
+  };
+  apps?: { notes?: { enabled?: boolean } };
 };
 
 type BasicAuthType = {
@@ -143,6 +175,15 @@ type BasicAuthType = {
 [[r2_buckets]]
 binding = "BUCKET_NAME"  # Access via env.BUCKET_NAME in code
 bucket_name = "actual-bucket-name"
+
+# Chat (optional): one SQLite Durable Object shared by every channel.
+[[durable_objects.bindings]]
+name = "CHAT_ROOM"
+class_name = "ChatRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ChatRoom"]
 
 # Assets binding (automatic)
 assets = { 
@@ -257,18 +298,25 @@ Middleware chain (in registration order):
 2. CORS on `/api/*` (only when `cors: true`)
 3. `requestRateLimit` on `/api/*` (1000/hour), `/share/*` (300/hour), `/pub`,
    `/pub/*` and `/public/*` (per-IP daily cap from the public settings, default
-   600); `/pub` matches both registrations and is counted once
-4. `ReadOnly` on `/api/*`, `/pub` and `/pub/*` when `readonly: true` (not
-   `/public/*`)
+   600), and `/chat/*` (1000/hour); `/pub` matches both registrations and is
+   counted once
+4. `ReadOnly` on `/api/*`, `/pub`, `/pub/*` and `/chat/*` when `readonly: true`
+   (not `/public/*`)
 5. Authentication on `/api/*` when `basicAuth` or `cfAccessTeamName` is
    configured; with neither, `/api/*` is open by design. When CF Access is
-   configured, `/public/session` additionally runs a verdict-only guard so the
-   page can report whether the browser is an administrator
-6. `requirePublicManager` on `/api/public/*`: no-op when dashboard auth is
+   configured, `/public/session`, `/public/config`, `/pub`, `/pub/*` and
+   `/chat/*` additionally run a verdict-only guard so the page can report
+   whether the browser is an administrator
+6. `requirePublicAccess` on `/pub` and `/pub/*`: accepts the public-space
+   session cookie, `X-Upload-Key`, or a verified dashboard administrator;
+   `/public/auth` issues the cookie and `/api/public/session` mints one for an
+   administrator entering from the dashboard
+7. `requirePublicManager` on `/api/public/*`: no-op when dashboard auth is
    configured, for `GET`/`HEAD`, or while the default upload key is in force;
-   otherwise requires `X-Upload-Key`
-7. Route handlers (public write/move/delete handlers also charge the per-IP
-   daily write and upload-byte allowances)
+   otherwise requires a session cookie or `X-Upload-Key`
+8. Route handlers (public write/move/delete handlers also charge the per-IP
+   daily write and upload-byte allowances; `/chat/*` handlers call
+   `requireChatAccess` and forward to the `ChatRoom` Durable Object)
 
 `RateLimit` runs before authentication and any R2 work so an abusive client
 cannot spend Workers request quota, PBKDF2 CPU or R2 operations.

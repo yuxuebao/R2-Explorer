@@ -75,17 +75,18 @@ R2-Explorer transforms your Cloudflare R2 storage experience with a modern, user
   - View email attachments directly in the interface
 
 - **🌐 Public Space**
-  - Optional second bucket visitors can browse and download from without logging in
-  - Uploads and deletes gated by a shared upload key, with per-address daily quotas
-  - Separate Notes view built on the same Markdown editor
+  - Optional second bucket behind a shared space password, with an HttpOnly session cookie
+  - Files, Notes and Chat views; members can upload, move and delete with per-address daily quotas
+  - Chat channels, attachments stored in the public space, and administrator moderation
   - Downloads are forced to `attachment` and sandboxed, so nothing uploaded there can run on your domain
 
 ## Public Space
 
-An optional second bucket that turns the deployment into a small file drop for
-people without an account: visitors browse and download at `/public` with no
-login, and upload or delete with a shared upload key. It is meant for handing a
-few files to a handful of people, not for hosting a public file service.
+An optional second bucket that turns the deployment into a small shared space for
+people without a dashboard account: visitors enter the space password at
+`/public`, and the same password lets them read, upload, move and delete files,
+edit Notes, and use Chat. It is meant for a small group of people, not for
+hosting a public file service.
 
 The feature stays off until a bucket is bound to `PUBLIC_BUCKET`. Without the
 binding every `/pub` request answers `503` and the dashboard shows no Public
@@ -98,10 +99,13 @@ bucket_name = "my-public-bucket"
 ```
 
 Everything a visitor can see lives under `share/`; the settings object and the
-upload-key hash sit outside that prefix and the `/pub/*` routes refuse any path
+password hash sit outside that prefix and the `/pub/*` routes refuse any path
 that could reach them. Downloads carry `Content-Disposition: attachment` and a
-sandboxing policy, and `.html`, `.svg`, `.js` and similar uploads are refused
-outright, so the space cannot be used to host pages on your domain.
+sandboxing policy; any extension is accepted, and the sandboxed attachment
+response keeps an uploaded `.html` or `.svg` inert on your domain. Chat
+attachments live under `share/chat/` and are ordinary public-space files; chat
+messages and channels live in a SQLite Durable Object (`CHAT_ROOM`, see the
+[Chat guide](packages/docs/guides/chat.md)).
 
 Defaults are 1 GB of space, 95 MB per file, and four limits the dashboard's
 **Settings** page can change: the space size, plus per-address daily quotas for

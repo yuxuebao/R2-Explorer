@@ -62,6 +62,32 @@ export async function fetchPublicConfig() {
 	return response.data;
 }
 
+/** Sign in with the space password; the worker sets an HttpOnly cookie. */
+export async function authenticatePublicSpace(password) {
+	const response = await publicApi.post("/public/auth", { password });
+	return response.data;
+}
+
+/** Clear the public session cookie. */
+export async function logoutPublicSpace() {
+	const response = await publicApi.delete("/public/auth");
+	return response.data;
+}
+
+/**
+ * Ask the worker for a public session on behalf of the dashboard
+ * administrator. Answers false when this visitor has no dashboard credentials
+ * (or the deployment has no authentication configured).
+ */
+export async function ensurePublicAdminSession() {
+	try {
+		const response = await publicApi.post("/api/public/session");
+		return response.data?.success === true;
+	} catch {
+		return false;
+	}
+}
+
 /**
  * Whether this browser is also the dashboard administrator.
  *
@@ -158,6 +184,17 @@ export function isEditablePublicFile(name) {
 	return /\.(txt|md|markdown)$/i.test(name);
 }
 
+/**
+ * Headers for a write. Once signed in the cookie carries the credential, so
+ * the upload key header is only kept for callers that still pass one (for
+ * example the settings page after changing the password).
+ */
+function publicWriteHeaders(key, extra = {}) {
+	const headers = { ...extra };
+	if (key) headers["X-Upload-Key"] = key;
+	return headers;
+}
+
 export async function readPublicText(path) {
 	const response = await publicApi.get(`/pub/${encodePublicPath(path)}`, {
 		responseType: "text",
@@ -175,19 +212,17 @@ export function headPublicFile(path) {
 
 export function savePublicText(path, text, key) {
 	return publicApi.put(`/pub/${encodePublicPath(path)}`, text, {
-		headers: {
-			"X-Upload-Key": key,
+		headers: publicWriteHeaders(key, {
 			"Content-Type": "application/octet-stream",
-		},
+		}),
 	});
 }
 
 export function uploadPublicFile(file, path, key, onProgress) {
 	return publicApi.put(`/pub/${encodePublicPath(path)}`, file, {
-		headers: {
-			"X-Upload-Key": key,
+		headers: publicWriteHeaders(key, {
 			"Content-Type": "application/octet-stream",
-		},
+		}),
 		onUploadProgress: onProgress,
 	});
 }
@@ -197,13 +232,13 @@ export function createPublicFolder(path, key) {
 	return publicApi.put(
 		`/pub/${encodePublicPath(path)}/`,
 		new Blob([], { type: "application/octet-stream" }),
-		{ headers: { "X-Upload-Key": key } },
+		{ headers: publicWriteHeaders(key) },
 	);
 }
 
 export function deletePublicFile(path, key) {
 	return publicApi.delete(`/pub/${encodePublicPath(path)}`, {
-		headers: { "X-Upload-Key": key },
+		headers: publicWriteHeaders(key),
 	});
 }
 
@@ -211,7 +246,7 @@ export function movePublicFile(source, destination, key) {
 	return publicApi.post(
 		"/pub/move",
 		{ source, destination },
-		{ headers: { "X-Upload-Key": key } },
+		{ headers: publicWriteHeaders(key) },
 	);
 }
 
@@ -226,7 +261,7 @@ export function movePublicFolder(source, destination, key) {
 	return publicApi.post(
 		"/pub/folder/move",
 		{ source, destination },
-		{ headers: { "X-Upload-Key": key } },
+		{ headers: publicWriteHeaders(key) },
 	);
 }
 
@@ -234,6 +269,6 @@ export function deletePublicFolder(path, key) {
 	return publicApi.post(
 		"/pub/folder/delete",
 		{ path },
-		{ headers: { "X-Upload-Key": key } },
+		{ headers: publicWriteHeaders(key) },
 	);
 }

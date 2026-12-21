@@ -7,7 +7,6 @@ import {
 import {
 	MAX_PUBLIC_OBJECT_BYTES,
 	PUBLIC_PREFIX,
-	assertAllowedPublicExtension,
 	assertUploadBytes,
 	getPublicSettings,
 	normalizePublicKey,
@@ -73,7 +72,6 @@ export async function putPublicObject(c: AppContext) {
 				});
 			}
 		} else {
-			assertAllowedPublicExtension(relative);
 		}
 
 		if (declaredSize > MAX_PUBLIC_OBJECT_BYTES) {

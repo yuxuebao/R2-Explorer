@@ -12,6 +12,8 @@ export const publicState = reactive({
 	loaded: false,
 	/** This visitor also holds the dashboard credentials. */
 	admin: false,
+	/** Signed in to the public space, or a verified dashboard administrator. */
+	authenticated: false,
 	/** Instance-wide switch: writes are refused, so the entries are hidden. */
 	readonly: false,
 	/** Private buckets an administrator may move or copy into. */
@@ -22,15 +24,24 @@ export const publicState = reactive({
 	prefix: null,
 	/** `apps.notes.enabled`: the Notes entry is hidden when the app is off. */
 	notesEnabled: true,
+	/** Chat is only offered when the worker reports the binding and switch on. */
+	chatEnabled: false,
+	/** Public-space per-file upload limit, for chat attachment pre-checks. */
+	maxUploadBytes: 0,
 });
 
 export function setPublicConfig(config) {
 	const enabled = Boolean(config?.enabled);
 	publicState.enabled = enabled;
 	publicState.loaded = true;
+	if (config && "authenticated" in config) {
+		publicState.authenticated = Boolean(config.authenticated);
+	}
 	// The config endpoint answers `true` unless the deployment disabled the
 	// app, so a missing field keeps the entry visible.
 	publicState.notesEnabled = config?.notesEnabled !== false;
+	publicState.chatEnabled = config?.chatEnabled === true;
+	publicState.maxUploadBytes = Number(config?.maxUploadBytes) || 0;
 }
 
 /**
@@ -83,6 +94,9 @@ export function setPublicSession(config) {
 
 	const admin = Boolean(answer?.admin);
 	publicState.admin = admin;
+	publicState.authenticated = Boolean(
+		answer?.authenticated ?? (admin || answer?.admin),
+	);
 	publicState.readonly = Boolean(answer?.readonly);
 	// The worker only reveals the private layout to an administrator, so an
 	// anonymous visitor keeps empty lists no matter what the response holds.

@@ -1,4 +1,4 @@
-import type { APIRequestContext } from "@playwright/test";
+import { type APIRequestContext, type Page, expect } from "@playwright/test";
 
 const BASE = "http://127.0.0.1:8787";
 const BUCKET = "MY_BUCKET";
@@ -159,6 +159,38 @@ export async function cleanupPrefix(
 		for (const obj of data.objects ?? []) {
 			await deleteObject(request, obj.key);
 		}
+	}
+}
+
+/**
+ * Open the public space and pass the password gate if it is shown.
+ *
+ * The gate is a card, not a route: the page loads, asks `/public/config`, and
+ * renders the password form until the worker sets the session cookie. An
+ * administrator on a deployment with dashboard credentials skips it.
+ */
+export async function loginPublic(
+	page: Page,
+	password = "Share2Public",
+	path = "/public",
+) {
+	await page.goto(path);
+	const gate = page.locator(".q-card", { hasText: "Public space password" });
+	const files = page.getByRole("button", { name: "Files", exact: true });
+	// The page asks `/public/config` first and shows a spinner meanwhile, so
+	// neither the gate nor the sidebar is in the DOM right after navigation.
+	await expect
+		.poll(
+			async () =>
+				(await gate.isVisible().catch(() => false)) ||
+				(await files.isVisible().catch(() => false)),
+			{ timeout: 10_000 },
+		)
+		.toBe(true);
+	if (await gate.isVisible().catch(() => false)) {
+		await gate.locator("input[type=password]").fill(password);
+		await gate.getByRole("button", { name: "Continue" }).click();
+		await expect(gate).toHaveCount(0, { timeout: 10_000 });
 	}
 }
 

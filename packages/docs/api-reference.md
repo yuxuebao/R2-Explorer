@@ -25,7 +25,7 @@ Most endpoints are protected, but there are three distinct access classes:
 | --- | --- | --- |
 | Dashboard auth | `/api/*` (except `/api/public/*` reads) | Basic Auth (`Authorization: Basic …`) or Cloudflare Access, per instance config |
 | Public share | `GET /share/:shareId` | None; optional `?password=` when the share is protected |
-| Anonymous space | `/pub`, `/pub/*`, `/public/config`, `/public/session` | None for reads; `X-Upload-Key` for writes when a custom key is set |
+| Anonymous space | `/pub`, `/pub/*`, `/public/config`, `/public/session`, `/public/auth`, `/chat/*` | Public-space session cookie or `X-Upload-Key`; `/public/config` and `/public/session` answer minimal unauthenticated info |
 
 Two runtime rules matter for API callers:
 
@@ -248,7 +248,9 @@ and `usage` (`usedBytes`, `capped`).
 Update settings. Body (all fields optional; omitted fields keep their value):
 `maxBytes`, `writeLimitPerDay`, `requestLimitPerDay`, `uploadBytesPerDay`,
 `password`. An empty `password` restores the shipped default. Requires the
-dashboard credential or `X-Upload-Key` once a custom key is set.
+dashboard credential, a public-space session cookie, or `X-Upload-Key` once a
+custom password is set. Changing the password answers with a fresh session
+cookie.
 
 ### `POST /api/public/clear`
 
@@ -269,25 +271,76 @@ Copy public files into a private bucket. Body:
 
 Returns `{ success, copied, skipped, bytes, missing, failed, hasMore, cursor }`.
 
+### `POST /api/public/session`
+
+Mint a public-space session cookie for a verified dashboard administrator, so
+the dashboard can open `/public` without typing the space password again. Refuses
+with `403` on deployments that have no dashboard authentication configured (and
+`401` when Basic Auth is configured and the request carries no valid
+credentials).
+
+### `GET /api/public/chat/channels`
+
+List every chat channel, including archived ones.
+
+### `POST /api/public/chat/channels/:id/archive`
+
+Archive or unarchive a channel. Body: `{ "archived": true }` (an empty body
+means archive). Archived channels stay readable but refuse new messages.
+
+### `POST /api/public/chat/channels/:id/clear`
+
+Delete every message in the channel and sweep its attachments from the public
+space. Returns `{ success, cleared, deletedObjects, more }`; `more: true` means
+the attachment sweep hit its per-call limit and should be repeated.
+
+### `POST /api/public/chat/messages/:id/delete`
+
+Delete any message as an administrator and remove its attachment.
+
+## Chat (`/chat/*`)
+
+Chat is registered outside Chanfana and is **not** in the OpenAPI spec. Every
+route uses the public-space credential (session cookie, `X-Upload-Key`, or a
+verified dashboard administrator). See the [Chat guide](./guides/chat.md) for
+the protocol and limits.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/chat/channels` | List channels with message counts |
+| `POST` | `/chat/channels` | Get or create by `{ "name": "…" }`; `409 channel_limit` past the cap |
+| `GET` | `/chat/channels/:id/messages` | History; query `before`, `after`, `limit` (default 50, max 100) |
+| `POST` | `/chat/channels/:id/messages` | Send over HTTP: `{ clientId, body, name?, attachment? }` |
+| `DELETE` | `/chat/messages/:id` | Delete a message (author or administrator) |
+| `GET` | `/chat/ws` | WebSocket upgrade; `?name=` display name, same-origin `Origin` required |
+
+Attachments are uploaded through the ordinary public-space route
+(`PUT /pub/chat/<channelId>/<uuid>-<filename>`) before the message references
+them as `attachment: { key, name }`.
+
 ## Anonymous space (`/pub/*`)
 
 These routes are registered outside Chanfana, so they are **not** in the OpenAPI
 spec. Keys are the wildcard remainder of the path and are plain (not base64).
 
-| Method | Path | Write auth | Purpose |
+| Method | Path | Credential | Purpose |
 | --- | --- | --- | --- |
-| `GET` | `/pub` | none | List a folder: `prefix`, `delimiter`, `cursor`, `limit` |
-| `GET`, `HEAD` | `/pub/<path>` | none | Download one file |
-| `PUT` | `/pub/<path>` | `X-Upload-Key` | Upload a file; trailing `/` creates a folder |
-| `DELETE` | `/pub/<path>` | `X-Upload-Key` | Delete one file |
-| `POST` | `/pub/move` | `X-Upload-Key` | `{ "source": "…", "destination": "…" }` |
-| `POST` | `/pub/folder/move` | `X-Upload-Key` | Move a folder and its contents |
-| `POST` | `/pub/folder/delete` | `X-Upload-Key` | Delete a folder and its contents |
-| `GET` | `/public/config` | none | Availability, limits and remaining room |
-| `GET` | `/public/session` | none | Whether this browser holds dashboard credentials |
+| `POST` | `/public/auth` | password in body | Sign in; sets the `r2e_public_session` cookie |
+| `DELETE` | `/public/auth` | none | Clear the session cookie |
+| `GET` | `/pub` | session or `X-Upload-Key` | List a folder: `prefix`, `delimiter`, `cursor`, `limit` |
+| `GET`, `HEAD` | `/pub/<path>` | session or `X-Upload-Key` | Download one file |
+| `PUT` | `/pub/<path>` | session or `X-Upload-Key` | Upload a file; trailing `/` creates a folder |
+| `DELETE` | `/pub/<path>` | session or `X-Upload-Key` | Delete one file |
+| `POST` | `/pub/move` | session or `X-Upload-Key` | `{ "source": "…", "destination": "…" }` |
+| `POST` | `/pub/folder/move` | session or `X-Upload-Key` | Move a folder and its contents |
+| `POST` | `/pub/folder/delete` | session or `X-Upload-Key` | Delete a folder and its contents |
+| `GET` | `/public/config` | none | Minimal `{enabled, authenticated, authRequired}` before sign-in; limits, remaining room and `chatEnabled` afterwards |
+| `GET` | `/public/session` | none | Whether this browser is signed in or holds dashboard credentials |
 
-`X-Upload-Key` is only required after an administrator sets a custom key; before
-that there is no write secret. The shipped default key is documented in the
+`/pub*` requires a valid session cookie or the `X-Upload-Key` header with the
+space password; both are refused with `401` until the space password is
+accepted. A deployment with dashboard credentials treats its verified
+administrator as signed in. The shipped default password is documented in the
 [Public Space guide](./guides/public-space.md).
 
 ## Troubleshooting
@@ -305,7 +358,8 @@ assets = {
   html_handling = "auto-trailing-slash",
   not_found_handling = "single-page-application",
   run_worker_first = ["/api/*", "/share/*", "/pub", "/pub/*", "/public/*",
-                      "/openapi.json", "/openapi.yaml", "/docs", "/redocs"]
+                      "/chat/*", "/openapi.json", "/openapi.yaml", "/docs",
+                      "/redocs"]
 }
 ```
 

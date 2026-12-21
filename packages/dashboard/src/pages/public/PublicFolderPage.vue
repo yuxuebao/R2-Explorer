@@ -1,5 +1,26 @@
 <template>
   <q-page class="public-page">
+    <div v-if="!configLoaded" class="q-pa-lg text-center">
+      <q-spinner color="primary" size="2em" />
+    </div>
+    <div v-else-if="authGateVisible" class="q-pa-lg flex flex-center" style="min-height: 70vh">
+      <q-card style="width: 360px; max-width: 100%">
+        <q-card-section>
+          <div class="text-h6">Public space password</div>
+          <div class="text-caption text-grey">
+            Enter the space password to view files, notes and chat. The same password allows uploading and changes.
+          </div>
+        </q-card-section>
+        <q-card-section class="q-pt-none">
+          <q-input v-model="authPassword" type="password" label="Password" dense outlined autofocus @keyup.enter="submitAuth" />
+          <div v-if="authError" class="text-negative text-caption q-mt-sm">{{ authError }}</div>
+        </q-card-section>
+        <q-card-actions align="right">
+          <q-btn color="primary" label="Continue" :loading="authenticating" :disable="!authPassword" @click="submitAuth" />
+        </q-card-actions>
+      </q-card>
+    </div>
+    <template v-else>
     <div class="q-pa-sm">
       <q-banner v-if="view === 'notes' && !config.enabled" dense class="bg-orange-2 q-mb-sm">
         The public space is not configured on this deployment.
@@ -16,6 +37,8 @@
     </div>
 
     <NotesWorkspace v-if="view === 'notes'" ref="notesWorkspace" :backend="notesBackend" />
+
+    <ChatWorkspace v-else-if="view === 'chat'" />
 
     <div v-else class="q-pa-md" :class="{ 'drag-over': dragging }" @dragenter.prevent="dragging = true" @dragover.prevent @dragleave.prevent="dragging = false" @drop.prevent="onDrop">
       <div class="flex items-center q-mb-md">
@@ -131,23 +154,6 @@
       <input ref="filePicker" type="file" multiple class="hidden" @change="onPickFiles" />
     </div>
 
-    <q-dialog v-model="keyDialog" persistent>
-      <q-card style="min-width: 320px">
-        <q-card-section>
-          <div class="text-h6">Upload key</div>
-          <div class="text-caption text-grey">Reading is open to everyone; changing files needs the key.</div>
-        </q-card-section>
-        <q-card-section class="q-pt-none">
-          <q-input v-model="keyInput" type="password" label="Key" dense outlined autofocus @keyup.enter="submitKey" />
-          <div v-if="keyError" class="text-negative text-caption q-mt-sm">{{ keyError }}</div>
-        </q-card-section>
-        <q-card-actions align="right">
-          <q-btn flat label="Cancel" v-close-popup @click="cancelKey" />
-          <q-btn color="primary" label="Continue" :disable="!keyInput" @click="submitKey" />
-        </q-card-actions>
-      </q-card>
-    </q-dialog>
-
     <q-dialog v-model="newFolderDialog">
       <q-card style="min-width: 320px">
         <q-card-section class="text-h6">New folder</q-card-section>
@@ -216,10 +222,12 @@
         <q-select v-if="privateBuckets.length > 1" v-model="copyBucket" :options="privateBuckets" label="Private bucket" dense outlined class="q-mb-sm" />
       </template>
     </move-copy-dialog>
+    </template>
   </q-page>
 </template>
 
 <script>
+import ChatWorkspace from "components/chat/ChatWorkspace.vue";
 import NotesWorkspace from "components/notes/NotesWorkspace.vue";
 import PublicFileContextMenu from "components/public/PublicFileContextMenu.vue";
 import MoveCopyDialog from "components/utils/MoveCopyDialog.vue";
@@ -240,9 +248,11 @@ import {
 import {
 	MAX_PUBLIC_EDIT_BYTES,
 	PUBLIC_NOTES_PREFIX,
+	authenticatePublicSpace,
 	createPublicFolder,
 	deletePublicFile,
 	deletePublicFolder,
+	ensurePublicAdminSession,
 	fetchPublicConfig,
 	fetchPublicSession,
 	headPublicFile,
@@ -250,6 +260,7 @@ import {
 	isPublicNoteName,
 	isPublicNotePath,
 	listPublicObjects,
+	logoutPublicSpace,
 	mergePagePrefixes,
 	movePublicFile,
 	movePublicFolder,
@@ -257,9 +268,7 @@ import {
 	publicErrorMessage,
 	publicStatus,
 	readPublicText,
-	rememberPublicKey,
 	savePublicText,
-	storedPublicKey,
 	uploadPublicFile,
 } from "src/publicUtils";
 import { defineComponent } from "vue";
@@ -273,9 +282,19 @@ const NOTES_MAX_VISIBLE = NOTES_PAGE_SIZE * NOTES_PAGE_LIMIT;
 
 export default defineComponent({
 	name: "PublicFolderPage",
-	components: { NotesWorkspace, PublicFileContextMenu, MoveCopyDialog },
+	components: {
+		ChatWorkspace,
+		NotesWorkspace,
+		PublicFileContextMenu,
+		MoveCopyDialog,
+	},
 	data: () => ({
 		config: {},
+		configLoaded: false,
+		authenticated: false,
+		authPassword: "",
+		authError: "",
+		authenticating: false,
 		loading: false,
 		loadingMore: false,
 		truncated: false,
@@ -288,15 +307,6 @@ export default defineComponent({
 		usedBytes: null,
 		usedBytesCapped: false,
 		loadError: "",
-
-		key: storedPublicKey(),
-		keyDialog: false,
-		keyInput: "",
-		keyError: "",
-		pendingWrite: null,
-		pendingOptions: {},
-		pendingResolve: null,
-		pendingReject: null,
 
 		newFolderDialog: false,
 		newFolderName: "",
@@ -325,9 +335,16 @@ export default defineComponent({
 		}),
 	}),
 	computed: {
-		/** Files browse one folder; notes span the whole space. */
+		authGateVisible() {
+			return (
+				this.configLoaded && this.config.enabled === true && !this.authenticated
+			);
+		},
+		/** Files browse one folder; notes and chat span the whole space. */
 		view() {
-			return this.$route.query.view === "notes" ? "notes" : "files";
+			if (this.$route.query.view === "notes") return "notes";
+			if (this.$route.query.view === "chat") return "chat";
+			return "files";
 		},
 		folder() {
 			const value = this.$route.query.folder;
@@ -355,11 +372,13 @@ export default defineComponent({
 		 */
 		notesBackend() {
 			return {
-				enabled: this.config.enabled === true,
-				// Writes need the space to exist and the instance to accept them:
-				// `enabled !== false` used to be true before the config arrived,
-				// which offered an editor that could only fail.
-				canWrite: this.config.enabled === true && !publicState.readonly,
+				enabled: this.authenticated && this.config.enabled === true,
+				// Writes need a signed-in session, the space to exist and the
+				// instance to accept them.
+				canWrite:
+					this.authenticated &&
+					this.config.enabled === true &&
+					!publicState.readonly,
 				loading: this.loading,
 				selectedKey: this.selectedNote,
 				notes: this.notes.map((object) => {
@@ -378,7 +397,7 @@ export default defineComponent({
 				writeNote: (key, content) =>
 					this.runWrite(
 						async () => {
-							await savePublicText(this.noteKey(key), content, this.key);
+							await savePublicText(this.noteKey(key), content);
 							await this.loadConfig();
 						},
 						{ rethrow: true, silent: true },
@@ -386,7 +405,7 @@ export default defineComponent({
 				deleteNote: (key) =>
 					this.runWrite(
 						async () => {
-							await deletePublicFile(this.noteKey(key), this.key);
+							await deletePublicFile(this.noteKey(key));
 							await this.loadConfig();
 						},
 						{ rethrow: true, silent: true },
@@ -483,7 +502,7 @@ export default defineComponent({
 		},
 		view(view) {
 			// The notes workspace loads its own list when it mounts.
-			if (view === "files") this.refresh();
+			if (this.authenticated && view === "files") this.refresh();
 		},
 	},
 	async created() {
@@ -492,14 +511,17 @@ export default defineComponent({
 		this.$bus.on("public:upload", this.pickUpload);
 		this.$bus.on("public:new-file", this.openNewFile);
 		this.$bus.on("public:new-folder", this.openNewFolder);
+		this.$bus.on("public:logout", this.logout);
+		await ensurePublicAdminSession();
 		await this.loadConfig();
 		await this.loadSession();
-		if (this.view === "files") await this.refresh();
+		if (this.authenticated && this.view === "files") await this.refresh();
 	},
 	beforeUnmount() {
 		this.$bus.off("public:upload", this.pickUpload);
 		this.$bus.off("public:new-file", this.openNewFile);
 		this.$bus.off("public:new-folder", this.openNewFolder);
+		this.$bus.off("public:logout", this.logout);
 	},
 	/**
 	 * The draft lives in the workspace, but Vue Router only calls guards on the
@@ -522,9 +544,14 @@ export default defineComponent({
 		async loadConfig() {
 			try {
 				this.config = await fetchPublicConfig();
+				if ("authenticated" in this.config) {
+					this.authenticated = Boolean(this.config.authenticated);
+				}
 			} catch (error) {
 				this.loadError = publicErrorMessage(error);
 				this.config = { enabled: false };
+			} finally {
+				this.configLoaded = true;
 			}
 			// The sidebar renders New from this, and it may mount first.
 			setPublicConfig(this.config);
@@ -533,12 +560,56 @@ export default defineComponent({
 			// Never fails the page: an anonymous visitor simply gets admin: false
 			// and the page renders without the administration entries.
 			try {
-				setPublicSession(await fetchPublicSession());
+				const session = await fetchPublicSession();
+				setPublicSession(session);
+				if (session?.authenticated) this.authenticated = true;
 			} catch {
 				setPublicSession({ admin: false });
 			}
 		},
+		handleSessionExpired() {
+			this.authenticated = false;
+			this.authError = "Your session expired. Enter the password again.";
+			publicState.authenticated = false;
+		},
+		async submitAuth() {
+			if (!this.authPassword || this.authenticating) return;
+			this.authenticating = true;
+			this.authError = "";
+			try {
+				await authenticatePublicSpace(this.authPassword);
+				this.authPassword = "";
+				this.authenticated = true;
+				await this.loadConfig();
+				await this.loadSession();
+				if (this.view === "files") await this.refresh();
+			} catch (error) {
+				this.authError = publicErrorMessage(error);
+				this.authenticated = false;
+			} finally {
+				this.authenticating = false;
+			}
+		},
+		async logout() {
+			try {
+				await logoutPublicSpace();
+			} catch {
+				// Clearing local state is still the right outcome.
+			}
+			this.authenticated = false;
+			this.authPassword = "";
+			this.authError = "";
+			this.objects = [];
+			this.prefixes = [];
+			this.notes = [];
+			publicState.authenticated = false;
+			setPublicConfig({
+				enabled: Boolean(this.config.enabled),
+				authenticated: false,
+			});
+		},
 		async refresh() {
+			if (this.config.enabled && !this.authenticated) return;
 			// A failed config read leaves the page with no write entry point at
 			// all. Retrying the listing would not bring it back, so the retry
 			// button has to reload the config too.
@@ -560,7 +631,11 @@ export default defineComponent({
 			try {
 				await this.fetchPage();
 			} catch (error) {
-				this.loadError = publicErrorMessage(error);
+				if (publicStatus(error) === 401) {
+					this.handleSessionExpired();
+				} else {
+					this.loadError = publicErrorMessage(error);
+				}
 			} finally {
 				this.loading = false;
 			}
@@ -603,7 +678,11 @@ export default defineComponent({
 				this.notes = notes;
 				this.notesTruncated = truncated;
 			} catch (error) {
-				this.loadError = publicErrorMessage(error);
+				if (publicStatus(error) === 401) {
+					this.handleSessionExpired();
+				} else {
+					this.loadError = publicErrorMessage(error);
+				}
 			} finally {
 				this.loading = false;
 			}
@@ -676,88 +755,27 @@ export default defineComponent({
 			this.newFolderDialog = true;
 		},
 		/**
-		 * Run a write, asking for the upload key first when there is none.
-		 *
-		 * The returned promise settles only after a pending key has been
-		 * supplied, so callers such as the notes editor can keep their busy
-		 * state accurate across the prompt. `rethrow` is reserved for those
-		 * callers; ordinary file actions keep the old notify-and-continue style.
+		 * Run a write with the session cookie. A 401 means the cookie expired
+		 * or the password changed: drop back to the password gate instead of
+		 * asking for an upload key on every action.
 		 */
 		runWrite(action, options = {}) {
-			if (!this.key) return this.promptForWrite(action, options);
 			return this.executeWrite(action, options);
-		},
-		promptForWrite(action, options, keyError = "") {
-			// One prompt, one pending write. A second caller used to replace the
-			// first promise, which then never settled: its caller waited for
-			// ever and its button spun for ever.
-			if (this.pendingResolve) {
-				this.notifyError(
-					new Error("Another file action is already waiting for the key"),
-				);
-				return Promise.resolve(undefined);
-			}
-
-			this.pendingWrite = action;
-			this.pendingOptions = options;
-			this.keyInput = "";
-			this.keyError = keyError;
-			this.keyDialog = true;
-			return new Promise((resolve, reject) => {
-				this.pendingResolve = resolve;
-				this.pendingReject = reject;
-			});
 		},
 		async executeWrite(action, options) {
 			try {
 				return await action();
 			} catch (error) {
 				if (publicStatus(error) === 401) {
-					rememberPublicKey("");
-					this.key = "";
-					return this.promptForWrite(action, options, "That key was rejected.");
+					this.handleSessionExpired();
+					if (!options.silent) this.notifyError(error);
+					if (options.rethrow) throw error;
+					return undefined;
 				}
 				if (!options.silent) this.notifyError(error);
 				if (options.rethrow) throw error;
 				return undefined;
 			}
-		},
-		async submitKey() {
-			this.key = this.keyInput;
-			rememberPublicKey(this.key);
-			const action = this.pendingWrite;
-			const options = this.pendingOptions;
-			const resolve = this.pendingResolve;
-			const reject = this.pendingReject;
-			this.pendingWrite = null;
-			this.pendingOptions = {};
-			this.pendingResolve = null;
-			this.pendingReject = null;
-			this.keyDialog = false;
-			if (!action) {
-				resolve?.();
-				return;
-			}
-			try {
-				const result = await this.executeWrite(action, options);
-				resolve?.(result);
-			} catch (error) {
-				if (reject) reject(error);
-				else resolve?.();
-			}
-		},
-		cancelKey() {
-			const options = this.pendingOptions;
-			const resolve = this.pendingResolve;
-			const reject = this.pendingReject;
-			this.pendingWrite = null;
-			this.pendingOptions = {};
-			this.pendingResolve = null;
-			this.pendingReject = null;
-			this.keyError = "";
-			this.keyInput = "";
-			if (options.rethrow && reject) reject(new Error("Upload key required"));
-			else resolve?.();
 		},
 		async onPickFiles(event) {
 			const files = Array.from(event.target.files ?? []);
@@ -798,23 +816,13 @@ export default defineComponent({
 					const uploaded = await this.runWrite(async () => {
 						this.uploadingLabel = `Uploading ${file.name} (${done + 1} of ${valid.length})`;
 						try {
-							await uploadPublicFile(
-								file,
-								`${this.folder}${file.name}`,
-								this.key,
-							);
+							await uploadPublicFile(file, `${this.folder}${file.name}`);
 							return true;
 						} finally {
 							this.uploadingLabel = "";
 						}
 					});
-					if (uploaded) {
-						done++;
-						continue;
-					}
-					// No key and no upload means the visitor cancelled the prompt;
-					// asking again for every remaining file would be noise.
-					if (!this.key) break;
+					if (uploaded) done++;
 				}
 			} finally {
 				this.uploading = false;
@@ -850,7 +858,7 @@ export default defineComponent({
 			this.newFolderDialog = false;
 			this.newFolderName = "";
 			this.runWrite(async () => {
-				await createPublicFolder(`${this.folder}${name}`, this.key);
+				await createPublicFolder(`${this.folder}${name}`);
 				await this.refresh();
 			});
 		},
@@ -867,7 +875,7 @@ export default defineComponent({
 			this.newFileDialog = false;
 			this.newFileName = "";
 			this.runWrite(async () => {
-				await savePublicText(path, "", this.key);
+				await savePublicText(path, "");
 				await this.refresh();
 				if (isEditablePublicFile(name)) {
 					this.editorPath = path;
@@ -889,7 +897,7 @@ export default defineComponent({
 			await this.runWrite(async () => {
 				this.savingNote = true;
 				try {
-					await savePublicText(this.editorPath, this.editorText, this.key);
+					await savePublicText(this.editorPath, this.editorText);
 					this.$q.notify({ type: "positive", message: "Saved" });
 					this.editorDialog = false;
 					await this.refresh();
@@ -917,11 +925,11 @@ export default defineComponent({
 					if (isFolder) {
 						await runFolderProgress(this.$q, {
 							start: "Moving folder...",
-							task: () => movePublicFolder(source, destination, this.key),
+							task: () => movePublicFolder(source, destination),
 							done: { message: "Folder moved", caption: destination },
 						});
 					} else {
-						await movePublicFile(source, destination, this.key);
+						await movePublicFile(source, destination);
 						this.$q.notify({ type: "positive", message: "File moved" });
 					}
 
@@ -1008,12 +1016,12 @@ export default defineComponent({
 				.onOk(() => {
 					this.runWrite(async () => {
 						if (!isFolder) {
-							await deletePublicFile(row.key, this.key);
+							await deletePublicFile(row.key);
 							this.$q.notify({ type: "positive", message: "File deleted" });
 						} else {
 							await runFolderProgress(this.$q, {
 								start: "Deleting folder...",
-								task: () => deletePublicFolder(row.key, this.key),
+								task: () => deletePublicFolder(row.key),
 								done: { message: "Folder deleted", caption: row.key },
 							});
 						}

@@ -1,9 +1,11 @@
+import { isChatEnabled } from "../../foundation/chat";
 import {
 	MAX_PUBLIC_OBJECT_BYTES,
 	PUBLIC_PREFIX,
 	getPublicBucket,
 	getPublicSettings,
 	publicBucketBinding,
+	resolvePublicAccess,
 } from "../../foundation/publicSpace";
 import {
 	cachedStorageUsage,
@@ -36,17 +38,32 @@ export async function getPublicConfig(c: AppContext) {
 	}
 
 	const settings = await getPublicSettings(c);
+	const authenticated = Boolean(await resolvePublicAccess(c, settings));
+
+	if (!authenticated) {
+		// An unauthenticated visitor learns only that the space exists and
+		// needs a password; limits, usage and app switches stay behind the gate.
+		return Response.json({
+			enabled: true,
+			authenticated: false,
+			authRequired: true,
+		});
+	}
+
 	const binding = publicBucketBinding(config);
 	const used = cachedStorageUsage(binding, PUBLIC_PREFIX);
 	const capped = cachedStorageUsageCapped(binding, PUBLIC_PREFIX);
 
 	return Response.json({
 		enabled: true,
+		authenticated: true,
+		authRequired: true,
 		limitBytes: settings.maxBytes,
 		usedBytes: used ?? null,
 		usedBytesCapped: capped,
 		maxUploadBytes: MAX_PUBLIC_OBJECT_BYTES,
 		uploadBytesPerDay: settings.uploadBytesPerDay,
 		notesEnabled: config.apps?.notes?.enabled !== false,
+		chatEnabled: isChatEnabled(c),
 	});
 }

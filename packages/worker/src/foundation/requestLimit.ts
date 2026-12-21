@@ -40,6 +40,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 
 export const MAX_API_REQUESTS_PER_WINDOW = 1000;
 export const MAX_SHARE_REQUESTS_PER_WINDOW = 300;
+export const MAX_CHAT_REQUESTS_PER_WINDOW = 1000;
 export const MAX_PUBLIC_REQUESTS_PER_DAY = DEFAULT_PUBLIC_REQUEST_LIMIT;
 /**
  * Writes (upload, delete, move, folder changes) cost a Class A operation, whose
@@ -73,6 +74,16 @@ const PATH_GROUPS: PathGroup[] = [
 		id: "request-share",
 		matches: (path) => path.startsWith("/share/"),
 		max: MAX_SHARE_REQUESTS_PER_WINDOW,
+		windowMs: HOUR_MS,
+	},
+	{
+		// Chat HTTP routes and the WebSocket handshake have their own counter:
+		// a chatty room must not spend the public space's daily 600 requests.
+		// Messages after the upgrade are handled by the Durable Object and
+		// never pass through this Worker route.
+		id: "request-chat",
+		matches: (path) => path === "/chat" || path.startsWith("/chat/"),
+		max: MAX_CHAT_REQUESTS_PER_WINDOW,
 		windowMs: HOUR_MS,
 	},
 	{

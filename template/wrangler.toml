@@ -1,7 +1,7 @@
 name = "r2-explorer"
 compatibility_date = "2024-11-06"
 main = "src/index.ts"
-assets = { directory = "node_modules/r2-explorer/dashboard", binding = "ASSETS", html_handling = "auto-trailing-slash", not_found_handling = "single-page-application", run_worker_first = ["/api/*", "/share/*", "/pub", "/pub/*", "/public/*", "/openapi.json", "/openapi.yaml", "/docs", "/redocs"] }
+assets = { directory = "node_modules/r2-explorer/dashboard", binding = "ASSETS", html_handling = "auto-trailing-slash", not_found_handling = "single-page-application", run_worker_first = ["/api/*", "/share/*", "/pub", "/pub/*", "/public/*", "/chat/*", "/openapi.json", "/openapi.yaml", "/docs", "/redocs"] }
 
 # Bind R2 Buckets to your application.
 # Docs: https://r2explorer.com/getting-started/add-r2-buckets/
@@ -16,3 +16,15 @@ bucket_name = "bucket"
 # [[r2_buckets]]
 # binding = "PUBLIC_BUCKET"
 # bucket_name = "my-public-bucket"
+
+# Optional: public-space chat rooms, served under /chat/* and /api/public/chat/*.
+# The room is one SQLite-backed Durable Object; the binding is optional and
+# chat reports itself disabled when it is absent. The migration tag must be
+# unique per class and kept once the class is deployed.
+# [[durable_objects.bindings]]
+# name = "CHAT_ROOM"
+# class_name = "ChatRoom"
+#
+# [[migrations]]
+# tag = "v1"
+# new_sqlite_classes = ["ChatRoom"]

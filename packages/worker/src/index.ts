@@ -8,8 +8,10 @@ import { type ExecutionContext, Hono } from "hono";
 import { basicAuth } from "hono/basic-auth";
 import { cors } from "hono/cors";
 import { z } from "zod";
+import { ChatRoom } from "./chat/ChatRoom";
 import { readOnlyMiddleware } from "./foundation/middlewares/readonly";
 import { timingSafeEqual } from "./foundation/passwords";
+import { requirePublicAccess } from "./foundation/publicAccess";
 import { requirePublicManager } from "./foundation/publicSpace";
 import { requestRateLimit } from "./foundation/requestLimit";
 import { settings } from "./foundation/settings";
@@ -34,9 +36,28 @@ import { PartUpload } from "./modules/buckets/multipart/partUpload";
 import { PutMetadata } from "./modules/buckets/putMetadata";
 import { PutObject } from "./modules/buckets/putObject";
 import { ZipFolder } from "./modules/buckets/zipFolder";
+import {
+	adminArchiveChatChannel,
+	adminClearChatChannel,
+	adminDeleteChatMessage,
+	adminListChatChannels,
+} from "./modules/chat/admin";
+import {
+	createChatChannel,
+	deleteChatMessage,
+	listChatChannels,
+	listChatMessages,
+	postChatMessage,
+} from "./modules/chat/channels";
+import { chatWebSocket } from "./modules/chat/ws";
 import { dashboardIndex, dashboardRedirect } from "./modules/dashboard";
 import { receiveEmail } from "./modules/emails/receiveEmail";
 import { SendEmail } from "./modules/emails/sendEmail";
+import {
+	authenticatePublicSpace,
+	createAdminPublicSession,
+	logoutPublicSpace,
+} from "./modules/public/auth";
 import { ClearPublicSpace } from "./modules/public/clearPublicSpace";
 import { CopyPublicSpaceToPrivate } from "./modules/public/copyPublicSpaceToPrivate";
 import { deletePublicFolder } from "./modules/public/deletePublicFolder";
@@ -61,6 +82,7 @@ import type {
 	R2ExplorerConfig,
 } from "./types";
 
+export { ChatRoom };
 export function R2Explorer(config?: R2ExplorerConfig) {
 	extendZodWithOpenApi(z);
 	config = config || {};
@@ -110,6 +132,7 @@ export function R2Explorer(config?: R2ExplorerConfig) {
 	app.use("/pub", requestRateLimit);
 	app.use("/pub/*", requestRateLimit);
 	app.use("/public/*", requestRateLimit);
+	app.use("/chat/*", requestRateLimit);
 
 	if (config.readonly === true) {
 		app.use("/api/*", readOnlyMiddleware);
@@ -118,6 +141,9 @@ export function R2Explorer(config?: R2ExplorerConfig) {
 		// surprise anyone who turned the switch on to stop changes.
 		app.use("/pub", readOnlyMiddleware);
 		app.use("/pub/*", readOnlyMiddleware);
+		// Chat text is a write too. The WebSocket handshake is a GET, so the
+		// room object also receives the readonly flag and refuses sends.
+		app.use("/chat/*", readOnlyMiddleware);
 	}
 
 	if (config.cfAccessTeamName) {
@@ -137,19 +163,29 @@ export function R2Explorer(config?: R2ExplorerConfig) {
 		// guard for its verdict only: no assertion, no administrator. Trusting the
 		// `cf-access-authenticated-user-email` header on its own would let anyone
 		// ask for the private bucket names, because these routes are outside the
-		// middleware that verifies it.
-		app.use("/public/session", async (c, next) => {
-			try {
-				const rejected = await accessGuard(c, async () => {});
-				if (!(rejected instanceof Response)) {
-					c.set("public_session_admin", true);
+		// middleware that verifies it. The public data routes need the same
+		// verdict so an Access-authenticated administrator skips the space
+		// password there too.
+		for (const path of [
+			"/public/session",
+			"/public/config",
+			"/pub",
+			"/pub/*",
+			"/chat/*",
+		]) {
+			app.use(path, async (c, next) => {
+				try {
+					const rejected = await accessGuard(c, async () => {});
+					if (!(rejected instanceof Response)) {
+						c.set("public_session_admin", true);
+					}
+				} catch {
+					// Access unreachable or misconfigured. A page that has to stay
+					// public answers as a visitor rather than failing outright.
 				}
-			} catch {
-				// Access unreachable or misconfigured. A page that has to stay
-				// public answers as a visitor rather than failing outright.
-			}
-			await next();
-		});
+				await next();
+			});
+		}
 	}
 
 	if (config.basicAuth) {
@@ -197,6 +233,12 @@ export function R2Explorer(config?: R2ExplorerConfig) {
 		);
 	}
 
+	// The public space is password-gated for every read and write. The
+	// administrator probe and Basic Auth checks above run first so an
+	// administrator skips the space password.
+	app.use("/pub", requirePublicAccess);
+	app.use("/pub/*", requirePublicAccess);
+
 	openapi.get("/api/server/config", GetInfo);
 
 	openapi.get("/api/buckets/:bucket", ListObjects);
@@ -243,6 +285,16 @@ export function R2Explorer(config?: R2ExplorerConfig) {
 	openapi.post("/api/public/settings", UpdatePublicSpaceSettings);
 	openapi.post("/api/public/clear", ClearPublicSpace);
 	openapi.post("/api/public/copy-to-private", CopyPublicSpaceToPrivate);
+	// Lets a dashboard administrator enter the anonymous space without typing
+	// its password again; refuses deployments without verified admin auth.
+	app.post("/api/public/session", createAdminPublicSession);
+
+	// Chat moderation. Registered as plain routes after the manager gate; the
+	// room object owns the data and the Worker deletes attachments from R2.
+	app.get("/api/public/chat/channels", adminListChatChannels);
+	app.post("/api/public/chat/channels/:id/archive", adminArchiveChatChannel);
+	app.post("/api/public/chat/channels/:id/clear", adminClearChatChannel);
+	app.post("/api/public/chat/messages/:id/delete", adminDeleteChatMessage);
 
 	// Public share access (no authentication required)
 	openapi.get("/share/:shareId", GetShareLink);
@@ -250,6 +302,8 @@ export function R2Explorer(config?: R2ExplorerConfig) {
 	// Anonymous space. Registered as plain routes: their key is the wildcard
 	// remainder of the path, which the document generator cannot express, and
 	// their contract is documented in guides/public-space.md instead.
+	app.post("/public/auth", authenticatePublicSpace);
+	app.delete("/public/auth", logoutPublicSpace);
 	app.get("/public/config", getPublicConfig);
 	// Answers 200 either way: it is how the page learns whether to show the
 	// administration entries, and a 401 here would make browsers prompt every
@@ -266,6 +320,16 @@ export function R2Explorer(config?: R2ExplorerConfig) {
 	app.on(["GET", "HEAD"], "/pub/*", getPublicObject);
 	app.put("/pub/*", putPublicObject);
 	app.delete("/pub/*", deletePublicObject);
+
+	// Chat. Same access gate as the public space: the session cookie (or
+	// X-Upload-Key), or a verified dashboard administrator. Chat has no
+	// password of its own.
+	app.get("/chat/channels", listChatChannels);
+	app.post("/chat/channels", createChatChannel);
+	app.get("/chat/channels/:id/messages", listChatMessages);
+	app.post("/chat/channels/:id/messages", postChatMessage);
+	app.delete("/chat/messages/:id", deleteChatMessage);
+	app.get("/chat/ws", chatWebSocket);
 
 	openapi.get("/", dashboardIndex);
 	openapi.get("*", dashboardRedirect);

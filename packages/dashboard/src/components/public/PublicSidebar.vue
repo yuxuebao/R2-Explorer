@@ -1,7 +1,7 @@
 <template>
   <div class="q-pa-md" style="height: 100%">
     <div class="flex column" style="height: 100%">
-      <q-btn v-if="publicState.enabled" color="green" icon="add" stack class="q-mb-lg" label="New">
+      <q-btn v-if="publicState.enabled && publicState.authenticated" color="green" icon="add" stack class="q-mb-lg" label="New">
         <q-menu>
           <q-list>
             <q-item clickable v-close-popup @click="$bus.emit('public:new-file')">
@@ -32,15 +32,34 @@
         </q-menu>
       </q-btn>
 
-      <q-btn class="q-mb-sm" color="blue" icon="folder_copy" label="Files" stack @click="gotoFiles" />
+      <q-btn v-if="publicState.authenticated" class="q-mb-sm" color="blue" icon="folder_copy" label="Files" stack @click="gotoFiles" />
       <q-btn
-        v-if="publicState.notesEnabled"
+        v-if="publicState.authenticated && publicState.notesEnabled"
         class="q-mb-sm"
         color="blue"
         icon="sticky_note_2"
         label="Notes"
         stack
         @click="gotoNotes"
+      />
+      <q-btn
+        v-if="publicState.authenticated && publicState.chatEnabled"
+        class="q-mb-sm"
+        color="blue"
+        icon="forum"
+        label="Chat"
+        stack
+        @click="gotoChat"
+      />
+
+      <q-btn
+        v-if="publicState.authenticated && !publicState.admin"
+        class="q-mb-sm q-mt-auto"
+        color="grey-8"
+        icon="logout"
+        label="Logout"
+        stack
+        @click="logout"
       />
 
       <q-btn
@@ -76,6 +95,15 @@ export default defineComponent({
 				path: "/public",
 				query: { view: "notes" },
 			});
+		},
+		gotoChat() {
+			this.$router.push({
+				path: "/public",
+				query: { view: "chat" },
+			});
+		},
+		logout() {
+			this.$bus.emit("public:logout");
 		},
 		gotoPrivate() {
 			const bucket = this.publicState.buckets[0];

@@ -43,6 +43,35 @@ async function call(
 	body?: BodyInit,
 	headers?: HeadersInit,
 ) {
+	// Reads are password-gated now. Most existing cases exercise the space
+	// itself rather than the gate, so give them the shipped key unless they
+	// explicitly ask for no credentials or another one.
+	const requestHeaders = new Headers(headers);
+	const isRead = method === "GET" || method === "HEAD";
+	if (
+		isRead &&
+		(path.startsWith("/pub") || path === "/public/config") &&
+		!requestHeaders.has("X-Upload-Key") &&
+		!requestHeaders.has("Authorization") &&
+		!requestHeaders.has("Cookie")
+	) {
+		requestHeaders.set("X-Upload-Key", DEFAULT_PUBLIC_PASSWORD);
+	}
+	return app.fetch(
+		createTestRequest(path, method, body, requestHeaders),
+		env,
+		createExecutionContext(),
+	);
+}
+
+/** A read that deliberately carries no public credential. */
+function unauthenticatedCall(
+	app: ReturnType<typeof createTestApp>,
+	path: string,
+	method = "GET",
+	body?: BodyInit,
+	headers?: HeadersInit,
+) {
 	return app.fetch(
 		createTestRequest(path, method, body, headers),
 		env,
@@ -112,7 +141,7 @@ describe("Public space", () => {
 			const envB = { ...env, PUBLIC_BUCKET: bucketB } as typeof env;
 
 			const first = await app.fetch(
-				createTestRequest("/public/config"),
+				createTestRequest("/public/config", "GET", undefined, KEY_HEADER),
 				envA,
 				createExecutionContext(),
 			);
@@ -121,7 +150,7 @@ describe("Public space", () => {
 			);
 
 			const second = await app.fetch(
-				createTestRequest("/public/config"),
+				createTestRequest("/public/config", "GET", undefined, KEY_HEADER),
 				envB,
 				createExecutionContext(),
 			);
@@ -217,15 +246,25 @@ describe("Public space", () => {
 			await response.text();
 		});
 
-		it("refuses a page that a browser would render", async () => {
+		it("accepts any extension and still serves it as a sandboxed attachment", async () => {
 			const app = publicApp();
-			const response = await upload(
+			const uploaded = await upload(
 				app,
 				"/pub/phish.html",
 				"<script>alert(1)</script>",
 			);
+			expect(uploaded.status).toBe(200);
+			await uploaded.text();
 
-			expect(response.status).toBe(400);
+			const response = await call(app, "/pub/phish.html");
+			expect(response.status).toBe(200);
+			expect(response.headers.get("content-type")).toBe(
+				"application/octet-stream",
+			);
+			expect(response.headers.get("content-disposition")).toContain(
+				"attachment",
+			);
+			expect(response.headers.get("content-security-policy")).toBe("sandbox");
 			await response.text();
 		});
 
@@ -712,7 +751,7 @@ describe("Public space", () => {
 			await gone.text();
 		});
 
-		it("refuses a destination that uploads would refuse", async () => {
+		it("allows renaming to any extension", async () => {
 			const app = publicApp();
 			await upload(app, "/pub/report.zip", "zip");
 
@@ -723,13 +762,13 @@ describe("Public space", () => {
 				{ source: "report.zip", destination: "report.html" },
 				{ ...KEY_HEADER, "Content-Type": "application/json" },
 			);
-			expect(response.status).toBe(400);
+			expect(response.status).toBe(200);
 			await response.text();
 
-			// The original must still be there: a refused rename is not a delete.
-			const original = await call(app, "/pub/report.zip");
-			expect(original.status).toBe(200);
-			await original.text();
+			const moved = await call(app, "/pub/report.html");
+			expect(moved.status).toBe(200);
+			expect(moved.headers.get("content-disposition")).toContain("attachment");
+			await moved.text();
 		});
 
 		it("validates both paths", async () => {
@@ -817,7 +856,9 @@ describe("Public space", () => {
 			expect(body.more).toBe(false);
 			expect(body.bytes).toBe(6);
 
-			const listed = await call(app, "/pub?prefix=");
+			const listed = await call(app, "/pub?prefix=", "GET", undefined, {
+				"X-Upload-Key": "s3cret",
+			});
 			const listBody = (await listed.json()) as { objects: unknown[] };
 			expect(listBody.objects).toEqual([]);
 
@@ -1474,7 +1515,13 @@ describe("Public space", () => {
 				expect(allowed.status).toBe(200);
 				await allowed.text();
 
-				const gone = await call(app, "/pub/kept.txt");
+				const gone = await call(
+					app,
+					"/pub/kept.txt",
+					"GET",
+					undefined,
+					CUSTOM_KEY,
+				);
 				expect(gone.status).toBe(404);
 				await gone.text();
 			});
@@ -1868,12 +1915,12 @@ describe("Public space", () => {
 			);
 		}
 
-		it("refuses a renderable page at the first request", async () => {
+		it("accepts a renderable page at the first request", async () => {
 			const app = publicApp();
 
 			const response = await createUpload(app, "share/phish.html", 10);
 
-			expect(response.status).toBe(400);
+			expect(response.status).toBe(200);
 			await response.text();
 		});
 
@@ -1952,6 +1999,204 @@ describe("Public space", () => {
 			// The object that broke the budget is gone; the filler survives.
 			expect(await publicBucket.head(key)).toBeNull();
 			expect(await publicBucket.head("share/filler.bin")).not.toBeNull();
+		});
+	});
+	describe("password gate", () => {
+		const ADMIN = {
+			Authorization: `Basic ${Buffer.from("admin:secret").toString("base64")}`,
+		};
+		const authApp = (overrides: Partial<R2ExplorerConfig> = {}) =>
+			createTestApp({
+				publicSpace: { bucket: BINDING },
+				basicAuth: { username: "admin", password: "secret" },
+				...overrides,
+			});
+
+		async function login(
+			app: ReturnType<typeof createTestApp>,
+			password = DEFAULT_PUBLIC_PASSWORD,
+		) {
+			return call(app, "/public/auth", "POST", JSON.stringify({ password }), {
+				"Content-Type": "application/json",
+			});
+		}
+
+		function cookieFrom(response: Response): string {
+			return (response.headers.get("set-cookie") ?? "").split(";")[0];
+		}
+
+		it("refuses unauthenticated reads and hides limits", async () => {
+			const app = authApp();
+			await upload(app, "/pub/secret.txt", "secret");
+
+			const listing = await unauthenticatedCall(app, "/pub");
+			expect(listing.status).toBe(401);
+			await listing.text();
+
+			const download = await unauthenticatedCall(app, "/pub/secret.txt");
+			expect(download.status).toBe(401);
+			await download.text();
+
+			const config = await unauthenticatedCall(app, "/public/config");
+			expect(config.status).toBe(200);
+			expect(await config.json()).toEqual({
+				enabled: true,
+				authenticated: false,
+				authRequired: true,
+			});
+		});
+
+		it("signs in with the space password and sets an HttpOnly cookie", async () => {
+			const app = authApp();
+			await upload(app, "/pub/secret.txt", "secret");
+
+			const wrong = await login(app, "wrong-password");
+			expect(wrong.status).toBe(401);
+			await wrong.text();
+
+			const response = await login(app);
+			expect(response.status).toBe(200);
+			const cookie = response.headers.get("set-cookie") ?? "";
+			expect(cookie).toContain("r2e_public_session=");
+			expect(cookie).toContain("HttpOnly");
+			expect(cookie).toContain("SameSite=Lax");
+			await response.text();
+
+			const sessionCookie = cookieFrom(await login(app));
+			const listing = await unauthenticatedCall(app, "/pub", "GET", undefined, {
+				Cookie: sessionCookie,
+			});
+			expect(listing.status).toBe(200);
+			await listing.text();
+
+			const uploaded = await call(app, "/pub/from-cookie.txt", "PUT", "hello", {
+				Cookie: sessionCookie,
+				"Content-Length": "5",
+				"Content-Type": "application/octet-stream",
+			});
+			expect(uploaded.status).toBe(200);
+			await uploaded.text();
+		});
+
+		it("logs out by clearing the cookie", async () => {
+			const app = authApp();
+			const response = await call(app, "/public/auth", "DELETE");
+			expect(response.status).toBe(200);
+			expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
+			await response.text();
+		});
+
+		it("lets a verified dashboard administrator skip the space password", async () => {
+			const app = authApp();
+			await upload(app, "/pub/secret.txt", "secret");
+
+			const listing = await unauthenticatedCall(
+				app,
+				"/pub",
+				"GET",
+				undefined,
+				ADMIN,
+			);
+			expect(listing.status).toBe(200);
+			await listing.text();
+
+			const config = await unauthenticatedCall(
+				app,
+				"/public/config",
+				"GET",
+				undefined,
+				ADMIN,
+			);
+			expect(config.status).toBe(200);
+			expect((await config.json()) as { authenticated: boolean }).toMatchObject(
+				{
+					authenticated: true,
+				},
+			);
+		});
+
+		it("mints a public session for the dashboard administrator", async () => {
+			const app = authApp();
+			await upload(app, "/pub/secret.txt", "secret");
+
+			const anonymous = await unauthenticatedCall(
+				app,
+				"/api/public/session",
+				"POST",
+			);
+			expect(anonymous.status).toBe(401);
+			await anonymous.text();
+
+			const issued = await unauthenticatedCall(
+				app,
+				"/api/public/session",
+				"POST",
+				undefined,
+				ADMIN,
+			);
+			expect(issued.status).toBe(200);
+			const cookie = cookieFrom(issued);
+			expect(cookie).toContain("r2e_public_session=");
+			await issued.text();
+
+			const listing = await unauthenticatedCall(app, "/pub", "GET", undefined, {
+				Cookie: cookie,
+			});
+			expect(listing.status).toBe(200);
+			await listing.text();
+		});
+
+		it("refuses to mint an admin session when no admin auth is configured", async () => {
+			const app = publicApp();
+			const response = await unauthenticatedCall(
+				app,
+				"/api/public/session",
+				"POST",
+			);
+			expect(response.status).toBe(403);
+			await response.text();
+		});
+
+		it("still accepts the upload key header for scripts", async () => {
+			const app = authApp();
+			await upload(app, "/pub/secret.txt", "secret");
+
+			const download = await unauthenticatedCall(
+				app,
+				"/pub/secret.txt",
+				"GET",
+				undefined,
+				KEY_HEADER,
+			);
+			expect(download.status).toBe(200);
+			expect(await download.text()).toBe("secret");
+		});
+
+		it("invalidates existing sessions when the password changes", async () => {
+			const app = authApp();
+			const loginResponse = await login(app);
+			const sessionCookie = cookieFrom(loginResponse);
+			await loginResponse.text();
+
+			const changed = await call(
+				app,
+				"/api/public/settings",
+				"POST",
+				JSON.stringify({ password: "a-new-password" }),
+				{ ...ADMIN, "Content-Type": "application/json" },
+			);
+			expect(changed.status).toBe(200);
+			await changed.text();
+
+			const oldCookie = await unauthenticatedCall(
+				app,
+				"/pub",
+				"GET",
+				undefined,
+				{ Cookie: sessionCookie },
+			);
+			expect(oldCookie.status).toBe(401);
+			await oldCookie.text();
 		});
 	});
 });

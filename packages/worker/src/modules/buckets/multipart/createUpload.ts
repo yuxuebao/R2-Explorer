@@ -5,7 +5,6 @@ import { decodeJson, decodeKey } from "../../../foundation/encoding";
 import {
 	MAX_PUBLIC_OBJECT_BYTES,
 	PUBLIC_PREFIX,
-	assertAllowedPublicExtension,
 	assertKeyInsidePublicSpace,
 	getPublicSettings,
 	quotaPrefixFor,
@@ -57,10 +56,6 @@ export class CreateUpload extends OpenAPIRoute {
 		const quotaPrefix = quotaPrefixFor(c.get("config"), data.params.bucket);
 		if (quotaPrefix) {
 			assertKeyInsidePublicSpace(key, "key");
-			// The extension rules apply to the assembled object exactly as they
-			// do to a single `put`; checking here refuses an `.html` upload at
-			// the first request rather than after every part has been sent.
-			assertAllowedPublicExtension(key.slice(PUBLIC_PREFIX.length));
 		}
 
 		// A multipart upload into `share/` is still a write into the public

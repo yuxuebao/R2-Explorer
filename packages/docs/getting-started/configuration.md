@@ -11,6 +11,7 @@ Here is all the available options:
 | `cfAccessTeamName` | `string`  or `undefined`  | When set enforces Cloudflare Access in all requests                           | `radar`  (taken from https://radar.cloudflareaccess.com/) |
 | `basicAuth`        | `object` or `object[]`    | Protects `/api/*` with HTTP Basic credentials                                 | `{ username: "admin", password: "secret" }`                |
 | `publicSpace`      | `object`  or `undefined`  | Enables the anonymous space, see below                                        | `{ bucket: "PUBLIC_BUCKET" }`                              |
+| `chat`             | `object`  or `undefined`  | Configures the public-space chat, see below                                   | `{ enabled: false }`                                       |
 | `emailRouting`     | `object`  or `undefined`  | Customize Email Explorer, read more [here](/guides/setup-email-explorer.html) | `https://demo.r2explorer.com`                             |
 | `apps`             | `object`  or `undefined`  | Enable or disable dashboard apps, see below                                   | `{ notes: { enabled: false } }`                           |
 | `buckets`          | `object`  or `undefined`  | Configure bucket-specific settings like public URLs                           | `{ BUCKET: { publicUrl: "https://cdn.example.com" } }`    |
@@ -40,12 +41,31 @@ administrator.
 | `bucket`            | `string`  or `undefined`| Binding name that holds the anonymous space, default: `PUBLIC_BUCKET` | `PUBLIC_BUCKET`  |
 | `maxBytes`          | `number`  or `undefined`| Starting storage cap for `share/`, default: 1 GB                    | `1073741824`       |
 | `writeLimitPerDay`  | `number`  or `undefined`| Starting daily write allowance, default: 200                        | `200`              |
-| `requestLimitPerDay`| `number`  or `undefined`| Starting daily read allowance, default: 2000                        | `2000`             |
-| `uploadBytesPerDay` | `number`  or `undefined`| Starting daily upload byte allowance, default: 1 GB                 | `1073741824`       |
+| `requestLimitPerDay`| `number`  or `undefined`| Starting daily read allowance, default: 600                         | `600`              |
+| `uploadBytesPerDay` | `number`  or `undefined`| Starting daily upload byte allowance, default: 200 MB               | `209715200`        |
 
 The numeric values are starting points: an administrator edits them from the
 dashboard, which stores them next to the files they govern. Without `bucket` the
 feature reports itself disabled instead of failing every request.
+
+The space is gated by a shared password (default `Share2Public`, changed from
+the dashboard settings). Visitors sign in at `/public`; the worker then sets an
+HttpOnly session cookie. Reads and writes both need the password or a session,
+and a verified dashboard administrator skips the gate. See
+[Public Space](/guides/public-space.html) for the full model.
+
+`chat` options (requires the public space bucket and a Durable Object binding):
+
+| Name          | Type(s)                  | Description                                                              | Examples     |
+|---------------|--------------------------|--------------------------------------------------------------------------|--------------|
+| `enabled`     | `boolean` or `undefined` | Set `false` to turn chat off, default: `true`                            | `false`      |
+| `binding`     | `string`  or `undefined` | Durable Object binding name, default: `CHAT_ROOM`                        | `CHAT_ROOM`  |
+| `maxChannels` | `number`  or `undefined` | Maximum active channels, default: 50 (clamped to 1–200)                  | `100`        |
+
+Chat also needs a `[[durable_objects.bindings]]` entry for `ChatRoom`, a
+`new_sqlite_classes = ["ChatRoom"]` migration, an `export { ChatRoom }` from
+the Worker entry point, and `/chat/*` in `run_worker_first`. Chat is disabled
+without the binding. See [Chat](/guides/chat.html) for the complete setup.
 
 `showHiddenFiles` and `dashboardUrl` are still declared on `R2ExplorerConfig` for
 compatibility with older configurations, but nothing reads them — they have no

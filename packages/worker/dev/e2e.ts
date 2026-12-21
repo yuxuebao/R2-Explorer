@@ -1,4 +1,5 @@
-import { R2Explorer } from "../src";
+import { ChatRoom, R2Explorer } from "../src";
+export { ChatRoom };
 
 export default {
 	async fetch(request, env, context) {

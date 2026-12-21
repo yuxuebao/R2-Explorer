@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import { type APIRequestContext, expect, test } from "@playwright/test";
-import { b64Encode } from "./helpers";
+import { b64Encode, loginPublic } from "./helpers";
 
 // Wrangler listens on 127.0.0.1 only; `localhost` resolves to ::1 first on
 // this machine, where the connection is refused (EACCES).
@@ -11,7 +11,9 @@ const PRIVATE_BUCKET = "MY_BUCKET";
 
 async function clearSpace(request: APIRequestContext) {
 	// A flat listing: the space is cleaned across folders, not just the root.
-	const listing = await request.get(`${BASE}/pub?delimiter=`);
+	const listing = await request.get(`${BASE}/pub?delimiter=`, {
+		headers: { "X-Upload-Key": KEY },
+	});
 	if (!listing.ok()) return;
 	const body = (await listing.json()) as { objects: Array<{ key: string }> };
 	for (const object of body.objects) {
@@ -49,12 +51,25 @@ test.describe("public space", () => {
 		await clearSpace(request);
 	});
 
-	test("opens for visitors without a login redirect", async ({ page }) => {
+	test("asks for the space password before showing files", async ({ page }) => {
 		await page.goto("/public");
 
-		await expect(page.getByText("Public files")).toBeVisible();
+		const gate = page.locator(".q-card", { hasText: "Public space password" });
+		await expect(gate).toBeVisible();
 		await expect(page).not.toHaveURL(/\/auth\/login/);
-		// The sidebar mirrors the private space: New, Files, Notes.
+		// The sidebar hides every entry until the password is accepted.
+		await expect(
+			page.getByRole("button", { name: "New", exact: true }),
+		).toHaveCount(0);
+		await expect(
+			page.getByRole("button", { name: "Files", exact: true }),
+		).toHaveCount(0);
+
+		await gate.locator("input[type=password]").fill(KEY);
+		await gate.getByRole("button", { name: "Continue" }).click();
+
+		await expect(gate).toHaveCount(0);
+		await expect(page.getByText("Public files")).toBeVisible();
 		await expect(
 			page.getByRole("button", { name: "New", exact: true }),
 		).toBeVisible();
@@ -64,6 +79,8 @@ test.describe("public space", () => {
 		await expect(
 			page.getByRole("button", { name: "Notes", exact: true }),
 		).toBeVisible();
+		// The e2e deployment has no dashboard login, so the visitor is also an
+		// administrator and sees Home instead of Logout.
 
 		// The New menu offers files and folders only. Notes are created from
 		// the notes view, as they are in the private space.
@@ -79,7 +96,7 @@ test.describe("public space", () => {
 	}) => {
 		// `/:bucket/notes` would otherwise match with bucket="public" and open
 		// the private notes app, which requires a session.
-		await page.goto("/public/notes");
+		await loginPublic(page, KEY, "/public/notes");
 
 		await expect(
 			page.getByRole("button", { name: "Notes", exact: true }),
@@ -99,7 +116,11 @@ test.describe("public space", () => {
 			if (req.url().includes("/pub/")) fetched.push(req.url());
 		});
 
-		await page.goto("/public?view=notes&note=..%2Fdocs%2Fsecret.txt");
+		await loginPublic(
+			page,
+			KEY,
+			"/public?view=notes&note=..%2Fdocs%2Fsecret.txt",
+		);
 
 		// The browser resolves `/pub/notes/../docs/secret.txt` to
 		// `/pub/docs/secret.txt`, so the name is refused before any request.
@@ -113,8 +134,8 @@ test.describe("public space", () => {
 		).toBe(false);
 	});
 
-	test("uploads a file after the upload key is entered", async ({ page }) => {
-		await page.goto("/public");
+	test("uploads a file after signing in", async ({ page }) => {
+		await loginPublic(page);
 
 		// Through the real control: the button used to call a method the native
 		// input does not have, so the picker never opened.
@@ -129,46 +150,31 @@ test.describe("public space", () => {
 			buffer: Buffer.from("hello"),
 		});
 
-		const dialog = page.locator(".q-dialog");
-		await expect(dialog).toBeVisible();
-		await dialog.locator("input[type=password]").fill(KEY);
-		await dialog.getByRole("button", { name: "Continue" }).click();
-
 		await expect(page.getByText("hello.txt")).toBeVisible({ timeout: 10000 });
 	});
 
-	test("rejects a wrong upload key and keeps the file out", async ({
+	test("rejects a wrong password and keeps the space closed", async ({
 		page,
 	}) => {
 		await page.goto("/public");
 
-		await page.getByRole("button", { name: "New", exact: true }).click();
-		const [chooser] = await Promise.all([
-			page.waitForEvent("filechooser"),
-			page.locator(".q-menu").getByText("Upload Files").click(),
-		]);
-		await chooser.setFiles({
-			name: "rejected.txt",
-			mimeType: "text/plain",
-			buffer: Buffer.from("nope"),
-		});
+		const gate = page.locator(".q-card", { hasText: "Public space password" });
+		await gate.locator("input[type=password]").fill("wrong-key");
+		await gate.getByRole("button", { name: "Continue" }).click();
 
-		const dialog = page.locator(".q-dialog");
-		await dialog.locator("input[type=password]").fill("wrong-key");
-		await dialog.getByRole("button", { name: "Continue" }).click();
-
-		await expect(dialog.getByText("That key was rejected.")).toBeVisible();
-		await expect(page.getByText("rejected.txt")).toHaveCount(0);
+		await expect(
+			gate.getByText("Incorrect public space password"),
+		).toBeVisible();
+		await expect(
+			page.getByRole("button", { name: "New", exact: true }),
+		).toHaveCount(0);
 	});
 
 	test("moves and deletes a file", async ({ page, request }) => {
 		await seedFile(request, "before.txt", "content");
 		// The seed used the API directly, so tell the page the key up front
 		// instead of walking through the dialog in every write test.
-		await page.addInitScript((key) => {
-			window.localStorage.setItem("r2-explorer-public-key", key);
-		}, KEY);
-		await page.goto("/public");
+		await loginPublic(page);
 
 		const row = page.locator("tbody tr", { hasText: "before.txt" });
 		await expect(row).toBeVisible();
@@ -207,7 +213,7 @@ test.describe("public space", () => {
 		request,
 	}) => {
 		await seedFile(request, "actions.txt", "content");
-		await page.goto("/public");
+		await loginPublic(page);
 
 		const row = page.locator("tbody tr", { hasText: "actions.txt" });
 		await expect(row).toBeVisible();
@@ -227,10 +233,7 @@ test.describe("public space", () => {
 
 	test("copies a file into the private space", async ({ page, request }) => {
 		await seedFile(request, "copy-source.txt", "copied-content");
-		await page.addInitScript((key) => {
-			window.localStorage.setItem("r2-explorer-public-key", key);
-		}, KEY);
-		await page.goto("/public");
+		await loginPublic(page);
 
 		const row = page.locator("tbody tr", { hasText: "copy-source.txt" });
 		await expect(row).toBeVisible();
@@ -264,10 +267,7 @@ test.describe("public space", () => {
 
 	test("moves a folder inside the space", async ({ page, request }) => {
 		await seedFile(request, "folder-move/a.txt", "folder-content");
-		await page.addInitScript((key) => {
-			window.localStorage.setItem("r2-explorer-public-key", key);
-		}, KEY);
-		await page.goto("/public");
+		await loginPublic(page);
 
 		// The folder shows up from its children alone, with no marker key.
 		const folder = page.locator("tbody tr", { hasText: "folder-move" });
@@ -289,7 +289,9 @@ test.describe("public space", () => {
 		await expect(
 			page.locator("tbody tr", { hasText: "folder-move" }),
 		).toHaveCount(0, { timeout: 10_000 });
-		const moved = await request.get(`${BASE}/pub/renamed-folder/a.txt`);
+		const moved = await request.get(`${BASE}/pub/renamed-folder/a.txt`, {
+			headers: { "X-Upload-Key": KEY },
+		});
 		expect(moved.status()).toBe(200);
 		expect(await moved.text()).toBe("folder-content");
 	});
@@ -300,10 +302,7 @@ test.describe("public space", () => {
 	}) => {
 		await seedFile(request, "folder-delete/a.txt", "a");
 		await seedFile(request, "folder-delete/sub/b.txt", "b");
-		await page.addInitScript((key) => {
-			window.localStorage.setItem("r2-explorer-public-key", key);
-		}, KEY);
-		await page.goto("/public");
+		await loginPublic(page);
 
 		const folder = page.locator("tbody tr", { hasText: "folder-delete" });
 		await expect(folder).toBeVisible();
@@ -324,16 +323,17 @@ test.describe("public space", () => {
 		).toHaveCount(0, { timeout: 10_000 });
 		// The children went with it, not just the marker.
 		expect(
-			(await request.get(`${BASE}/pub/folder-delete/sub/b.txt`)).status(),
+			(
+				await request.get(`${BASE}/pub/folder-delete/sub/b.txt`, {
+					headers: { "X-Upload-Key": KEY },
+				})
+			).status(),
 		).toBe(404);
 	});
 
 	test("copies a folder into the private space", async ({ page, request }) => {
 		await seedFile(request, "folder-copy/a.txt", "folder-copy-content");
-		await page.addInitScript((key) => {
-			window.localStorage.setItem("r2-explorer-public-key", key);
-		}, KEY);
-		await page.goto("/public");
+		await loginPublic(page);
 
 		const folder = page.locator("tbody tr", { hasText: "folder-copy" });
 		await expect(folder).toBeVisible();
@@ -401,10 +401,7 @@ test.describe("public space", () => {
 	test("creates and edits a note in the shared notes editor", async ({
 		page,
 	}) => {
-		await page.addInitScript((key) => {
-			window.localStorage.setItem("r2-explorer-public-key", key);
-		}, KEY);
-		await page.goto("/public");
+		await loginPublic(page);
 
 		// Notes have their own view; the New menu no longer creates one,
 		// matching the private sidebar.
@@ -441,7 +438,7 @@ test.describe("public space", () => {
 		await seedFile(request, "readme.md", "# file");
 		await seedFile(request, "reports/q1.md", "# nested file");
 
-		await page.goto("/public");
+		await loginPublic(page);
 		await page.getByRole("button", { name: "Notes", exact: true }).click();
 
 		await expect(page).toHaveURL(/view=notes/);
@@ -464,12 +461,9 @@ test.describe("public space", () => {
 		page,
 		request,
 	}) => {
-		await page.addInitScript((key) => {
-			window.localStorage.setItem("r2-explorer-public-key", key);
-		}, KEY);
 		await seedFile(request, "notes/remove-me.md", "# goodbye");
 
-		await page.goto("/public?view=notes&note=remove-me.md");
+		await loginPublic(page, KEY, "/public?view=notes&note=remove-me.md");
 		await expect(page.getByTestId("note-textarea")).toHaveValue("# goodbye");
 
 		await page.getByTestId("delete-note-btn").click();
@@ -522,7 +516,9 @@ test.describe("public space", () => {
 	test("downloads a file with the space path", async ({ request }) => {
 		await seedFile(request, "download.txt", "downloaded");
 
-		const response = await request.get(`${BASE}/pub/download.txt`);
+		const response = await request.get(`${BASE}/pub/download.txt`, {
+			headers: { "X-Upload-Key": KEY },
+		});
 		expect(response.status()).toBe(200);
 		expect(await response.text()).toBe("downloaded");
 		expect(response.headers()["content-disposition"]).toContain("attachment");

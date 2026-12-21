@@ -14,7 +14,7 @@
 		"README.md"
 	],
 	"scripts": {
-		"build": "tsup src/index.ts --format cjs,esm --dts && node scripts/copy-assets.mjs",
+		"build": "tsup src/index.ts --format cjs,esm --dts --external cloudflare:workers && node scripts/copy-assets.mjs",
 		"lint": "npx @biomejs/biome check src/ tests/ || (npx @biomejs/biome check --write src/ tests/; exit 1)",
 		"test": "tsc && npx vitest run --config tests/vitest.config.mts",
 		"package": "pnpm run build && npm pack",

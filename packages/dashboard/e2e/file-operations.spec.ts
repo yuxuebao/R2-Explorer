@@ -185,6 +185,7 @@ test.describe("File operations", () => {
 
 			const published = await request.get(
 				"http://127.0.0.1:8787/pub/e2e-publish-me.txt",
+				{ headers: { "X-Upload-Key": "Share2Public" } },
 			);
 			expect(published.status()).toBe(200);
 			expect(await published.text()).toBe("published");

@@ -16,8 +16,8 @@
           <div class="text-subtitle1">Public space</div>
           <div class="text-caption text-grey q-mb-md">
             Visitors reach it at
-            <a href="/public" target="_blank" rel="noopener noreferrer">/public</a>. Reading is open; changing
-            files needs the upload key.
+            <a href="/public" target="_blank" rel="noopener noreferrer">/public</a>. Entering the space password
+            grants reading, uploading and changes; changing it signs out every visitor and chat connection.
           </div>
 
           <div class="row q-col-gutter-md">
@@ -34,13 +34,13 @@
               <q-input v-model.number="form.uploadBytesPerDayMb" type="number" label="Upload allowance (MB per address per day)" dense outlined :min="0" />
             </div>
             <div class="col-12 col-sm-6 col-md-4">
-              <q-input v-model="form.password" type="password" label="New upload key" hint="Leave blank to keep the current one" dense outlined />
+              <q-input v-model="form.password" type="password" label="New space password" hint="Leave blank to keep the current one" dense outlined />
             </div>
           </div>
 
           <div class="row items-center q-mt-md">
             <q-btn color="primary" label="Save" :loading="saving" @click="save" />
-            <q-btn flat class="q-ml-sm" label="Rotate key back to default" @click="resetKey" />
+            <q-btn flat class="q-ml-sm" label="Reset password to default" @click="resetKey" />
             <q-space />
             <span class="text-caption text-grey">{{ keyState }}</span>
           </div>
@@ -74,7 +74,6 @@
 
 <script>
 import { apiHandler, bytesToSize } from "src/appUtils";
-import { rememberPublicKey } from "src/publicUtils";
 import { useMainStore } from "stores/main-store";
 import { defineComponent } from "vue";
 
@@ -101,8 +100,8 @@ export default defineComponent({
 		},
 		keyState() {
 			return this.settings.hasCustomPassword
-				? "A custom key is set"
-				: "The default key is in use";
+				? "A custom password is set"
+				: "The default password is in use";
 		},
 	},
 	watch: {
@@ -155,10 +154,8 @@ export default defineComponent({
 				};
 				if (this.form.password) payload.password = this.form.password;
 				await apiHandler.savePublicSpaceSettings(payload);
-				// The key just set is the one the management calls will ask for
-				// from now on, so keep it: otherwise the next save would fail on
-				// the very space this page just configured.
-				if (this.form.password) rememberPublicKey(this.form.password);
+				// Changing the password rotates the session secret; the worker
+				// answers with a fresh session cookie for this browser.
 				this.$q.notify({ type: "positive", message: "Settings saved" });
 				await this.load();
 			} catch (error) {
@@ -170,10 +167,10 @@ export default defineComponent({
 		async resetKey() {
 			try {
 				await apiHandler.savePublicSpaceSettings({ password: "" });
-				// Back to the shipped default, which is not a secret worth
-				// keeping.
-				rememberPublicKey("");
-				this.$q.notify({ type: "positive", message: "Default key restored" });
+				this.$q.notify({
+					type: "positive",
+					message: "Default password restored",
+				});
 				await this.load();
 			} catch (error) {
 				this.notifyError(error);
@@ -184,7 +181,7 @@ export default defineComponent({
 				.dialog({
 					title: "Clear public space",
 					message:
-						"Delete every file in the public space? The upload key and these settings are kept. There is no undo.",
+						"Delete every file in the public space? The space password and these settings are kept. There is no undo.",
 					cancel: true,
 					ok: { color: "negative", label: "Delete all" },
 				})

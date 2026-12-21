@@ -99,3 +99,18 @@
 - **现象**: 仓库模板为中文标题、门禁接受中英文别名，而协作规范要求 PR 标题与正文标题行为英文 ASCII；同时 SKILL 命令把审查报告写到仓库根目录 `review.md`。
 - **根因**: 落地时沿用了旧中文模板，未同步英文强制校验与英文标题四段式。
 - **解决方案**: 模板改为 `Summary / Verification & Testing / Lessons Learned / Risks & Handoff`，门禁只认英文别名并校验标题/标题行/文件路径 ASCII；审查报告写入 `/tmp/review_<PR>.md`。
+
+### [2026-12-21] 公共空间改为口令门禁后，原生 Basic 凭据管理员仍看到密码门
+- **现象**: `auth-navigation` E2E 中浏览器已缓存 Basic 凭据、dashboard 无 session token，从私有页进入 `/public` 仍弹出 Public space password。
+- **根因**: 浏览器只对触发过 401 的 `/api/` 保护空间自动附加 Basic 凭据，`/public/config`、`/pub/*` 收不到 `Authorization`；`isVerifiedDashboardAdmin` 因此为 false。
+- **解决方案**: 新增 `POST /api/public/session`（位于 `/api/*` 鉴权之后，仅对已验证管理员签发普通公共空间会话 Cookie），公开页启动时调用 `ensurePublicAdminSession()` 再拉配置；无管理员鉴权的部署返回 403。
+
+### [2026-12-21] 公共页 E2E 登录助手在配置加载前判断门禁导致跳过登录
+- **现象**: `loginPublic()` 打开 `/public/chat` 后立即检查门禁卡片是否可见，配置请求尚未返回时卡片还不在 DOM，函数直接返回，后续等待 Connected 超时。
+- **根因**: 页面先显示 spinner，`/public/config` 返回后才渲染门禁或侧栏。
+- **解决方案**: 用 `expect.poll` 等待门禁卡片或 Files 按钮二者之一出现，再决定是否填写密码。
+
+### [2026-12-21] Vitest 中伪造 WebSocket 被 Vue 响应式代理导致事件回调提前返回
+- **现象**: `ChatWorkspace` 组件测试里 socket 的 open/welcome/close 回调全部不生效，状态停在 connecting。
+- **根因**: 普通对象赋给组件 `data` 后被 Vue 包成 Proxy，回调里 `this.ws !== ws` 恒为真而直接 return；真实 WebSocket 不会被代理。
+- **解决方案**: 测试用 `markRaw()` 包装假 socket，保持与真实 WebSocket 相同的对象身份语义。

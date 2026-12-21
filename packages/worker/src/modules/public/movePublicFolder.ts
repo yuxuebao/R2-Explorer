@@ -6,7 +6,6 @@ import {
 } from "../../foundation/folderOps";
 import {
 	PUBLIC_PREFIX,
-	assertAllowedPublicExtension,
 	assertKeyInsidePublicSpace,
 	getPublicSettings,
 	normalizePublicKey,
@@ -56,7 +55,6 @@ export async function movePublicFolder(c: AppContext) {
 	// A folder must not be renamed into a type that would let the space host a
 	// page: the check looks at the last segment, which a trailing slash does
 	// not change.
-	assertAllowedPublicExtension(destination);
 
 	const blocked = assertPublicWriteAllowed(c, settings.writeLimitPerDay);
 	if (blocked) {

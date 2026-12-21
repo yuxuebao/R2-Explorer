@@ -1,0 +1,729 @@
+import { env, runInDurableObject } from "cloudflare:test";
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+	DEFAULT_PUBLIC_PASSWORD,
+	resetPublicSpaceState,
+} from "../../src/foundation/publicSpace";
+import {
+	cachedStorageUsage,
+	resetStorageQuotaCache,
+} from "../../src/foundation/quota";
+import { resetRateLimits } from "../../src/foundation/rateLimit";
+import type { R2ExplorerConfig } from "../../src/types";
+import { createTestApp, createTestRequest } from "./setup";
+
+const BINDING = "MY_TEST_PUBLIC_BUCKET";
+const KEY_HEADER = { "X-Upload-Key": DEFAULT_PUBLIC_PASSWORD };
+const ADMIN_AUTH = `Basic ${btoa("admin:secret")}`;
+
+function chatApp(overrides: Partial<R2ExplorerConfig> = {}) {
+	return createTestApp({
+		publicSpace: { bucket: BINDING },
+		chat: { maxChannels: 3 },
+		...overrides,
+	});
+}
+
+function adminApp(overrides: Partial<R2ExplorerConfig> = {}) {
+	return createTestApp({
+		publicSpace: { bucket: BINDING },
+		chat: { maxChannels: 3 },
+		basicAuth: { username: "admin", password: "secret" },
+		...overrides,
+	});
+}
+
+async function request(
+	app: ReturnType<typeof createTestApp>,
+	path: string,
+	method = "GET",
+	body?: unknown,
+	headers: HeadersInit = KEY_HEADER,
+) {
+	const initHeaders = new Headers(headers);
+	if (body !== undefined && !initHeaders.has("Content-Type")) {
+		initHeaders.set("Content-Type", "application/json");
+	}
+	return app.fetch(
+		createTestRequest(
+			path,
+			method,
+			body === undefined ? undefined : JSON.stringify(body),
+			initHeaders,
+		),
+		env as never,
+		{
+			waitUntil() {},
+			passThroughOnException() {},
+		} as never,
+	);
+}
+
+async function login(app: ReturnType<typeof createTestApp>) {
+	const response = await request(
+		app,
+		"/public/auth",
+		"POST",
+		{ password: DEFAULT_PUBLIC_PASSWORD },
+		{},
+	);
+	expect(response.status).toBe(200);
+	const cookie = response.headers.get("set-cookie") ?? "";
+	return cookie.split(";")[0] ?? "";
+}
+
+async function resetRoom() {
+	const stub = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName("global"));
+	await runInDurableObject(stub, async (_instance, state) => {
+		state.storage.sql.exec("DELETE FROM messages");
+		state.storage.sql.exec("DELETE FROM channels");
+		state.storage.sql.exec("DELETE FROM members");
+		state.storage.sql.exec(
+			"INSERT INTO channels (id, name, created_by, created_at) VALUES ('general', 'general', 'system', ?)",
+			Date.now(),
+		);
+	});
+}
+
+describe("Chat", () => {
+	beforeEach(async () => {
+		resetPublicSpaceState();
+		resetStorageQuotaCache();
+		resetRateLimits();
+		await resetRoom();
+		const bucket = env.MY_TEST_PUBLIC_BUCKET as R2Bucket;
+		const listed = await bucket.list();
+		if (listed.objects.length > 0) {
+			await bucket.delete(listed.objects.map((object) => object.key));
+		}
+	});
+
+	describe("feature gate", () => {
+		it("reports chat disabled when config.chat.enabled is false", async () => {
+			const app = chatApp({ chat: { enabled: false } });
+			const response = await request(app, "/chat/channels");
+			expect(response.status).toBe(503);
+			await response.text();
+
+			const config = await request(app, "/public/config");
+			expect(config.status).toBe(200);
+			expect(await config.json()).toMatchObject({ chatEnabled: false });
+		});
+
+		it("reports chat disabled when the binding is missing", async () => {
+			const app = chatApp({ chat: { binding: "MISSING_CHAT" } });
+			const response = await request(app, "/chat/channels");
+			expect(response.status).toBe(503);
+			await response.text();
+
+			const config = await request(app, "/public/config");
+			expect(await config.json()).toMatchObject({ chatEnabled: false });
+		});
+
+		it("reports chat enabled when the public space and binding exist", async () => {
+			const app = chatApp();
+			const config = await request(app, "/public/config");
+			expect(await config.json()).toMatchObject({ chatEnabled: true });
+		});
+	});
+
+	describe("authentication", () => {
+		it("refuses chat routes without a public credential", async () => {
+			const app = chatApp();
+			const response = await request(
+				app,
+				"/chat/channels",
+				"GET",
+				undefined,
+				{},
+			);
+			expect(response.status).toBe(401);
+			await response.text();
+
+			const history = await request(
+				app,
+				"/chat/channels/general/messages",
+				"GET",
+				undefined,
+				{},
+			);
+			expect(history.status).toBe(401);
+			await history.text();
+		});
+
+		it("accepts the public session cookie", async () => {
+			const app = chatApp();
+			const cookie = await login(app);
+			const response = await request(app, "/chat/channels", "GET", undefined, {
+				Cookie: cookie,
+			});
+			expect(response.status).toBe(200);
+			const body = (await response.json()) as {
+				channels: Array<{ id: string; name: string }>;
+			};
+			expect(body.channels.map((channel) => channel.name)).toContain("general");
+		});
+
+		it("accepts X-Upload-Key for scripts", async () => {
+			const app = chatApp();
+			const response = await request(app, "/chat/channels");
+			expect(response.status).toBe(200);
+			await response.text();
+		});
+	});
+
+	describe("channels", () => {
+		it("creates a channel and treats the name case-insensitively", async () => {
+			const app = chatApp();
+			const created = await request(app, "/chat/channels", "POST", {
+				name: "  Dev  ",
+			});
+			expect(created.status).toBe(201);
+			const createdBody = (await created.json()) as {
+				channel: { id: string; name: string };
+				created: boolean;
+			};
+			expect(createdBody.channel.name).toBe("Dev");
+			expect(createdBody.created).toBe(true);
+
+			const again = await request(app, "/chat/channels", "POST", {
+				name: "dev",
+			});
+			expect(again.status).toBe(200);
+			const againBody = (await again.json()) as {
+				channel: { id: string };
+				created: boolean;
+			};
+			expect(againBody.channel.id).toBe(createdBody.channel.id);
+			expect(againBody.created).toBe(false);
+		});
+
+		it("rejects an invalid channel name", async () => {
+			const app = chatApp();
+			const response = await request(app, "/chat/channels", "POST", {
+				name: "   ",
+			});
+			expect(response.status).toBe(400);
+			await response.text();
+
+			const tooLong = await request(app, "/chat/channels", "POST", {
+				name: "x".repeat(33),
+			});
+			expect(tooLong.status).toBe(400);
+			await tooLong.text();
+		});
+
+		it("enforces the channel limit", async () => {
+			const app = chatApp();
+			const first = await request(app, "/chat/channels", "POST", {
+				name: "one",
+			});
+			expect(first.status).toBe(201);
+			const second = await request(app, "/chat/channels", "POST", {
+				name: "two",
+			});
+			expect(second.status).toBe(201);
+			// general + one + two = 3 = maxChannels
+			const third = await request(app, "/chat/channels", "POST", {
+				name: "three",
+			});
+			expect(third.status).toBe(409);
+			expect(await third.json()).toMatchObject({ error: "channel_limit" });
+
+			// An existing channel still resolves at the limit.
+			const existing = await request(app, "/chat/channels", "POST", {
+				name: "ONE",
+			});
+			expect(existing.status).toBe(200);
+			await existing.text();
+		});
+	});
+
+	describe("messages", () => {
+		it("stores, lists and returns idempotent retries", async () => {
+			const app = chatApp();
+			const sent = await request(
+				app,
+				"/chat/channels/general/messages",
+				"POST",
+				{
+					name: "Alice",
+					clientId: "c1",
+					body: "hello",
+				},
+			);
+			expect(sent.status).toBe(201);
+			const sentBody = (await sent.json()) as {
+				message: { id: string; body: string; name: string };
+				duplicate: boolean;
+			};
+			expect(sentBody.duplicate).toBe(false);
+			expect(sentBody.message.body).toBe("hello");
+			expect(sentBody.message.name).toBe("Alice");
+
+			const retry = await request(
+				app,
+				"/chat/channels/general/messages",
+				"POST",
+				{
+					name: "Alice",
+					clientId: "c1",
+					body: "hello again",
+				},
+			);
+			expect(retry.status).toBe(201);
+			const retryBody = (await retry.json()) as {
+				message: { id: string };
+				duplicate: boolean;
+			};
+			expect(retryBody.duplicate).toBe(true);
+			expect(retryBody.message.id).toBe(sentBody.message.id);
+
+			const history = await request(app, "/chat/channels/general/messages");
+			expect(history.status).toBe(200);
+			const historyBody = (await history.json()) as {
+				messages: Array<{ id: string; body: string }>;
+				hasMore: boolean;
+			};
+			expect(historyBody.messages).toHaveLength(1);
+			expect(historyBody.messages[0]?.body).toBe("hello");
+			expect(historyBody.hasMore).toBe(false);
+		});
+
+		it("rejects empty, oversized and unknown-channel messages", async () => {
+			const app = chatApp();
+			const empty = await request(
+				app,
+				"/chat/channels/general/messages",
+				"POST",
+				{ body: "   " },
+			);
+			expect(empty.status).toBe(400);
+			await empty.text();
+
+			const long = await request(
+				app,
+				"/chat/channels/general/messages",
+				"POST",
+				{ body: "x".repeat(4001) },
+			);
+			expect(long.status).toBe(400);
+			await long.text();
+
+			const missing = await request(
+				app,
+				"/chat/channels/nope/messages",
+				"POST",
+				{ body: "hi" },
+			);
+			expect(missing.status).toBe(404);
+			await missing.text();
+		});
+
+		it("rate-limits one member", async () => {
+			const app = chatApp();
+			for (let index = 0; index < 10; index++) {
+				const response = await request(
+					app,
+					"/chat/channels/general/messages",
+					"POST",
+					{ clientId: `m${index}`, body: `message ${index}` },
+				);
+				expect(response.status).toBe(201);
+				await response.text();
+			}
+			const limited = await request(
+				app,
+				"/chat/channels/general/messages",
+				"POST",
+				{ clientId: "m10", body: "one too many" },
+			);
+			expect(limited.status).toBe(429);
+			expect(await limited.json()).toMatchObject({ error: "rate_limited" });
+		});
+
+		it("lets the author delete their message and refuses other members", async () => {
+			const app = chatApp();
+			const alice = await login(app);
+			const bob = await login(app);
+			const sent = await request(
+				app,
+				"/chat/channels/general/messages",
+				"POST",
+				{ name: "Alice", clientId: "a1", body: "secret" },
+				{ Cookie: alice },
+			);
+			const messageId = ((await sent.json()) as { message: { id: string } })
+				.message.id;
+
+			const forbidden = await request(
+				app,
+				`/chat/messages/${messageId}`,
+				"DELETE",
+				undefined,
+				{ Cookie: bob },
+			);
+			expect(forbidden.status).toBe(403);
+			await forbidden.text();
+
+			const deleted = await request(
+				app,
+				`/chat/messages/${messageId}`,
+				"DELETE",
+				undefined,
+				{ Cookie: alice },
+			);
+			expect(deleted.status).toBe(200);
+			expect(await deleted.json()).toEqual({ success: true });
+
+			const history = await request(
+				app,
+				"/chat/channels/general/messages",
+				"GET",
+				undefined,
+				{ Cookie: alice },
+			);
+			expect(
+				((await history.json()) as { messages: unknown[] }).messages,
+			).toHaveLength(0);
+		});
+	});
+
+	describe("attachments", () => {
+		async function uploadAttachment(
+			app: ReturnType<typeof createTestApp>,
+			path: string,
+			body = "attachment-bytes",
+		) {
+			const headers = new Headers(KEY_HEADER);
+			headers.set("Content-Type", "application/octet-stream");
+			headers.set("Content-Length", String(body.length));
+			return app.fetch(
+				createTestRequest(path, "PUT", body, headers),
+				env as never,
+				{
+					waitUntil() {},
+					passThroughOnException() {},
+				} as never,
+			);
+		}
+
+		it("accepts an uploaded attachment under the channel folder", async () => {
+			const app = chatApp();
+			const uploaded = await uploadAttachment(
+				app,
+				"/pub/chat/general/file-1-hello.txt",
+			);
+			expect(uploaded.status).toBe(200);
+			await uploaded.text();
+
+			const sent = await request(
+				app,
+				"/chat/channels/general/messages",
+				"POST",
+				{
+					name: "Alice",
+					clientId: "att-1",
+					body: "",
+					attachment: {
+						key: "chat/general/file-1-hello.txt",
+						name: "hello.txt",
+					},
+				},
+			);
+			expect(sent.status).toBe(201);
+			const sentBody = (await sent.json()) as {
+				message: {
+					body: string;
+					attachment: { key: string; name: string; size: number };
+				};
+			};
+			expect(sentBody.message.body).toBe("");
+			expect(sentBody.message.attachment).toEqual({
+				key: "chat/general/file-1-hello.txt",
+				name: "hello.txt",
+				size: "attachment-bytes".length,
+			});
+
+			const history = await request(app, "/chat/channels/general/messages");
+			const historyBody = (await history.json()) as {
+				messages: Array<{ attachment: { key: string } | null }>;
+			};
+			expect(historyBody.messages[0]?.attachment?.key).toBe(
+				"chat/general/file-1-hello.txt",
+			);
+		});
+
+		it("rejects attachments outside the channel folder or missing from R2", async () => {
+			const app = chatApp();
+			const outside = await request(
+				app,
+				"/chat/channels/general/messages",
+				"POST",
+				{
+					clientId: "att-bad",
+					body: "see file",
+					attachment: { key: "docs/secret.txt", name: "secret.txt" },
+				},
+			);
+			expect(outside.status).toBe(400);
+			expect(await outside.json()).toMatchObject({
+				error: "invalid_attachment",
+			});
+
+			const missing = await request(
+				app,
+				"/chat/channels/general/messages",
+				"POST",
+				{
+					clientId: "att-missing",
+					body: "see file",
+					attachment: {
+						key: "chat/general/not-uploaded.txt",
+						name: "missing.txt",
+					},
+				},
+			);
+			expect(missing.status).toBe(400);
+			expect(await missing.json()).toMatchObject({
+				error: "attachment_missing",
+			});
+		});
+
+		it("deletes the attachment with the message and keeps usage in step", async () => {
+			const app = chatApp();
+			await uploadAttachment(app, "/pub/chat/general/del-1-note.txt");
+			// Warm the quota cache by listing, then delete the message.
+			const listed = await request(
+				app,
+				"/pub?delimiter=/&prefix=chat/general/",
+			);
+			expect(listed.status).toBe(200);
+			await listed.text();
+			const before = cachedStorageUsage(BINDING, "share/");
+			expect(before).toBe("attachment-bytes".length);
+
+			const sent = await request(
+				app,
+				"/chat/channels/general/messages",
+				"POST",
+				{
+					clientId: "att-del",
+					body: "with file",
+					attachment: {
+						key: "chat/general/del-1-note.txt",
+						name: "note.txt",
+					},
+				},
+			);
+			const messageId = ((await sent.json()) as { message: { id: string } })
+				.message.id;
+
+			const deleted = await request(
+				app,
+				`/chat/messages/${messageId}`,
+				"DELETE",
+			);
+			expect(deleted.status).toBe(200);
+			await deleted.text();
+
+			const bucket = env.MY_TEST_PUBLIC_BUCKET as R2Bucket;
+			expect(await bucket.head("share/chat/general/del-1-note.txt")).toBeNull();
+			expect(cachedStorageUsage(BINDING, "share/")).toBe(0);
+		});
+
+		it("clears every attachment in a channel when an administrator clears it", async () => {
+			const app = adminApp();
+			const headers = { Authorization: ADMIN_AUTH };
+			const bucket = env.MY_TEST_PUBLIC_BUCKET as R2Bucket;
+			for (const name of ["a.txt", "b.txt"]) {
+				const uploaded = await uploadAttachment(
+					app,
+					`/pub/chat/general/clear-${name}`,
+				);
+				expect(uploaded.status).toBe(200);
+				await uploaded.text();
+			}
+			const sent = await request(
+				app,
+				"/chat/channels/general/messages",
+				"POST",
+				{
+					clientId: "att-clear",
+					body: "keep me",
+					attachment: {
+						key: "chat/general/clear-a.txt",
+						name: "a.txt",
+					},
+				},
+				headers,
+			);
+			expect(sent.status).toBe(201);
+			await sent.text();
+
+			const cleared = await request(
+				app,
+				"/api/public/chat/channels/general/clear",
+				"POST",
+				undefined,
+				headers,
+			);
+			expect(cleared.status).toBe(200);
+			const clearedBody = (await cleared.json()) as {
+				cleared: number;
+				deletedObjects: number;
+			};
+			expect(clearedBody.cleared).toBe(1);
+			expect(clearedBody.deletedObjects).toBe(2);
+			expect(await bucket.head("share/chat/general/clear-a.txt")).toBeNull();
+			expect(await bucket.head("share/chat/general/clear-b.txt")).toBeNull();
+		});
+	});
+
+	describe("websocket", () => {
+		it("subscribes, broadcasts presence and messages over the hibernated socket", async () => {
+			const app = chatApp();
+			const cookie = await login(app);
+			const ctx = {
+				waitUntil() {},
+				passThroughOnException() {},
+			} as never;
+			const response = await app.fetch(
+				createTestRequest("/chat/ws?name=Alice", "GET", undefined, {
+					Cookie: cookie,
+					Upgrade: "websocket",
+				}),
+				env as never,
+				ctx,
+			);
+			expect(response.status).toBe(101);
+			const ws = (response as unknown as { webSocket: WebSocket | null })
+				.webSocket;
+			expect(ws).toBeTruthy();
+			ws?.accept();
+
+			const events: Array<Record<string, unknown>> = [];
+			ws?.addEventListener("message", (event) => {
+				events.push(JSON.parse(String(event.data)) as Record<string, unknown>);
+			});
+			ws?.send(JSON.stringify({ type: "subscribe", channel: "general" }));
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			expect(events.some((event) => event.type === "subscribed")).toBe(true);
+			expect(
+				events.some(
+					(event) =>
+						event.type === "presence" &&
+						Array.isArray(event.members) &&
+						event.members.length === 1,
+				),
+			).toBe(true);
+
+			ws?.send(
+				JSON.stringify({
+					type: "send",
+					clientId: "ws-1",
+					body: "over the socket",
+				}),
+			);
+			await new Promise((resolve) => setTimeout(resolve, 100));
+			expect(
+				events.some(
+					(event) =>
+						event.type === "message" &&
+						(event.message as { body?: string })?.body === "over the socket",
+				),
+			).toBe(true);
+			expect(
+				events.some(
+					(event) => event.type === "ack" && event.clientId === "ws-1",
+				),
+			).toBe(true);
+			ws?.close();
+		});
+	});
+
+	describe("administration", () => {
+		it("lets an administrator archive, clear and delete messages", async () => {
+			const app = adminApp();
+			const headers = { Authorization: ADMIN_AUTH };
+			const created = await request(
+				app,
+				"/chat/channels",
+				"POST",
+				{ name: "moderated" },
+				headers,
+			);
+			expect(created.status).toBe(201);
+			const channelId = ((await created.json()) as { channel: { id: string } })
+				.channel.id;
+
+			const sent = await request(
+				app,
+				`/chat/channels/${channelId}/messages`,
+				"POST",
+				{ clientId: "x1", body: "to delete" },
+				headers,
+			);
+			expect(sent.status).toBe(201);
+			const messageId = ((await sent.json()) as { message: { id: string } })
+				.message.id;
+
+			const archive = await request(
+				app,
+				`/api/public/chat/channels/${channelId}/archive`,
+				"POST",
+				{},
+				headers,
+			);
+			expect(archive.status).toBe(200);
+			const archived = await request(
+				app,
+				`/chat/channels/${channelId}/messages`,
+				"POST",
+				{ body: "blocked" },
+				headers,
+			);
+			expect(archived.status).toBe(409);
+			await archived.text();
+
+			const deleted = await request(
+				app,
+				`/api/public/chat/messages/${messageId}/delete`,
+				"POST",
+				undefined,
+				headers,
+			);
+			expect(deleted.status).toBe(200);
+			await deleted.text();
+
+			const cleared = await request(
+				app,
+				`/api/public/chat/channels/${channelId}/clear`,
+				"POST",
+				undefined,
+				headers,
+			);
+			expect(cleared.status).toBe(200);
+			expect(await cleared.json()).toMatchObject({
+				success: true,
+				cleared: 1,
+			});
+
+			const listed = await request(
+				app,
+				"/api/public/chat/channels",
+				"GET",
+				undefined,
+				headers,
+			);
+			expect(listed.status).toBe(200);
+			const listedBody = (await listed.json()) as {
+				channels: Array<{ id: string; archivedAt: number | null }>;
+			};
+			const channelRow = listedBody.channels.find(
+				(row) => row.id === channelId,
+			);
+			expect(channelRow?.archivedAt).not.toBeNull();
+		});
+	});
+});

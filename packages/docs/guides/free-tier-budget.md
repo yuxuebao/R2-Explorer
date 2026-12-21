@@ -29,7 +29,11 @@ Three details matter when sizing a budget:
 | API requests | 1000 per client IP per hour | Worker middleware, before authentication |
 | Requests to `/share/*` | 300 per client IP per hour | Worker middleware, before authentication |
 | Requests to the public space | 600 per client IP per day | Worker middleware; covers `/pub`, `/pub/*` and `/public/*` |
+| Requests to `/chat/*` | 1000 per client IP per hour | Worker middleware; covers chat channels, messages and the WebSocket handshake |
 | Writes to the public space | 200 per client IP per day | Upload, delete, move and folder changes; listing is not counted |
+| Chat channels | 50 default (up to 200) | `chat.maxChannels`; one shared Durable Object |
+| Chat message rate | 10 / 10 s and 30 / min per member | Room object; retries with the same `clientId` are not double-counted |
+| Chat message text | 4000 characters | Room object; attachments are separate files under `share/chat/` |
 | Requests per share link | 30 per minute | Worker middleware, before the share metadata lookup |
 | Unknown share ids | 100 per client IP per 10 minutes | Worker middleware, before any bucket read |
 | Failed share passwords | 10 per share per 10 minutes | In-memory counter; no R2 reads or writes |
@@ -65,6 +69,35 @@ A password guess no longer writes a counter object to R2. The counter lives in i
 **Multipart uploads are checked twice, because a part cannot be seen by a listing.** Each accepted part is checked against the 1 GB cap and recorded in a ledger kept in the isolate's memory; `complete` re-checks the recorded total before the object becomes visible. Ledgers expire after 24 hours of inactivity and are swept when a new upload begins, so an upload abandoned by the client cannot keep its ledger in memory indefinitely while a slow-but-active upload keeps its accumulated total. When `create`, `uploadPart` and `complete` all land on the same isolate with a live ledger, the check is airtight — even concurrent part uploads that slip past the per-part check are refused at completion.
 
 A part can land on a different isolate from the one that saw the earlier parts, so the recorded total can be missing exactly when it matters. That case is caught after the fact: the size of the completed object is checked against both the per-object limit and the bucket total, and an object that finishes over either is removed and the request answers `413` or `507`. Because `complete` overwrites the key before that check can run, a rejection would otherwise take the object it replaced with it — so when the cached total is close enough to the cap for that check to fire, the object being replaced is copied first and put back if the commit is refused. The copy is skipped everywhere else: it is the only state a rejection is reachable from, and copying a large object on every overwrite would double the cost of the ordinary case. An upload that understated its declared size is still deleted rather than kept, since that is what bounds what one client can commit. The ledger gap can therefore waste bandwidth, but it cannot leave an oversized object in the bucket or destroy the file it was replacing. Remaining exposure is the uncommitted parts themselves: bytes sitting in an upload that is never completed occupy storage the total does not count until the ledger expires or the upload is aborted.
+
+## Durable Objects (chat)
+
+Chat stores channels, messages and members in one SQLite-backed Durable Object
+named `global`. On the Workers Free plan, SQLite-backed Durable Objects share
+the account's daily allowance (checked against the [Durable Objects
+pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/) on
+2026-12-21):
+
+| Resource | Free allowance | How chat uses it |
+| --- | --- | --- |
+| Durable Object requests | 100,000 / day | Each channel list, history page, message send and WebSocket connection; incoming WebSocket messages are billed at 20:1 |
+| Compute duration | 13,000 GB-s / day | WebSocket Hibernation lets idle connections sleep, so only active handling is billed |
+| Rows read | 5,000,000 / day | Listing channels and reading history pages (up to 100 messages per query) |
+| Rows written | 100,000 / day | One row per message, plus deletes and edits; an empty database still uses about 12 KB of storage |
+| SQL stored data | 5 GB total | Message text and metadata; attachments live in R2 and are not counted here |
+
+Each `/chat/*` request also spends one Workers request (the 100,000/day ceiling
+in the table above); the Durable Object request counter is separate. Exceeding a
+free-tier limit can make further Durable Object operations fail rather than bill
+overages, so a chatty room can stop accepting new messages while the rest of
+the space keeps working.
+
+Text messages have no automatic expiry, so the message table grows with use.
+Attachments are ordinary objects under `share/chat/` and are covered by the
+public-space lifecycle rule on `share/`; deleting a message or clearing a
+channel removes its attachment from R2. Because the space lifecycle rule deletes
+files but not Durable Object rows, old messages may outlive their attachments —
+the UI marks a missing file as expired.
 
 ## Dashboard alerts
 

@@ -28,6 +28,14 @@ export type PublicSpaceConfig = {
 	uploadBytesPerDay?: number;
 };
 
+export type ChatConfig = {
+	enabled?: boolean;
+	/** Binding name of the Durable Object namespace; defaults to CHAT_ROOM. */
+	binding?: string;
+	/** Maximum number of channels in the shared room; defaults to 50. */
+	maxChannels?: number;
+};
+
 export type R2ExplorerConfig = {
 	readonly?: boolean;
 	cors?: boolean;
@@ -47,6 +55,7 @@ export type R2ExplorerConfig = {
 	basicAuth?: BasicAuth | BasicAuth[];
 	buckets?: Record<string, BucketConfig>;
 	publicSpace?: PublicSpaceConfig;
+	chat?: ChatConfig;
 };
 
 export type ShareMetadata = {
@@ -62,7 +71,8 @@ export type ShareMetadata = {
 
 export type AppEnv = {
 	ASSETS: Fetcher;
-	[key: string]: R2Bucket;
+	CHAT_ROOM?: DurableObjectNamespace;
+	[key: string]: R2Bucket | DurableObjectNamespace | Fetcher | undefined;
 };
 export type AppVariables = {
 	config: R2ExplorerConfig;
@@ -70,6 +80,8 @@ export type AppVariables = {
 	authentication_username?: string;
 	/** Set by the probe in index.ts when `/public/session` carried a valid assertion. */
 	public_session_admin?: boolean;
+	/** Member id from a valid public space session cookie, when one was presented. */
+	public_session_member_id?: string;
 	/**
 	 * Marks a request that has already passed the rate limiter.
 	 *

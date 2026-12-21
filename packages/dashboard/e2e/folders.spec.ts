@@ -95,7 +95,9 @@ test.describe("private folder operations", () => {
 			page.locator("tbody tr", { hasText: "e2e-dup" }),
 		).toBeVisible();
 
-		const published = await request.get(`${BASE}/pub/e2e-folder/sub/b.txt`);
+		const published = await request.get(`${BASE}/pub/e2e-folder/sub/b.txt`, {
+			headers: { "X-Upload-Key": PUBLIC_KEY },
+		});
 		expect(published.status()).toBe(200);
 		expect(await published.text()).toBe("b");
 	});

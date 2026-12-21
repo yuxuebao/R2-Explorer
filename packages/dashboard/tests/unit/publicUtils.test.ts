@@ -1,7 +1,10 @@
 import {
+	authenticatePublicSpace,
+	ensurePublicAdminSession,
 	fetchPublicSession,
 	headPublicFile,
 	isPublicNoteName,
+	logoutPublicSpace,
 	mergePagePrefixes,
 	publicApi,
 } from "src/publicUtils";
@@ -76,6 +79,44 @@ describe("fetchPublicSession", () => {
 		await fetchPublicSession();
 
 		expect(get).toHaveBeenCalledWith("/public/session", {});
+	});
+});
+
+describe("public space authentication", () => {
+	beforeEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	it("posts the password to the auth endpoint", async () => {
+		const post = vi
+			.spyOn(publicApi, "post")
+			.mockResolvedValue({ data: { success: true, authenticated: true } });
+
+		await authenticatePublicSpace("secret");
+
+		expect(post).toHaveBeenCalledWith("/public/auth", { password: "secret" });
+	});
+
+	it("clears the session with DELETE", async () => {
+		const del = vi
+			.spyOn(publicApi, "delete")
+			.mockResolvedValue({ data: { success: true } });
+
+		await logoutPublicSpace();
+
+		expect(del).toHaveBeenCalledWith("/public/auth");
+	});
+
+	it("asks for an administrator session and tolerates refusal", async () => {
+		const post = vi
+			.spyOn(publicApi, "post")
+			.mockResolvedValueOnce({ data: { success: true } })
+			.mockRejectedValueOnce({ response: { status: 403 } });
+
+		await expect(ensurePublicAdminSession()).resolves.toBe(true);
+		expect(post).toHaveBeenCalledWith("/api/public/session");
+
+		await expect(ensurePublicAdminSession()).resolves.toBe(false);
 	});
 });
 

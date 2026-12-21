@@ -2,7 +2,6 @@ import { HTTPException } from "hono/http-exception";
 import {
 	MAX_PUBLIC_OBJECT_BYTES,
 	PUBLIC_PREFIX,
-	assertAllowedPublicExtension,
 	getPublicSettings,
 	normalizePublicKey,
 	publicBucketBinding,
@@ -48,10 +47,6 @@ export async function movePublicObject(c: AppContext) {
 	const destination = normalizePublicKey(
 		typeof payload?.destination === "string" ? payload.destination : undefined,
 	);
-
-	// A rename must not smuggle in a file type that uploads refuse. Moving
-	// `report.zip` to `report.html` would otherwise host a page on this domain.
-	assertAllowedPublicExtension(destination);
 
 	const blocked = assertPublicWriteAllowed(c, settings.writeLimitPerDay);
 	if (blocked) {

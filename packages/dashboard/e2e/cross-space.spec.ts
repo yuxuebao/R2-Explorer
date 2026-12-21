@@ -49,7 +49,9 @@ test.describe("cross-space copy", () => {
 		await expect(dialog).toBeHidden();
 
 		// Published, and the private original is untouched.
-		const published = await request.get(`${BASE}/pub/${PUBLISHED}`);
+		const published = await request.get(`${BASE}/pub/${PUBLISHED}`, {
+			headers: { "X-Upload-Key": UPLOAD_KEY },
+		});
 		expect(published.status()).toBe(200);
 		expect(await published.text()).toBe("public-copy-content");
 		await expect(row).toBeVisible();

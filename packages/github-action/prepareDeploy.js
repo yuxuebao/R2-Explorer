@@ -54,7 +54,7 @@ let wranglerConfig = `
 name = "${R2EXPLORER_WORKER_NAME}"
 compatibility_date = "2024-11-06"
 main = "src/index.ts"
-assets = { directory = "../dashboard/dist/spa", binding = "ASSETS", html_handling = "auto-trailing-slash", not_found_handling = "single-page-application", run_worker_first = ["/api/*", "/share/*", "/pub", "/pub/*", "/public/*", "/openapi.json", "/openapi.yaml", "/docs", "/redocs"] }
+assets = { directory = "../dashboard/dist/spa", binding = "ASSETS", html_handling = "auto-trailing-slash", not_found_handling = "single-page-application", run_worker_first = ["/api/*", "/share/*", "/pub", "/pub/*", "/public/*", "/chat/*", "/openapi.json", "/openapi.yaml", "/docs", "/redocs"] }
 `;
 
 if (R2EXPLORER_DOMAIN) {
@@ -96,6 +96,20 @@ preview_bucket_name = '${bucketName}'
 	}
 }
 
+
+// Chat room: one SQLite-backed Durable Object shared by every channel. The
+// binding is always generated; `chat.enabled: false` in R2EXPLORER_CONFIG turns
+// the routes off without editing wrangler.toml.
+wranglerConfig += `
+[[durable_objects.bindings]]
+name = "CHAT_ROOM"
+class_name = "ChatRoom"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ChatRoom"]
+`;
+
 fs.writeFileSync(`${baseDir}/wrangler.toml`, wranglerConfig);
 
 if (!fs.existsSync(`${baseDir}/src/`)) {
@@ -107,7 +121,9 @@ fs.writeFileSync(
 	`
 // Bundled from this repository instead of the published r2-explorer package,
 // so unreleased work on this branch actually reaches production.
-import { R2Explorer } from "../../worker/src/index";
+import { ChatRoom, R2Explorer } from "../../worker/src/index";
+
+export { ChatRoom };
 
 export default R2Explorer(${R2EXPLORER_CONFIG});
 `,

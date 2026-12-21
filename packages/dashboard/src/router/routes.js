@@ -32,13 +32,18 @@ const routes = [
 				// open the private notes app with `public` as the bucket name.
 				path: ":pathMatch(.*)*",
 				redirect: (to) => {
-					// `/public/notes` was what visitors typed when they wanted the
-					// notes view, so it keeps that meaning; any other sub-path
-					// falls back to the file browser.
+					// `/public/notes` and `/public/chat` were what visitors typed
+					// when they wanted those views, so they keep that meaning;
+					// any other sub-path falls back to the file browser.
 					const wantsNotes = /^\/public\/notes\/?$/.test(to.path);
+					const wantsChat = /^\/public\/chat\/?$/.test(to.path);
 					return {
 						path: "/public",
-						query: wantsNotes ? { ...to.query, view: "notes" } : to.query,
+						query: wantsNotes
+							? { ...to.query, view: "notes" }
+							: wantsChat
+								? { ...to.query, view: "chat" }
+								: to.query,
 					};
 				},
 			},

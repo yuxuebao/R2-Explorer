@@ -2,6 +2,7 @@ import {
 	clearPublicSessionHint,
 	publicState,
 	rememberPrivateSession,
+	setPublicConfig,
 	setPublicSession,
 } from "src/publicState";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -40,6 +41,28 @@ describe("publicState", () => {
 
 		expect(publicState.admin).toBe(false);
 		expect(publicState.buckets).toEqual([]);
+		expect(publicState.authenticated).toBe(false);
+	});
+
+	it("tracks the public session flag separately from administration", () => {
+		setPublicSession({ admin: false, authenticated: true });
+
+		expect(publicState.admin).toBe(false);
+		expect(publicState.authenticated).toBe(true);
+
+		setPublicConfig({ enabled: true, authenticated: false });
+
+		expect(publicState.authenticated).toBe(false);
+	});
+
+	it("does not treat an open-deployment administrator as signed in", () => {
+		// Without dashboard credentials configured the API is open, so
+		// `admin` is true for everyone; the space gate still asks for the
+		// password, and the worker answers `authenticated: false`.
+		setPublicSession({ admin: true, authenticated: false });
+
+		expect(publicState.admin).toBe(true);
+		expect(publicState.authenticated).toBe(false);
 	});
 
 	it("accepts an authenticated public answer over the hint", () => {

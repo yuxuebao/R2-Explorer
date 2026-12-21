@@ -26,6 +26,11 @@ import type { AppContext, AppEnv, R2ExplorerConfig } from "../types";
 import { getR2Bucket } from "./buckets";
 import { clientKey } from "./clientKey";
 import { hashPassword, timingSafeEqual, verifyPassword } from "./passwords";
+import {
+	isVerifiedDashboardAdmin,
+	readPublicSessionCookie,
+	verifyPublicSessionToken,
+} from "./publicSession";
 import { clearRateLimit, isRateLimited, recordRateLimitHit } from "./rateLimit";
 
 /** The only prefix a visitor can see, read or write. */
@@ -62,35 +67,20 @@ export const DEFAULT_PUBLIC_UPLOAD_BYTES = 200 * 1024 * 1024;
 export const MAX_PUBLIC_KEY_LENGTH = 512;
 export const MAX_PUBLIC_SEGMENT_LENGTH = 128;
 
-/**
- * Formats a browser would render as a document: an uploaded page would be
- * hosted phishing on this domain, and message clients fetch link previews
- * regardless of `Content-Disposition`. Downloads are forced to
- * `application/octet-stream` as well, so this list is the second lock.
- */
-const BLOCKED_EXTENSIONS = new Set([
-	"html",
-	"htm",
-	"xhtml",
-	"shtml",
-	"svg",
-	"js",
-	"mjs",
-	"jsx",
-]);
-
 export type PublicSpaceSettings = {
 	maxBytes: number;
 	writeLimitPerDay: number;
 	requestLimitPerDay: number;
 	uploadBytesPerDay: number;
 	passwordHash: string | null;
+	sessionSecret: string | null;
 };
 
 type StoredPublicSpaceSettings = Partial<
-	Omit<PublicSpaceSettings, "passwordHash">
+	Omit<PublicSpaceSettings, "passwordHash" | "sessionSecret">
 > & {
 	passwordHash?: string | null;
+	sessionSecret?: string | null;
 };
 
 /** Binding name, not bucket name: the deployment owns the actual bucket. */
@@ -160,10 +150,12 @@ export async function requirePublicManager(
 	const settings = await getPublicSettings(c);
 	if (!settings.passwordHash) return next();
 
+	if (await verifyPublicSessionCookie(c, settings)) return next();
+
 	const provided = c.req.header(PUBLIC_PASSWORD_HEADER) ?? "";
 	if (!(await verifyPublicPassword(provided, settings))) {
 		throw new HTTPException(401, {
-			message: `Managing this public space requires its upload key (${PUBLIC_PASSWORD_HEADER})`,
+			message: `Managing this public space requires its space password (${PUBLIC_PASSWORD_HEADER} header or a public session)`,
 		});
 	}
 
@@ -203,6 +195,7 @@ function defaultsFrom(config: R2ExplorerConfig): PublicSpaceSettings {
 			DEFAULT_PUBLIC_UPLOAD_BYTES,
 		),
 		passwordHash: null,
+		sessionSecret: null,
 	};
 }
 
@@ -295,6 +288,10 @@ export async function getPublicSettings(
 			typeof stored.passwordHash === "string" && stored.passwordHash
 				? stored.passwordHash
 				: null,
+		sessionSecret:
+			typeof stored.sessionSecret === "string" && stored.sessionSecret
+				? stored.sessionSecret
+				: null,
 	};
 }
 
@@ -355,12 +352,90 @@ export async function savePublicSettings(
 		next.passwordHash = patch.password
 			? await hashPassword(patch.password)
 			: null;
+		// Rotating the secret invalidates every existing session cookie; the
+		// password fingerprint alone would leave old cookies valid until their
+		// own expiry.
+		next.sessionSecret = generateSessionSecret();
 	}
 
 	await bucket.put(PUBLIC_SETTINGS_KEY, JSON.stringify(next));
 	settingsForBucket(bucket).set(binding, { value: next, at: Date.now() });
 
 	return await getPublicSettings(c);
+}
+
+function generateSessionSecret(): string {
+	const bytes = crypto.getRandomValues(new Uint8Array(32));
+	let binary = "";
+	for (const byte of bytes) binary += String.fromCharCode(byte);
+	return btoa(binary);
+}
+
+/**
+ * The secret that signs public session cookies.
+ *
+ * Generated lazily on the first login rather than at settings creation: a
+ * deployment that never uses the space does not need one, and an older
+ * settings object without the field keeps working until someone signs in.
+ */
+export async function ensurePublicSessionSecret(
+	c: AppContext,
+	settings: PublicSpaceSettings,
+): Promise<string> {
+	if (settings.sessionSecret) return settings.sessionSecret;
+	const bucket = requirePublicBucket(c);
+	const binding = publicBucketBinding(c.get("config"));
+	const stored = await readStoredSettings(bucket, binding);
+	if (typeof stored.sessionSecret === "string" && stored.sessionSecret) {
+		return stored.sessionSecret;
+	}
+	const next: StoredPublicSpaceSettings = {
+		...stored,
+		sessionSecret: generateSessionSecret(),
+	};
+	await bucket.put(PUBLIC_SETTINGS_KEY, JSON.stringify(next));
+	settingsForBucket(bucket).set(binding, { value: next, at: Date.now() });
+	return next.sessionSecret as string;
+}
+
+export type PublicAccess = {
+	memberId: string | null;
+	admin: boolean;
+};
+
+/**
+ * Resolve any credential that grants access to the public space: a verified
+ * dashboard administrator, a signed session cookie, or the upload-key header.
+ * Returns null when none is present or valid.
+ */
+export async function resolvePublicAccess(
+	c: AppContext,
+	settings: PublicSpaceSettings,
+): Promise<PublicAccess | null> {
+	if (isVerifiedDashboardAdmin(c)) {
+		return { memberId: "admin", admin: true };
+	}
+	const session = await verifyPublicSessionCookie(c, settings);
+	if (session) {
+		return { memberId: session.mid, admin: false };
+	}
+	const provided = c.req.header(PUBLIC_PASSWORD_HEADER) ?? "";
+	if (provided && (await verifyPublicPassword(provided, settings))) {
+		return { memberId: null, admin: false };
+	}
+	return null;
+}
+
+/** The member id carried by a valid public session cookie, if any. */
+export async function verifyPublicSessionCookie(
+	c: AppContext,
+	settings: PublicSpaceSettings,
+): Promise<{ mid: string; exp: number } | null> {
+	if (!settings.sessionSecret) return null;
+	return await verifyPublicSessionToken(
+		readPublicSessionCookie(c),
+		settings.sessionSecret,
+	);
 }
 
 /** Restore the shipped default password, i.e. forget the stored hash. */
@@ -501,23 +576,6 @@ export function publicRequestPath(c: AppContext): string {
 	}
 }
 
-/** Whether an upload would land on a renderable document type. */
-export function isBlockedPublicExtension(relative: string): boolean {
-	const last = relative.split("/").pop() ?? relative;
-	const dot = last.lastIndexOf(".");
-	if (dot <= 0 || dot === last.length - 1) return false;
-	return BLOCKED_EXTENSIONS.has(last.slice(dot + 1).toLowerCase());
-}
-
-export function assertAllowedPublicExtension(relative: string): void {
-	if (isBlockedPublicExtension(relative)) {
-		throw new HTTPException(400, {
-			message:
-				"This file type is not accepted in the public space. Upload it as a .zip or rename the extension.",
-		});
-	}
-}
-
 /**
  * Daily upload-byte budget, per address.
  *
@@ -624,10 +682,11 @@ const PASSWORD_FAIL_WINDOW_MS = 10 * 60 * 1000;
  * while a wrong key answered 401, an anonymous client could enumerate the space
  * through the status code alone.
  */
-export async function requireUploadKey(
+export async function verifyPublicPasswordWithLimit(
 	c: AppContext,
 	settings: PublicSpaceSettings,
-): Promise<void> {
+	provided: string,
+): Promise<boolean> {
 	const failKey = `pub-key:${clientKey(c)}`;
 	const limit = isRateLimited(
 		failKey,
@@ -636,26 +695,40 @@ export async function requireUploadKey(
 	);
 	if (limit.limited) {
 		throw new HTTPException(429, {
-			message: "Too many incorrect upload keys. Try again later.",
-			res: new Response("Too many incorrect upload keys. Try again later.", {
+			message: "Too many incorrect passwords. Try again later.",
+			res: new Response("Too many incorrect passwords. Try again later.", {
 				status: 429,
 				headers: { "retry-after": String(limit.retryAfter) },
 			}),
 		});
 	}
 
-	const provided = c.req.header(PUBLIC_PASSWORD_HEADER) ?? "";
 	if (provided && (await verifyPublicPassword(provided, settings))) {
 		// A correct key clears the failures behind it. Otherwise nine wrong
 		// guesses would leave the visitor one attempt away from a lockout for
 		// the rest of the window, even though they proved they know the key.
 		clearRateLimit(failKey);
-		return;
+		return true;
 	}
 
 	recordRateLimitHit(failKey, PASSWORD_FAIL_LIMIT, PASSWORD_FAIL_WINDOW_MS);
+	return false;
+}
+
+export async function requireUploadKey(
+	c: AppContext,
+	settings: PublicSpaceSettings,
+): Promise<void> {
+	// The dashboard administrator and anyone who signed in with the space
+	// password already proved the same secret; asking for a header on top of
+	// that would break every browser write.
+	if (isVerifiedDashboardAdmin(c)) return;
+	if (await verifyPublicSessionCookie(c, settings)) return;
+
+	const provided = c.req.header(PUBLIC_PASSWORD_HEADER) ?? "";
+	if (await verifyPublicPasswordWithLimit(c, settings, provided)) return;
 	throw new HTTPException(401, {
-		message: `A valid ${PUBLIC_PASSWORD_HEADER} header is required to change the public space`,
+		message: `A valid public space session or ${PUBLIC_PASSWORD_HEADER} header is required to change the public space`,
 	});
 }
 

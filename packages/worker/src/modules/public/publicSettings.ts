@@ -1,7 +1,12 @@
 import { OpenAPIRoute } from "chanfana";
 import { z } from "zod";
 import {
+	buildPublicSessionCookie,
+	createPublicSessionToken,
+} from "../../foundation/publicSession";
+import {
 	MAX_PUBLIC_OBJECT_BYTES,
+	ensurePublicSessionSecret,
 	getPublicSettings,
 	savePublicSettings,
 } from "../../foundation/publicSpace";
@@ -96,6 +101,16 @@ export class UpdatePublicSpaceSettings extends OpenAPIRoute {
 			uploadBytesPerDay: data.body.uploadBytesPerDay,
 			password: data.body.password,
 		});
+
+		// Changing the password rotates the signing secret, so every existing
+		// session is invalidated — including the administrator's own. Issue a
+		// fresh cookie so the next management call from this browser keeps
+		// working on deployments without dashboard credentials.
+		if (data.body.password !== undefined) {
+			const secret = await ensurePublicSessionSecret(c, settings);
+			const token = await createPublicSessionToken(secret, crypto.randomUUID());
+			c.header("Set-Cookie", buildPublicSessionCookie(token, c.req.url));
+		}
 
 		return {
 			success: true,

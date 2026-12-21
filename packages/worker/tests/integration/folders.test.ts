@@ -412,7 +412,7 @@ describe("folder operations", () => {
 		/** Read a public object; leaving its body open breaks the storage stack. */
 		async function read(path: string): Promise<string> {
 			const response = await publicApp.fetch(
-				createTestRequest(path),
+				createTestRequest(path, "GET", undefined, KEY_HEADER),
 				env,
 				createExecutionContext(),
 			);
@@ -421,7 +421,7 @@ describe("folder operations", () => {
 
 		async function status(path: string): Promise<number> {
 			const response = await publicApp.fetch(
-				createTestRequest(path),
+				createTestRequest(path, "GET", undefined, KEY_HEADER),
 				env,
 				createExecutionContext(),
 			);
