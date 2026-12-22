@@ -27,7 +27,7 @@ distribution），**不是上游的镜像，也不向上游 npm 包回传**。�
 1. 不要 `pnpm add r2-explorer` 期望拿到本仓库的代码，那装的是上游包；用本仓库产物只能
    `npm i ./r2-explorer-<version>-fork.<n>.tgz`；
 2. 仓库内的 `packages/*` 一律以 workspace 协议互相引用，不依赖 registry 解析；
-3. 发布只用 `release:artifact` 或 `v*-fork.*` 标签，禁止 `changeset publish`（`publish.yml` 已按仓库名拦截）。
+3. 发布只用 `release:artifact` 或 `v<version>` / `v<version>-fork.<n>` 标签，禁止 `changeset publish`（`publish.yml` 已按仓库名拦截）。
 
 ## 发布方式
 
@@ -52,6 +52,7 @@ pnpm --filter r2-explorer package            # 产出 r2-explorer-<version>.tgz
 - 打包时由 `.github/workflows/fork-release.yml` 从 tag 派生版本写入 `package.json`，只影响该次 CI 的
   checkout，不回写仓库；
 - 语义：`1.2.0-fork.n` 与 npm 上的 `1.2.0` **不等价**，禁止互相替换。
+- 维护者也可以使用纯 `v<version>` 标签（如 `v1.3.1`）发布；打包版本取标签去掉 `v` 的部分。
 
 不在仓库里手改该 `version` 字段：workspace 包的版本变更会让 pnpm 判定依赖状态过期，下一次
 `pnpm <script>` 会先尝试 `pnpm install`。本机（银河麒麟 V10 SP1）的 install 被安全组件拦截，

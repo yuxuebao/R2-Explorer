@@ -9,7 +9,7 @@
 | 开发 | `develop` 及功能分支 | 提交、变更集、测试 |
 | 预发布 | `workflow_dispatch` 触发 Deploy（`ref=develop`） | 独立 Worker 部署，供冒烟验证 |
 | 发布候选 | `main`（仅在维护者要求发版时从 `develop` 快进） | 可打标签的提交 |
-| 正式发布 | 打 `v<upstream-version>-fork.<n>` 标签 | `fork-release.yml` 产 tarball artifact + GitHub Release，**不进 npm** |
+| 正式发布 | 打 `v<version>` 或 `v<upstream-version>-fork.<n>` 标签 | `fork-release.yml` 产 tarball artifact + GitHub Release，**不进 npm** |
 | 回退 | Deploy（`ref=<已验证 SHA>`） | Worker 回滚到指定提交 |
 
 本 fork 的三个重要约束（详见 [`FORK.md`](FORK.md)）：

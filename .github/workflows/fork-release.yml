@@ -41,15 +41,15 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # 仓库内的 version 保持上游基线（1.2.0），发叉序号在打包时注入：
+      # 仓库内的 version 保持基线（1.2.0），版本号在打包时从标签注入：
       # 这样本地改版本号不会触发 pnpm 的依赖状态重算（该机器上 install 不可用）。
-      - name: Derive the fork version from the tag
+      - name: Derive the package version from the tag
         run: |
           TAG="${GITHUB_REF_NAME}"
-          case "$TAG" in
-            v*-fork.*) ;;
-            *) echo "fork releases must be tagged v<upstream-version>-fork.<n>, got ${TAG}"; exit 1 ;;
-          esac
+          if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-fork\.[0-9]+)?$'; then
+            echo "releases must be tagged v<version> or v<version>-fork.<n>, got ${TAG}" >&2
+            exit 1
+          fi
           VERSION="${TAG#v}"
           node -e "
             const fs=require('node:fs');
