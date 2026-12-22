@@ -116,6 +116,20 @@ function jsonResponse(data: unknown, status = 200): Response {
 	return Response.json(data, { status });
 }
 
+/** Parse a JSON object body, returning null when the payload is malformed. */
+async function parseJsonObject(
+	request: Request,
+): Promise<Record<string, unknown> | null> {
+	try {
+		const body = await request.json();
+		return body && typeof body === "object"
+			? (body as Record<string, unknown>)
+			: null;
+	} catch {
+		return null;
+	}
+}
+
 export class ChatRoom extends DurableObject<AppEnv> {
 	constructor(ctx: DurableObjectState, env: AppEnv) {
 		super(ctx, env);
@@ -311,7 +325,17 @@ export class ChatRoom extends DurableObject<AppEnv> {
 				"SELECT * FROM messages WHERE id = ?",
 				options.after,
 			);
-			const afterSeq = cursor ? Number(cursor.seq) : 0;
+			if (!cursor) {
+				// The cursor was cleared or never existed. Returning an empty page
+				// is better than falling back to the start of the channel and
+				// making the reader jump backwards.
+				return {
+					channel: channelJson(channel),
+					messages: [],
+					hasMore: false,
+				};
+			}
+			const afterSeq = Number(cursor.seq);
 			const rows = this.rows<MessageRow>(
 				`SELECT * FROM messages
 				 WHERE channel_id = ? AND deleted_at IS NULL AND seq > ?
@@ -335,7 +359,14 @@ export class ChatRoom extends DurableObject<AppEnv> {
 				"SELECT * FROM messages WHERE id = ?",
 				options.before,
 			);
-			const beforeSeq = cursor ? Number(cursor.seq) : Number.MAX_SAFE_INTEGER;
+			if (!cursor) {
+				return {
+					channel: channelJson(channel),
+					messages: [],
+					hasMore: false,
+				};
+			}
+			const beforeSeq = Number(cursor.seq);
 			rows = this.rows<MessageRow>(
 				`SELECT * FROM messages
 				 WHERE channel_id = ? AND deleted_at IS NULL AND seq < ?
@@ -617,14 +648,19 @@ export class ChatRoom extends DurableObject<AppEnv> {
 				return jsonResponse(this.listChannels());
 			}
 			if (path === "/channels" && request.method === "POST") {
-				const body = (await request.json()) as {
-					name?: unknown;
-					memberId?: string;
-				};
+				const body = await parseJsonObject(request);
+				if (!body) {
+					return jsonResponse(
+						{ error: "invalid_json", message: "Body must be JSON" },
+						400,
+					);
+				}
 				const maxChannels = Number(url.searchParams.get("mc")) || 50;
 				const result = this.createChannel(
 					body.name,
-					body.memberId || "system",
+					typeof body.memberId === "string" && body.memberId
+						? body.memberId
+						: "system",
 					maxChannels,
 				);
 				return jsonResponse(result, result.created ? 201 : 200);
@@ -643,17 +679,21 @@ export class ChatRoom extends DurableObject<AppEnv> {
 					return jsonResponse(history);
 				}
 				if (request.method === "POST") {
-					const body = (await request.json()) as {
-						memberId?: string;
-						name?: string;
-						clientId?: unknown;
-						body?: unknown;
-						attachment?: unknown;
-					};
+					const body = await parseJsonObject(request);
+					if (!body) {
+						return jsonResponse(
+							{ error: "invalid_json", message: "Body must be JSON" },
+							400,
+						);
+					}
 					const result = await this.postMessage({
 						channelIdOrName: channelId,
-						memberId: body.memberId || "key",
-						name: body.name || "Guest",
+						memberId:
+							typeof body.memberId === "string" && body.memberId
+								? body.memberId
+								: "key",
+						name:
+							typeof body.name === "string" && body.name ? body.name : "Guest",
 						clientId: body.clientId,
 						body: body.body,
 						attachment: body.attachment,
@@ -664,13 +704,18 @@ export class ChatRoom extends DurableObject<AppEnv> {
 			}
 			const deleteRoute = path.match(/^\/messages\/([^/]+)\/delete$/);
 			if (deleteRoute && request.method === "POST") {
-				const body = (await request.json()) as {
-					actorId?: string;
-					admin?: boolean;
-				};
+				const body = await parseJsonObject(request);
+				if (!body) {
+					return jsonResponse(
+						{ error: "invalid_json", message: "Body must be JSON" },
+						400,
+					);
+				}
 				const result = this.deleteMessage(
 					decodeURIComponent(deleteRoute[1] as string),
-					body.actorId || "key",
+					typeof body.actorId === "string" && body.actorId
+						? body.actorId
+						: "key",
 					Boolean(body.admin),
 				);
 				return jsonResponse(result);

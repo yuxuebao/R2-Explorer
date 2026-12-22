@@ -320,6 +320,53 @@ describe("Chat", () => {
 			await missing.text();
 		});
 
+		it("returns an empty page for unknown history cursors instead of jumping", async () => {
+			const app = chatApp();
+			const ids: string[] = [];
+			for (let index = 0; index < 3; index++) {
+				const sent = await request(
+					app,
+					"/chat/channels/general/messages",
+					"POST",
+					{ clientId: `cursor-${index}`, body: `message ${index}` },
+				);
+				const body = (await sent.json()) as { message: { id: string } };
+				ids.push(body.message.id);
+			}
+
+			const afterMissing = await request(
+				app,
+				"/chat/channels/general/messages?after=missing-id",
+			);
+			expect(afterMissing.status).toBe(200);
+			expect(await afterMissing.json()).toMatchObject({
+				messages: [],
+				hasMore: false,
+			});
+
+			const beforeMissing = await request(
+				app,
+				"/chat/channels/general/messages?before=missing-id",
+			);
+			expect(beforeMissing.status).toBe(200);
+			expect(await beforeMissing.json()).toMatchObject({
+				messages: [],
+				hasMore: false,
+			});
+
+			const afterFirst = await request(
+				app,
+				`/chat/channels/general/messages?after=${ids[0]}`,
+			);
+			const afterFirstBody = (await afterFirst.json()) as {
+				messages: Array<{ body: string }>;
+			};
+			expect(afterFirstBody.messages.map((message) => message.body)).toEqual([
+				"message 1",
+				"message 2",
+			]);
+		});
+
 		it("rate-limits one member", async () => {
 			const app = chatApp();
 			for (let index = 0; index < 10; index++) {
@@ -577,6 +624,28 @@ describe("Chat", () => {
 			expect(clearedBody.deletedObjects).toBe(2);
 			expect(await bucket.head("share/chat/general/clear-a.txt")).toBeNull();
 			expect(await bucket.head("share/chat/general/clear-b.txt")).toBeNull();
+		});
+	});
+
+	describe("durable object guards", () => {
+		it("rejects malformed JSON bodies with 400", async () => {
+			const stub = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName("global"));
+			const routes = [
+				"/channels",
+				"/channels/general/messages",
+				"/messages/unknown/delete",
+			];
+			for (const path of routes) {
+				const response = await stub.fetch(
+					new Request(`https://chat.internal${path}?pb=${BINDING}&mc=3`, {
+						method: "POST",
+						headers: { "content-type": "application/json" },
+						body: "{not json",
+					}),
+				);
+				expect(response.status).toBe(400);
+				expect(await response.json()).toMatchObject({ error: "invalid_json" });
+			}
 		});
 	});
 
