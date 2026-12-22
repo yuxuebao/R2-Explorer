@@ -158,6 +158,32 @@ describe("ChatWorkspace", () => {
 		wrapper.unmount();
 	});
 
+	it("also accepts a channel object in the subscribed event", async () => {
+		vi.mocked(chatUtils.fetchChatHistory).mockResolvedValue({
+			messages: [],
+			hasMore: false,
+		});
+		const wrapper = await mountChat();
+		const socket = lastSocket();
+
+		socket.emit("open");
+		socket.emit("message", {
+			data: JSON.stringify({ type: "welcome", memberId: "me-1" }),
+		});
+		socket.emit("message", {
+			data: JSON.stringify({
+				type: "subscribed",
+				channel: { id: "c1", name: "general" },
+			}),
+		});
+		await flushPromises();
+
+		expect(chatUtils.fetchChatHistory).toHaveBeenCalledWith("c1", {
+			limit: 50,
+		});
+		wrapper.unmount();
+	});
+
 	it("shows the server's message when a channel cannot be created", async () => {
 		vi.mocked(chatUtils.createChatChannel).mockRejectedValue({
 			response: {

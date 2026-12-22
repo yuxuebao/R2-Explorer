@@ -608,7 +608,8 @@ describe("Chat", () => {
 			});
 			ws?.send(JSON.stringify({ type: "subscribe", channel: "general" }));
 			await new Promise((resolve) => setTimeout(resolve, 100));
-			expect(events.some((event) => event.type === "subscribed")).toBe(true);
+			const subscribed = events.find((event) => event.type === "subscribed");
+			expect(subscribed?.channel).toBe("general");
 			expect(
 				events.some(
 					(event) =>

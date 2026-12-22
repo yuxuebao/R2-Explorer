@@ -479,11 +479,16 @@ export default defineComponent({
 					this.memberId = payload.memberId ?? null;
 					if (this.activeChannelId) this.subscribeActive();
 					break;
-				case "subscribed":
-					if (payload.channel === this.activeChannelId) {
+				case "subscribed": {
+					const channelId =
+						typeof payload.channel === "string"
+							? payload.channel
+							: payload.channel?.id;
+					if (channelId && channelId === this.activeChannelId) {
 						this.onSubscribed();
 					}
 					break;
+				}
 				case "message":
 					this.receiveMessage(payload.message);
 					break;

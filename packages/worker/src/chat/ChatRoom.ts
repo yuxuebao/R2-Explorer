@@ -827,7 +827,7 @@ export class ChatRoom extends DurableObject<AppEnv> {
 					ws.serializeAttachment(next);
 					this.sendTo(ws, {
 						type: "subscribed",
-						channel: channelJson(channel),
+						channel: channel.id,
 					});
 					this.broadcastPresence(channel.id);
 					break;
