@@ -149,9 +149,11 @@ export async function requestRateLimit(c: AppContext, next: Next) {
 /**
  * Charge one write against the address's daily allowance.
  *
- * Shared by listing, upload and delete: all three cost a Class A operation, and
- * sharing the counter keeps the sum honest. Returns the limit result when the
- * allowance is exhausted, or null after consuming one write.
+ * Shared by upload, move and delete: charging all mutating operations against
+ * one counter keeps their combined Class A spend honest. Listing does not call
+ * this; reads are covered by the `/pub/*` request cap instead. Returns the
+ * limit result when the allowance is exhausted, or null after consuming one
+ * write.
  */
 export function assertPublicWriteAllowed(
 	c: AppContext,
