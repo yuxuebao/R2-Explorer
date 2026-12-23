@@ -8,6 +8,27 @@ import {
 import type { AppContext } from "../../types";
 
 /**
+ * Whether an `If-None-Match` header selects the object's current ETag.
+ *
+ * Comparison is weak (the `W/` prefix is ignored) because that is what
+ * `If-None-Match` requires, and a comma-separated list or `*` is accepted as
+ * RFC 9110 describes. R2's `httpEtag` is already a quoted entity tag.
+ */
+function ifNoneMatchSatisfied(
+	header: string | undefined,
+	etag: string,
+): boolean {
+	if (!header) return false;
+	const value = header.trim();
+	if (value === "*") return true;
+	const target = etag.replace(/^W\//i, "");
+	for (const match of value.matchAll(/(?:W\/)?"[^"]*"/gi)) {
+		if (match[0].replace(/^W\//i, "") === target) return true;
+	}
+	return false;
+}
+
+/**
  * Serve one file from the public space.
  *
  * The content type is forced to `application/octet-stream` and the disposition
@@ -33,6 +54,18 @@ export async function getPublicObject(c: AppContext) {
 	const asciiFileName = fileName
 		.replace(/[^\x20-\x7E]/g, "_")
 		.replace(/"/g, "'");
+	const cacheControl = "public, max-age=60";
+	const etag = object.httpEtag;
+
+	// A cached copy that still matches is revalidated without downloading the
+	// object again. The stream is cancelled before the 304 leaves the Worker.
+	if (ifNoneMatchSatisfied(c.req.header("if-none-match"), etag)) {
+		await object.body?.cancel().catch(() => {});
+		return new Response(null, {
+			status: 304,
+			headers: new Headers({ "cache-control": cacheControl, etag }),
+		});
+	}
 
 	const headers = new Headers({
 		"content-type": "application/octet-stream",
@@ -41,9 +74,9 @@ export async function getPublicObject(c: AppContext) {
 		"content-security-policy": "sandbox",
 		"x-content-type-options": "nosniff",
 		"referrer-policy": "no-referrer",
-		"cache-control": "public, max-age=300",
+		"cache-control": cacheControl,
 		"accept-ranges": "none",
-		etag: object.httpEtag,
+		etag,
 	});
 
 	// HEAD is routed here too: same headers, no body to stream.

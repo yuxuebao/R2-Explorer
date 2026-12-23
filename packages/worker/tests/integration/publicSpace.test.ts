@@ -540,6 +540,61 @@ describe("Public space", () => {
 			);
 			await response.text();
 		});
+
+		it("advertises a one-minute cache lifetime and an ETag", async () => {
+			const app = publicApp();
+			await upload(app, "/pub/note.txt", "hello");
+
+			const response = await call(app, "/pub/note.txt");
+			expect(response.status).toBe(200);
+			expect(response.headers.get("cache-control")).toBe("public, max-age=60");
+			expect(response.headers.get("etag")).toMatch(/^".+"$/);
+			await response.text();
+		});
+
+		it("answers 304 for a matching If-None-Match and downloads after a change", async () => {
+			const app = publicApp();
+			await upload(app, "/pub/note.txt", "hello");
+			const first = await call(app, "/pub/note.txt");
+			const etag = first.headers.get("etag") ?? "";
+			await first.text();
+
+			const unchanged = await call(app, "/pub/note.txt", "GET", undefined, {
+				"If-None-Match": etag,
+			});
+			expect(unchanged.status).toBe(304);
+			expect(unchanged.headers.get("etag")).toBe(etag);
+			expect(unchanged.headers.get("cache-control")).toBe("public, max-age=60");
+			expect(await unchanged.text()).toBe("");
+
+			// Weak comparison, comma-separated lists and `*` all match, and
+			// HEAD honours the same precondition as GET.
+			for (const header of [`W/${etag}`, `"other", ${etag}`, "*"]) {
+				const conditional = await call(app, "/pub/note.txt", "GET", undefined, {
+					"If-None-Match": header,
+				});
+				expect(conditional.status).toBe(304);
+				await conditional.text();
+			}
+			const head = await call(app, "/pub/note.txt", "HEAD", undefined, {
+				"If-None-Match": etag,
+			});
+			expect(head.status).toBe(304);
+			await head.text();
+
+			const mismatch = await call(app, "/pub/note.txt", "GET", undefined, {
+				"If-None-Match": '"other"',
+			});
+			expect(mismatch.status).toBe(200);
+			expect(await mismatch.text()).toBe("hello");
+
+			await upload(app, "/pub/note.txt", "changed");
+			const changed = await call(app, "/pub/note.txt", "GET", undefined, {
+				"If-None-Match": etag,
+			});
+			expect(changed.status).toBe(200);
+			expect(await changed.text()).toBe("changed");
+		});
 	});
 
 	describe("deletes", () => {

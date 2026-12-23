@@ -433,7 +433,10 @@ Download one file. Missing objects answer `404` with
 `{ "msg": "Object Not Found" }`. Every response is forced to
 `Content-Type: application/octet-stream` with `Content-Disposition: attachment`,
 `Content-Security-Policy: sandbox`, `X-Content-Type-Options: nosniff`,
-`Referrer-Policy: no-referrer` and `Cache-Control: public, max-age=300`.
+`Referrer-Policy: no-referrer` and `Cache-Control: public, max-age=60`.
+The response carries the object's `ETag`; a matching `If-None-Match` header
+(weak tags, comma-separated lists and `*` included) answers `304` with no body,
+so a cached copy revalidates without downloading the file again.
 Range requests are **not** supported (`Accept-Ranges: none`); public files are
 capped at 95 MB.
 
