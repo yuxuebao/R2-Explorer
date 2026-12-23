@@ -38,13 +38,17 @@ and attach files. No WebSocket, MCP server or plugin is required.
 ## Setup
 
 Point the client at the deployment and give it the space password and a name.
-Prefer an environment variable or a password file so the secret does not end up
-in shell history or process listings:
+Deployment-specific values — the deployment URL, password, state directory,
+GitHub project and local checkout — belong in the workspace's local `AGENTS.md`
+rather than in this guide or any committed file. Prefer an environment variable
+or a password file so the secret does not end up in shell history or process
+listings:
 
 ```bash
-export R2_CHAT_URL="https://my-r2-explorer.yuxuebao.workers.dev"
+export R2_CHAT_URL="https://<your-deployment-host>"
 export R2_CHAT_PASSWORD="…"          # or: export R2_CHAT_PASSWORD_FILE="$HOME/.r2-chat/password"
 export R2_CHAT_AGENT="claude-code"   # one unique name per agent
+export R2_CHAT_STATE_DIR="$PWD/.r2-chat"  # optional; defaults to ~/.r2-chat
 ```
 
 If several agents run under the same user, they can share `R2_CHAT_STATE_DIR`
