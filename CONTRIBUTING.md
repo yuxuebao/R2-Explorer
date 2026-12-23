@@ -6,7 +6,7 @@
 
 | 角色 | 职责 |
 | --- | --- |
-| 维护者（`@yuxuebao`） | 管理 `develop`/`main`、合并 upstream、审批发布、维护 GitHub Secrets/Variables |
+| 维护者（`@yuxuebao`） | 管理 `develop`/`main`、合并 upstream、决定发版、维护 GitHub Secrets/Variables |
 | 开发者 | 从 `develop` 开分支、写代码与测试、通过本地门禁、提交变更集 |
 | 评审者 | 检查权限边界、R2 分页/subrequest 预算、缓存与鉴权行为、测试覆盖 |
 
@@ -57,7 +57,7 @@ git switch -c feat/folder-zip-download
 - 机器人 PR（作者为 Bot，或 `dependabot/*`、`renovate/*` 分支）跳过分支命名与交接单检查，其余检查（英文规范、changeset、build）照常；因此不需要为 dependabot PR 手工补交接单。
 - 语义审查由本地 Coding Agent 按 `docs/skills/pr-review/SKILL.md` 执行（源文件在库内，复制到 `.workbuddy-ai/skills/pr-review/` 即可）。门禁通过后 `handoff-report` 会自动给人工 PR 打 `needs:review` 标签（仅首次通过、新推送或正文摘要变化时重新打标；改标题等摘要不变的 `edited` 事件不会重打）；Agent 回评后用 `gh pr edit <PR> --remove-label needs:review` 移除，PR 合并前不应残留该标签。
 - 仓库 ruleset `agent-pr-gate` 对 `develop` 与 `main` 要求 `1. 硬性规则与 PR 模板检查`。为保留 `develop` 直推流程，`RepositoryRole:5`（admin）配置了 always bypass——管理员本人的直推与 PR 合并不会被该 check 拦截；对非 admin 贡献者的 PR 该 check 硬生效。若取消 bypass，则所有改动都必须走 PR 且门禁通过后才能合入。
-- 发布 tag 由 ruleset `protect-release-tags` 保护（`refs/tags/v*` 禁止更新/删除，仅 admin 可创建）；`fork-release.yml` 的 `release` job 绑定 GitHub Environment `release`（部署策略仅允许 `v*-fork.*` tag，需维护者审批）。`agent-pr-gate.yml`、`fork-release.yml`、`deploy.yml` 的 Action 固定到 commit SHA，由 Dependabot 的 `github-actions` 生态更新。
+- 发布 tag 由 ruleset `protect-release-tags` 保护（`refs/tags/v*` 禁止更新/删除，仅 admin 可创建）；`fork-release.yml` 的 `release` job 绑定 GitHub Environment `release`（部署策略仅允许 `v*` 与 `v*-fork.*` tag，无人工审批闸门）。`agent-pr-gate.yml`、`fork-release.yml`、`deploy.yml` 的 Action 固定到 commit SHA，由 Dependabot 的 `github-actions` 生态更新。
 - `develop` 上的日常迭代按上方规则直推，不逐次等待确认，但必须满足下方「完成定义」。
 - 评审重点：
   - `readonly`、admin、匿名三种身份的行为是否一致；

@@ -1,6 +1,7 @@
 # ADR 0007：门禁补齐英文规范、PR 模板切换英文标题与发布 tag 加固
 
 - 状态：已采纳（2026-12-16）
+- 修订（2026-12-24）：发布审批闸门取消——GitHub Environment `release` 移除 Required reviewers，保留部署策略（tag `v*`、`v*-fork.*`）；见文末「修订记录」
 - 修订：ADR 0005 第 2 条（PR 交接单模板与语言校验）、ADR 0006 第 3 条（交接单检查规则）与第 5 条（`needs:review` 重打条件）
 - 相关文件：`.github/pull_request_template.md`、`.github/workflows/agent-pr-gate.yml`、`.github/workflows/fork-release.yml`、`.github/workflows/deploy.yml`、`AGENTS.md`、`CONTRIBUTING.md`、`docs/skills/pr-review/SKILL.md`
 
@@ -30,3 +31,7 @@
 - 审查完成的 PR 仅修改标题/错别字不会被重新打回 `needs:review`；修改正文（摘要变化）或推送新提交会重新进入待审队列。
 - 发布需维护者在 `release` 环境审批；非管理员无法创建/移动/删除发布 tag。
 - `docs/adr/README.md` 作为可选索引不触发 ADR 变更告警。
+
+## 修订记录
+
+- **2026-12-24**：GitHub Environment `release` 移除 Required reviewers（不再需要维护者审批），保留部署策略（仅允许 tag `v*` 与 `v*-fork.*`）；`fork-release.yml` 仍校验 tag 提交位于 `origin/main`。上方第 6 条与「后果」中「需维护者审批」不再生效；发布 tag 仍由 ruleset `protect-release-tags` 限制为仅 admin 可创建/更新/删除。

@@ -13,7 +13,7 @@ permissions:
 jobs:
   release:
     if: github.repository == 'yuxuebao/R2-Explorer'
-    # 发布 job 使用 release 环境：审批后才注入令牌，环境的部署策略仅允许 v* 标签。
+    # 发布 job 使用 release 环境：部署策略仅允许 v* 与 v*-fork.* 标签，无人工审批闸门。
     environment: release
     runs-on: ubuntu-latest
     steps:
