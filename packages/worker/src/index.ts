@@ -169,6 +169,7 @@ export function R2Explorer(config?: R2ExplorerConfig) {
 		for (const path of [
 			"/public/session",
 			"/public/config",
+			"/public/auth",
 			"/pub",
 			"/pub/*",
 			"/chat/*",

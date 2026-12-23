@@ -1,6 +1,7 @@
 import { HTTPException } from "hono/http-exception";
 import type { AppContext, AppEnv, R2ExplorerConfig } from "../types";
 import { clientKey } from "./clientKey";
+import { adminDisplayNameFor } from "./publicSession";
 import { getPublicBucket, getPublicSettings } from "./publicSpace";
 import { type PublicAccess, resolvePublicAccess } from "./publicSpace";
 
@@ -106,6 +107,8 @@ export type ChatAccess = {
 	/** Stable member id: session id, "admin", or "key" for header-only callers. */
 	memberId: string;
 	admin: boolean;
+	/** Server-generated `admin-<short>` name for verified administrators. */
+	adminName?: string;
 };
 
 /**
@@ -125,11 +128,15 @@ export async function requireChatAccess(c: AppContext): Promise<ChatAccess> {
 			message: "A valid public space password is required",
 		});
 	}
+	const memberId = access.memberId ?? "key";
 	return {
 		chat,
 		access,
-		memberId: access.memberId ?? "key",
+		memberId,
 		admin: access.admin,
+		adminName: access.admin
+			? (access.adminName ?? adminDisplayNameFor(memberId))
+			: undefined,
 	};
 }
 
@@ -148,6 +155,20 @@ export function normalizeMemberName(raw: unknown): string {
 	const trimmed = raw.trim();
 	if (!trimmed || hasControlCharacter(trimmed)) return "Guest";
 	return Array.from(trimmed).slice(0, 32).join("");
+}
+
+/**
+ * Whether a display name claims the administrator prefix.
+ *
+ * Names are self-asserted labels, so the only thing that makes `admin-...`
+ * meaningful is the server refusing it to everyone who is not a verified
+ * dashboard administrator. Normalise first so `Admin-`, full-width letters
+ * and surrounding spaces cannot slip past.
+ */
+export function isReservedMemberName(raw: unknown): boolean {
+	if (typeof raw !== "string") return false;
+	const normalized = raw.normalize("NFKC").trim().toLowerCase();
+	return normalized === "admin" || normalized.startsWith("admin-");
 }
 
 /** Validate a channel name; returns null when it is not acceptable. */

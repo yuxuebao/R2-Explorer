@@ -3,6 +3,8 @@ import { z } from "zod";
 import {
 	buildPublicSessionCookie,
 	createPublicSessionToken,
+	generateAdminDisplayName,
+	isVerifiedDashboardAdmin,
 } from "../../foundation/publicSession";
 import {
 	MAX_PUBLIC_OBJECT_BYTES,
@@ -107,8 +109,16 @@ export class UpdatePublicSpaceSettings extends OpenAPIRoute {
 		// fresh cookie so the next management call from this browser keeps
 		// working on deployments without dashboard credentials.
 		if (data.body.password !== undefined) {
+			const admin = isVerifiedDashboardAdmin(c);
 			const secret = await ensurePublicSessionSecret(c, settings);
-			const token = await createPublicSessionToken(secret, crypto.randomUUID());
+			const token = await createPublicSessionToken(
+				secret,
+				crypto.randomUUID(),
+				{
+					admin,
+					adminName: admin ? generateAdminDisplayName() : undefined,
+				},
+			);
 			c.header("Set-Cookie", buildPublicSessionCookie(token, c.req.url));
 		}
 

@@ -27,6 +27,7 @@ import { getR2Bucket } from "./buckets";
 import { clientKey } from "./clientKey";
 import { hashPassword, timingSafeEqual, verifyPassword } from "./passwords";
 import {
+	adminDisplayNameFor,
 	isVerifiedDashboardAdmin,
 	readPublicSessionCookie,
 	verifyPublicSessionToken,
@@ -401,6 +402,8 @@ export async function ensurePublicSessionSecret(
 export type PublicAccess = {
 	memberId: string | null;
 	admin: boolean;
+	/** Server-generated `admin-<short>` name for verified administrators. */
+	adminName?: string;
 };
 
 /**
@@ -413,11 +416,20 @@ export async function resolvePublicAccess(
 	settings: PublicSpaceSettings,
 ): Promise<PublicAccess | null> {
 	if (isVerifiedDashboardAdmin(c)) {
-		return { memberId: "admin", admin: true };
+		const username = c.get("authentication_username") || "admin";
+		return {
+			memberId: "admin",
+			admin: true,
+			adminName: adminDisplayNameFor(`dashboard:${username}`),
+		};
 	}
 	const session = await verifyPublicSessionCookie(c, settings);
 	if (session) {
-		return { memberId: session.mid, admin: false };
+		return {
+			memberId: session.mid,
+			admin: session.admin,
+			adminName: session.adminName,
+		};
 	}
 	const provided = c.req.header(PUBLIC_PASSWORD_HEADER) ?? "";
 	if (provided && (await verifyPublicPassword(provided, settings))) {
@@ -426,11 +438,16 @@ export async function resolvePublicAccess(
 	return null;
 }
 
-/** The member id carried by a valid public session cookie, if any. */
+/** The claims carried by a valid public session cookie, if any. */
 export async function verifyPublicSessionCookie(
 	c: AppContext,
 	settings: PublicSpaceSettings,
-): Promise<{ mid: string; exp: number } | null> {
+): Promise<{
+	mid: string;
+	exp: number;
+	admin: boolean;
+	adminName?: string;
+} | null> {
 	if (!settings.sessionSecret) return null;
 	return await verifyPublicSessionToken(
 		readPublicSessionCookie(c),

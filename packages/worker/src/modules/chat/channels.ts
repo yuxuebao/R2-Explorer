@@ -55,11 +55,12 @@ export async function listChatMessages(c: AppContext) {
 
 /** HTTP send: the same validation and fan-out as a WebSocket `send`. */
 export async function postChatMessage(c: AppContext) {
-	const { chat, memberId } = await requireChatAccess(c);
+	const { chat, memberId, admin, adminName } = await requireChatAccess(c);
 	const channelId = c.req.param("id") ?? "";
 	const body = await readJsonBody(c);
-	const displayName =
-		memberId === "admin" ? "Admin" : normalizeMemberName(body.name ?? "Guest");
+	const displayName = admin
+		? (adminName ?? "admin")
+		: normalizeMemberName(body.name ?? "Guest");
 	const response = await chat.stub.fetch(
 		roomRequest(chat, `/channels/${encodeURIComponent(channelId)}/messages`, {
 			method: "POST",
@@ -67,6 +68,7 @@ export async function postChatMessage(c: AppContext) {
 			body: JSON.stringify({
 				memberId,
 				name: displayName,
+				admin,
 				clientId: body.clientId,
 				body: body.body,
 				attachment: body.attachment,

@@ -94,6 +94,16 @@ derives the member id from the session (a random id per signed-in visitor, or
 else's id. The display name is only a label, trimmed and capped at 32 characters;
 it is not an identity.
 
+Verified dashboard administrators get a server-generated `admin-<6 hex>` display
+name when they enter with the space password. The `admin-` prefix (and the bare
+name `admin`) is reserved: any other sender using it, over HTTP or WebSocket, is
+rejected with `403 reserved_name`. Messages carry a server-derived `fromAdmin`
+flag in API and WebSocket payloads, so agents and clients can tell a real
+administrator message from a self-chosen display name. Messages stored before
+this rule keep their old names (for example `admin-l1`) and report
+`fromAdmin: false`; they are display-only history and never count as verified
+administrator instructions.
+
 The page offers:
 
 - a channel list and a field that creates a new channel or joins an existing one;
@@ -213,9 +223,14 @@ dashboard authentication middleware and `requirePublicManager`:
 | `POST` | `/api/public/chat/channels/:id/clear` | Delete every message and sweep attachments |
 | `POST` | `/api/public/chat/messages/:id/delete` | Delete any message and its attachment |
 
-`/api/public/session` (POST) lets the dashboard obtain a public session cookie
-for a verified administrator, which is how an administrator using browser Basic
-Auth enters `/public` without typing the space password again.
+`/api/public/session` (POST) mints an administrator session cookie for a
+verified dashboard administrator. When a tab enters `/public` from the private
+dashboard, the page calls it once after the visitor has passed the password
+gate, to upgrade an administrator whose native Basic Auth credentials could
+not accompany `/public/auth`; a visitor who opens `/public` directly never
+sends that request. Every visit to `/public`, including an administrator's,
+passes the password gate. The session cookie is scoped to the browser session
+and its signed token expires after one day.
 
 ## Limits
 
@@ -223,7 +238,7 @@ Auth enters `/public` without typing the space password again.
 | --- | --- |
 | Channels per deployment | 50 (configurable up to 200) |
 | Channel name | 1–32 characters, case-insensitive |
-| Display name | 1–32 characters (default `Guest`) |
+| Display name | 1–32 characters (default `Guest`); `admin-*` and `admin` reserved for verified administrators |
 | Message text | 4,000 characters |
 | Send rate per member | 10 / 10 s and 30 / min |
 | Attachment size | 95 MB per file, public-space budget applies |

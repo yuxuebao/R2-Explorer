@@ -1,6 +1,6 @@
 import { api } from "boot/axios";
 import { defineStore } from "pinia";
-import { clearPublicSessionHint } from "src/publicState";
+import { clearDashboardEntry } from "src/publicUtils";
 import {
 	clearSessionToken,
 	readSessionToken,
@@ -77,9 +77,7 @@ export const useAuthStore = defineStore("auth", {
 			// them a back-navigation after logout would still send the old
 			// credentials until a reload.
 			delete api.defaults.headers.common["Authorization"];
-			// Do not let the public page keep showing Home/Copy to… from the
-			// hint we carried when this tab left the private space.
-			clearPublicSessionHint();
+			clearDashboardEntry();
 
 			await router.replace({ name: "login" });
 		},

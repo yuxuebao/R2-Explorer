@@ -255,6 +255,7 @@ import {
 	ensurePublicAdminSession,
 	fetchPublicConfig,
 	fetchPublicSession,
+	hasDashboardEntry,
 	headPublicFile,
 	isEditablePublicFile,
 	isPublicNoteName,
@@ -512,7 +513,8 @@ export default defineComponent({
 		this.$bus.on("public:new-file", this.openNewFile);
 		this.$bus.on("public:new-folder", this.openNewFolder);
 		this.$bus.on("public:logout", this.logout);
-		await ensurePublicAdminSession();
+		// No silent administrator session: everyone, including dashboard
+		// administrators, passes the space password gate on entry.
 		await this.loadConfig();
 		await this.loadSession();
 		if (this.authenticated && this.view === "files") await this.refresh();
@@ -562,9 +564,12 @@ export default defineComponent({
 			try {
 				const session = await fetchPublicSession();
 				setPublicSession(session);
-				if (session?.authenticated) this.authenticated = true;
+				// The session endpoint is authoritative; a stale or cached config
+				// must never leave the gate hidden without a valid cookie.
+				this.authenticated = Boolean(session?.authenticated);
 			} catch {
 				setPublicSession({ admin: false });
+				this.authenticated = false;
 			}
 		},
 		handleSessionExpired() {
@@ -577,8 +582,21 @@ export default defineComponent({
 			this.authenticating = true;
 			this.authError = "";
 			try {
-				await authenticatePublicSpace(this.authPassword);
+				const signedIn = await authenticatePublicSpace(this.authPassword);
 				this.authPassword = "";
+				// Administrators prove the space password like everyone else; only
+				// then may the browser upgrade to an `admin-<short>` session when
+				// dashboard credentials are available (native Basic Auth caches
+				// them for `/api/*`, the login flow keeps a session token). Only
+				// a tab that came from the dashboard asks: an anonymous visitor
+				// must never receive a Basic Auth challenge from `/api/*`.
+				if (
+					!signedIn?.admin &&
+					signedIn?.adminUpgrade !== false &&
+					hasDashboardEntry()
+				) {
+					await ensurePublicAdminSession();
+				}
 				this.authenticated = true;
 				await this.loadConfig();
 				await this.loadSession();

@@ -3,6 +3,7 @@ import {
 	buildClearedPublicSessionCookie,
 	buildPublicSessionCookie,
 	createPublicSessionToken,
+	generateAdminDisplayName,
 	isVerifiedDashboardAdmin,
 } from "../../foundation/publicSession";
 import {
@@ -44,10 +45,24 @@ export async function authenticatePublicSpace(c: AppContext) {
 		});
 	}
 
+	const admin = isVerifiedDashboardAdmin(c);
 	const secret = await ensurePublicSessionSecret(c, settings);
-	const token = await createPublicSessionToken(secret, crypto.randomUUID());
+	const token = await createPublicSessionToken(secret, crypto.randomUUID(), {
+		admin,
+		adminName: admin ? generateAdminDisplayName() : undefined,
+	});
 	c.header("Set-Cookie", buildPublicSessionCookie(token, c.req.url));
-	return c.json({ success: true, authenticated: true });
+	return c.json({
+		success: true,
+		authenticated: true,
+		admin,
+		// Native browser Basic Auth credentials only reach `/api/*`, so an
+		// administrator on such a deployment upgrades through
+		// `POST /api/public/session` after this gate. Telling the page whether
+		// that path exists avoids probing `/api/*` on deployments where it
+		// would hit Cloudflare Access or return 403.
+		adminUpgrade: !admin && Boolean(c.get("config").basicAuth),
+	});
 }
 
 export async function logoutPublicSpace(c: AppContext) {
@@ -73,7 +88,10 @@ export async function createAdminPublicSession(c: AppContext) {
 	}
 	const settings = await getPublicSettings(c);
 	const secret = await ensurePublicSessionSecret(c, settings);
-	const token = await createPublicSessionToken(secret, crypto.randomUUID());
+	const token = await createPublicSessionToken(secret, crypto.randomUUID(), {
+		admin: true,
+		adminName: generateAdminDisplayName(),
+	});
 	c.header("Set-Cookie", buildPublicSessionCookie(token, c.req.url));
-	return c.json({ success: true, authenticated: true });
+	return c.json({ success: true, authenticated: true, admin: true });
 }

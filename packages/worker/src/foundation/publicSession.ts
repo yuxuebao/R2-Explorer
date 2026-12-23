@@ -12,11 +12,24 @@ import { timingSafeEqual } from "./passwords";
  * settings object, so rotating the password also invalidates every session.
  */
 export const PUBLIC_SESSION_COOKIE = "r2e_public_session";
-export const PUBLIC_SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
+/** One day at most; the cookie itself is session-scoped (no Max-Age). */
+export const PUBLIC_SESSION_TTL_SECONDS = 24 * 60 * 60;
 
 type SessionPayload = {
 	mid: string;
+	iat: number;
 	exp: number;
+	/** Set only when the session was issued to a verified dashboard admin. */
+	adm?: boolean;
+	/** Server-generated `admin-<short>` display name for admin sessions. */
+	aname?: string;
+};
+
+export type PublicSession = {
+	mid: string;
+	exp: number;
+	admin: boolean;
+	adminName?: string;
 };
 
 const encoder = new TextEncoder();
@@ -54,12 +67,25 @@ async function hmacKey(secret: string): Promise<CryptoKey> {
 export async function createPublicSessionToken(
 	secret: string,
 	memberId: string,
-	ttlSeconds = PUBLIC_SESSION_TTL_SECONDS,
-	now = Date.now(),
+	options: {
+		ttlSeconds?: number;
+		now?: number;
+		admin?: boolean;
+		adminName?: string;
+	} = {},
 ): Promise<string> {
+	const ttlSeconds = Math.min(
+		options.ttlSeconds ?? PUBLIC_SESSION_TTL_SECONDS,
+		PUBLIC_SESSION_TTL_SECONDS,
+	);
+	const now = options.now ?? Date.now();
 	const payload: SessionPayload = {
 		mid: memberId,
+		iat: Math.floor(now / 1000),
 		exp: Math.floor(now / 1000) + ttlSeconds,
+		...(options.admin
+			? { adm: true, aname: options.adminName ?? adminDisplayNameFor(memberId) }
+			: {}),
 	};
 	const encoded = base64UrlEncode(encoder.encode(JSON.stringify(payload)));
 	const signature = await crypto.subtle.sign(
@@ -74,7 +100,7 @@ export async function verifyPublicSessionToken(
 	token: string | null | undefined,
 	secret: string | null | undefined,
 	now = Date.now(),
-): Promise<SessionPayload | null> {
+): Promise<PublicSession | null> {
 	if (!token || !secret) return null;
 	const dot = token.indexOf(".");
 	if (dot <= 0 || dot === token.length - 1) return null;
@@ -103,12 +129,28 @@ export async function verifyPublicSessionToken(
 			!parsed ||
 			typeof parsed.mid !== "string" ||
 			!parsed.mid ||
+			typeof parsed.iat !== "number" ||
 			typeof parsed.exp !== "number"
 		) {
 			return null;
 		}
+		// Tokens minted before the one-day limit lack `iat` (or carry the old
+		// seven-day lifetime). Rejecting them invalidates stale browser cookies
+		// left behind by the former automatic admin session.
 		if (parsed.exp * 1000 <= now) return null;
-		return parsed;
+		if (parsed.exp - parsed.iat > PUBLIC_SESSION_TTL_SECONDS) return null;
+		if (parsed.iat * 1000 > now + 60_000) return null;
+		const admin = parsed.adm === true;
+		const adminName =
+			admin && typeof parsed.aname === "string" && parsed.aname
+				? parsed.aname
+				: undefined;
+		return {
+			mid: parsed.mid,
+			exp: parsed.exp,
+			admin,
+			adminName,
+		};
 	} catch {
 		return null;
 	}
@@ -137,16 +179,44 @@ function cookieAttributes(requestUrl: string): string {
 	return `Path=/; HttpOnly; SameSite=Lax${secure}`;
 }
 
+/**
+ * Build the session cookie header.
+ *
+ * Deliberately no Max-Age/Expires: the browser drops the cookie when the
+ * session ends, so a shared or reopened browser does not walk straight back
+ * into the space. The signed token still expires after one day.
+ */
 export function buildPublicSessionCookie(
 	token: string,
 	requestUrl: string,
-	ttlSeconds = PUBLIC_SESSION_TTL_SECONDS,
 ): string {
-	return `${PUBLIC_SESSION_COOKIE}=${token}; ${cookieAttributes(requestUrl)}; Max-Age=${ttlSeconds}`;
+	return `${PUBLIC_SESSION_COOKIE}=${token}; ${cookieAttributes(requestUrl)}`;
 }
 
 export function buildClearedPublicSessionCookie(requestUrl: string): string {
 	return `${PUBLIC_SESSION_COOKIE}=; ${cookieAttributes(requestUrl)}; Max-Age=0`;
+}
+
+/** A short random suffix for server-generated administrator display names. */
+export function generateAdminDisplayName(): string {
+	const bytes = crypto.getRandomValues(new Uint8Array(3));
+	let suffix = "";
+	for (const byte of bytes) suffix += byte.toString(16).padStart(2, "0");
+	return `admin-${suffix}`;
+}
+
+/**
+ * Stable `admin-<short>` fallback for credential kinds without a session
+ * cookie (dashboard Basic Auth / Access callers posting over HTTP).
+ */
+export function adminDisplayNameFor(seed: string): string {
+	let hash = 2166136261;
+	for (const character of seed) {
+		hash ^= character.codePointAt(0) ?? 0;
+		hash = Math.imul(hash, 16777619);
+	}
+	const suffix = (hash >>> 0).toString(16).padStart(8, "0").slice(0, 6);
+	return `admin-${suffix}`;
 }
 
 /**

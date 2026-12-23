@@ -3,9 +3,11 @@ import { isR2Bucket } from "../foundation/buckets";
 import {
 	CHAT_ATTACHMENT_PREFIX,
 	hasControlCharacter,
+	isReservedMemberName,
 	normalizeChannelName,
 	normalizeMemberName,
 } from "../foundation/chat";
+import { adminDisplayNameFor } from "../foundation/publicSession";
 import { normalizePublicKey, publicObjectKey } from "../foundation/publicSpace";
 import type { AppEnv } from "../types";
 
@@ -52,6 +54,7 @@ type MessageRow = {
 	created_at: number;
 	deleted_at: number | null;
 	deleted_by: string | null;
+	is_admin: number | null;
 };
 
 type SocketAttachment = {
@@ -61,6 +64,8 @@ type SocketAttachment = {
 	publicBinding: string;
 	maxChannels: number;
 	readonly: boolean;
+	/** True only for sessions issued to a verified dashboard administrator. */
+	admin: boolean;
 };
 
 const MAX_BODY_CHARS = 4000;
@@ -109,6 +114,7 @@ function messageJson(row: MessageRow) {
 				}
 			: null,
 		createdAt: Number(row.created_at),
+		fromAdmin: Boolean(row.is_admin),
 	};
 }
 
@@ -167,6 +173,14 @@ export class ChatRoom extends DurableObject<AppEnv> {
 		sql.exec(
 			"CREATE INDEX IF NOT EXISTS idx_messages_member_time ON messages(member_id, created_at)",
 		);
+		const columns = sql
+			.exec("PRAGMA table_info(messages)")
+			.toArray() as unknown as Array<{ name: string }>;
+		if (!columns.some((column) => column.name === "is_admin")) {
+			sql.exec(
+				"ALTER TABLE messages ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0",
+			);
+		}
 		sql.exec(`
 			CREATE TABLE IF NOT EXISTS members (
 				member_id TEXT PRIMARY KEY,
@@ -457,6 +471,7 @@ export class ChatRoom extends DurableObject<AppEnv> {
 		channelIdOrName: string;
 		memberId: string;
 		name: string;
+		admin?: boolean;
 		clientId?: unknown;
 		body?: unknown;
 		attachment?: unknown;
@@ -467,7 +482,19 @@ export class ChatRoom extends DurableObject<AppEnv> {
 			throw new ChatError(409, "channel_archived", "Channel is archived");
 		}
 
-		const memberName = normalizeMemberName(input.name);
+		const admin = input.admin === true;
+		let memberName = normalizeMemberName(input.name);
+		if (admin) {
+			if (!isReservedMemberName(memberName)) {
+				memberName = adminDisplayNameFor(input.memberId);
+			}
+		} else if (isReservedMemberName(memberName)) {
+			throw new ChatError(
+				403,
+				"reserved_name",
+				"Names starting with admin- are reserved for administrators",
+			);
+		}
 		const body = typeof input.body === "string" ? input.body : "";
 		if (Array.from(body).length > MAX_BODY_CHARS) {
 			throw new ChatError(
@@ -541,8 +568,8 @@ export class ChatRoom extends DurableObject<AppEnv> {
 			this.sql.exec(
 				`INSERT INTO messages
 				   (id, channel_id, client_id, member_id, name, body,
-				    attachment_key, attachment_name, attachment_size, created_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				    attachment_key, attachment_name, attachment_size, created_at, is_admin)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				id,
 				channel.id,
 				clientId,
@@ -553,6 +580,7 @@ export class ChatRoom extends DurableObject<AppEnv> {
 				attachment?.name ?? null,
 				attachment?.size ?? null,
 				now,
+				admin ? 1 : 0,
 			);
 		} catch {
 			// A concurrent retry can win the UNIQUE(member_id, client_id) race
@@ -697,6 +725,7 @@ export class ChatRoom extends DurableObject<AppEnv> {
 						clientId: body.clientId,
 						body: body.body,
 						attachment: body.attachment,
+						admin: body.admin === true,
 						publicBinding: url.searchParams.get("pb") || "PUBLIC_BUCKET",
 					});
 					return jsonResponse(result, 201);
@@ -758,7 +787,19 @@ export class ChatRoom extends DurableObject<AppEnv> {
 			);
 		}
 		const memberId = url.searchParams.get("memberId") || "key";
-		const name = normalizeMemberName(url.searchParams.get("name"));
+		const admin = url.searchParams.get("adm") === "1";
+		let name = normalizeMemberName(url.searchParams.get("name"));
+		if (admin) {
+			if (!isReservedMemberName(name)) name = adminDisplayNameFor(memberId);
+		} else if (isReservedMemberName(name)) {
+			return jsonResponse(
+				{
+					error: "reserved_name",
+					message: "Names starting with admin- are reserved for administrators",
+				},
+				403,
+			);
+		}
 		const attachment: SocketAttachment = {
 			memberId,
 			name,
@@ -766,6 +807,7 @@ export class ChatRoom extends DurableObject<AppEnv> {
 			publicBinding: url.searchParams.get("pb") || "PUBLIC_BUCKET",
 			maxChannels: Number(url.searchParams.get("mc")) || 50,
 			readonly: url.searchParams.get("ro") === "1",
+			admin,
 		};
 		this.upsertMember(memberId, name, Date.now());
 
@@ -780,6 +822,7 @@ export class ChatRoom extends DurableObject<AppEnv> {
 				memberId,
 				name,
 				readonly: attachment.readonly,
+				admin: attachment.admin,
 			}),
 		);
 		return new Response(null, { status: 101, webSocket: client });
@@ -919,6 +962,7 @@ export class ChatRoom extends DurableObject<AppEnv> {
 						channelIdOrName: attachment.channel,
 						memberId: attachment.memberId,
 						name: attachment.name,
+						admin: attachment.admin,
 						clientId,
 						body: payload.body,
 						attachment: payload.attachment,
@@ -948,7 +992,20 @@ export class ChatRoom extends DurableObject<AppEnv> {
 					break;
 				}
 				case "name": {
+					if (attachment.admin) {
+						// Administrator names are server-generated and stay fixed
+						// for the lifetime of the session.
+						this.sendTo(ws, { type: "name", name: attachment.name });
+						break;
+					}
 					const name = normalizeMemberName(payload.name);
+					if (isReservedMemberName(name)) {
+						throw new ChatError(
+							403,
+							"reserved_name",
+							"Names starting with admin- are reserved for administrators",
+						);
+					}
 					const next: SocketAttachment = { ...attachment, name };
 					ws.serializeAttachment(next);
 					this.upsertMember(attachment.memberId, name, Date.now());

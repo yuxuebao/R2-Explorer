@@ -1,10 +1,13 @@
 import {
 	authenticatePublicSpace,
+	clearDashboardEntry,
 	ensurePublicAdminSession,
 	fetchPublicSession,
+	hasDashboardEntry,
 	headPublicFile,
 	isPublicNoteName,
 	logoutPublicSpace,
+	markDashboardEntry,
 	mergePagePrefixes,
 	publicApi,
 } from "src/publicUtils";
@@ -94,7 +97,26 @@ describe("public space authentication", () => {
 
 		await authenticatePublicSpace("secret");
 
-		expect(post).toHaveBeenCalledWith("/public/auth", { password: "secret" });
+		expect(post).toHaveBeenCalledWith(
+			"/public/auth",
+			{ password: "secret" },
+			{},
+		);
+	});
+
+	it("carries the dashboard token so an administrator gets an admin- session", async () => {
+		storeSessionToken(TOKEN);
+		const post = vi
+			.spyOn(publicApi, "post")
+			.mockResolvedValue({ data: { success: true, admin: true } });
+
+		await authenticatePublicSpace("secret");
+
+		expect(post).toHaveBeenCalledWith(
+			"/public/auth",
+			{ password: "secret" },
+			{ headers: { Authorization: `Basic ${TOKEN}` } },
+		);
 	});
 
 	it("clears the session with DELETE", async () => {
@@ -106,15 +128,68 @@ describe("public space authentication", () => {
 
 		expect(del).toHaveBeenCalledWith("/public/auth");
 	});
+});
 
-	it("asks for an administrator session and tolerates refusal", async () => {
+describe("dashboard entry marker", () => {
+	beforeEach(() => {
+		window.sessionStorage.clear();
+	});
+
+	it("remembers that the tab came from the dashboard", () => {
+		expect(hasDashboardEntry()).toBe(false);
+
+		markDashboardEntry();
+
+		expect(hasDashboardEntry()).toBe(true);
+	});
+
+	it("clears the marker on logout", () => {
+		markDashboardEntry();
+
+		clearDashboardEntry();
+
+		expect(hasDashboardEntry()).toBe(false);
+	});
+});
+
+describe("ensurePublicAdminSession", () => {
+	beforeEach(() => {
+		vi.restoreAllMocks();
+		window.sessionStorage.clear();
+	});
+
+	it("asks the admin endpoint after the password gate", async () => {
 		const post = vi
 			.spyOn(publicApi, "post")
-			.mockResolvedValueOnce({ data: { success: true } })
-			.mockRejectedValueOnce({ response: { status: 403 } });
+			.mockResolvedValue({ data: { success: true, admin: true } });
 
-		await expect(ensurePublicAdminSession()).resolves.toBe(true);
-		expect(post).toHaveBeenCalledWith("/api/public/session");
+		const upgraded = await ensurePublicAdminSession();
+
+		expect(post).toHaveBeenCalledWith("/api/public/session", {}, {});
+		expect(upgraded).toBe(true);
+	});
+
+	it("sends the stored dashboard token so the worker can verify the admin", async () => {
+		storeSessionToken(TOKEN);
+		const post = vi
+			.spyOn(publicApi, "post")
+			.mockResolvedValue({ data: { success: true, admin: true } });
+
+		await ensurePublicAdminSession();
+
+		expect(post).toHaveBeenCalledWith(
+			"/api/public/session",
+			{},
+			{
+				headers: { Authorization: `Basic ${TOKEN}` },
+			},
+		);
+	});
+
+	it("answers false when the visitor is not an administrator", async () => {
+		vi.spyOn(publicApi, "post").mockRejectedValue({
+			response: { status: 403 },
+		});
 
 		await expect(ensurePublicAdminSession()).resolves.toBe(false);
 	});

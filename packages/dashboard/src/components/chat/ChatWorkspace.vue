@@ -57,6 +57,8 @@
               dense
               outlined
               label="Display name"
+              :readonly="isChatAdmin"
+              :hint="isChatAdmin ? 'Administrator name is generated for this session' : ''"
               @keyup.enter="applyName"
               @blur="applyName"
             />
@@ -122,6 +124,7 @@
             >
               <div class="chat-meta">
                 <span class="chat-author">{{ message.name }}</span>
+                <q-badge v-if="message.fromAdmin" color="primary" label="admin" />
                 <span class="chat-time">{{ formatTime(message.createdAt) }}</span>
                 <q-btn
                   v-if="canDelete(message)"
@@ -287,7 +290,9 @@ export default defineComponent({
 			connected: false,
 			connectionStatus: "connecting",
 			memberId: null,
-			displayName: readStoredName() || randomGuestName(),
+			displayName: publicState.adminName
+				? publicState.adminName
+				: readStoredName() || randomGuestName(),
 			newChannelName: "",
 			channelError: "",
 			creatingChannel: false,
@@ -317,6 +322,13 @@ export default defineComponent({
 		},
 		isAdmin() {
 			return publicState.admin === true;
+		},
+		/**
+		 * A server-issued `admin-<short>` session, as opposed to an open
+		 * deployment where every visitor merely sees the moderation controls.
+		 */
+		isChatAdmin() {
+			return this.isAdmin && Boolean(publicState.adminName);
 		},
 		activeChannel() {
 			return (
@@ -477,6 +489,9 @@ export default defineComponent({
 			switch (payload?.type) {
 				case "welcome":
 					this.memberId = payload.memberId ?? null;
+					if (this.isChatAdmin && payload.name) {
+						this.displayName = String(payload.name);
+					}
 					if (this.activeChannelId) this.subscribeActive();
 					break;
 				case "subscribed": {
@@ -885,6 +900,7 @@ export default defineComponent({
 			return this.isAdmin || this.isOwn(message);
 		},
 		applyName() {
+			if (this.isChatAdmin) return;
 			const next = String(this.displayName || "")
 				.trim()
 				.slice(0, 32);

@@ -16,7 +16,7 @@ so single-bucket deployments are unaffected.
 Visitors use it at `/public`, a page with its own layout. Every request under
 `/pub` and `/pub/*` needs a credential, so the page first shows a password gate
 and, once the password is accepted, the worker sets an HttpOnly session cookie
-valid for seven days. The sidebar then offers **New** (New File, New Folder,
+valid for one day and scoped to the browser session (no `Max-Age`). The sidebar then offers **New** (New File, New Folder,
 Upload Files), **Files**, **Notes**, **Chat** (when a Durable Object binding is
 present, see [Chat](./chat.md)) and **Logout**. Files browses one folder at a
 time. Notes uses the same master-detail
@@ -160,12 +160,19 @@ outside that prefix: it is not counted against the space's size limit, and the
 A browser holds the credential in the `r2e_public_session` cookie; scripts may
 keep using the `X-Upload-Key` header with the same password. `/public/auth`
 answers `{ "password": "…" }` and sets `HttpOnly; Secure; SameSite=Lax; Path=/`
-with a seven-day lifetime. A deployment with `basicAuth` or Cloudflare Access
-configured treats a verified dashboard administrator as signed in without the
-space password. Because browser Basic Auth credentials only cover `/api/*`, the
-dashboard first calls `POST /api/public/session` when entering `/public`; the
-worker mints the same ordinary session cookie for a verified administrator so
-public requests carry it.
+with no `Max-Age` (session cookie) and a one-day token expiry. A deployment with
+`basicAuth` or Cloudflare Access configured still treats a verified dashboard
+administrator as signed in on `/pub` and `/chat` API calls, but the page no
+longer mints a session silently: an administrator enters the space password
+like everyone else. When the sign-in request carries the dashboard credentials,
+the worker issues an administrator session carrying an `admin` claim and a
+server-generated `admin-<short>` chat name; other visitors cannot use names
+starting with `admin-`. Native browser Basic Auth credentials are only sent to
+`/api/*`, so when a tab enters `/public` from the private dashboard it calls
+`POST /api/public/session` once after the password gate to upgrade a verified
+administrator to that `admin` session. A visitor who opens `/public` directly
+never sends that request, so no Basic Auth dialog is raised; the page never
+calls it on load and never skips the gate.
 
 `/pub/move` takes `{"source": "reports/q1.pdf", "destination": "archive/q1.pdf"}`.
 Both paths are relative to `share/` and obey the same rules as uploads.
@@ -304,8 +311,9 @@ space.
 - Ten wrong passwords per address per ten minutes, then `429` without touching
   the hash function.
 - Signing in sets the `r2e_public_session` cookie: an HMAC-signed token holding
-  a random member id and a seven-day expiry, `HttpOnly`, `SameSite=Lax`, and
-  `Secure` on HTTPS. `X-Upload-Key` with the same password still works for
+  a random member id, issued-at/expiry timestamps (one-day maximum), `HttpOnly`,
+  `SameSite=Lax`, and `Secure` on HTTPS. It has no `Max-Age`, so it is a
+  browser-session cookie. `X-Upload-Key` with the same password still works for
   scripts.
 - Every signed-in visitor can upload, move and delete files; there is no
   read-only member role.
@@ -321,7 +329,10 @@ space.
   `.r2-explorer/public-space.json` in the bucket (`wrangler r2 object delete`)
   and the shipped default returns.
 - A deployment that configures `basicAuth` or Cloudflare Access treats a
-  verified dashboard administrator as signed in without the space password.
+  verified dashboard administrator as signed in for API calls, and gives them
+  an `admin-<short>` chat identity after they pass the space password gate. The
+  public page itself never signs an administrator in silently, so closing and
+  reopening the browser always shows the password gate again.
 
 Sign in from the page, or use the header from a script:
 

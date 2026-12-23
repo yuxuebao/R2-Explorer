@@ -99,7 +99,7 @@
 <script>
 import CreateFile from "components/files/CreateFile.vue";
 import CreateFolder from "components/files/CreateFolder.vue";
-import { rememberPrivateSession } from "src/publicState";
+import { markDashboardEntry } from "src/publicUtils";
 import { useMainStore } from "stores/main-store";
 import { defineComponent } from "vue";
 
@@ -119,13 +119,12 @@ export default defineComponent({
 			if (this.selectedApp !== "files") this.changeApp("files");
 		},
 		gotoPublic: function () {
-			// The private side already proved this browser is an administrator.
-			// Carry that answer across: a native Basic Auth challenge leaves no
-			// token for the public page's own client, so /public/session would
-			// otherwise hide Home and Copy to… from the same admin.
-			if (this.mainStore.configLoaded) {
-				rememberPrivateSession(this.mainStore);
-			}
+			// Every entry into the public space passes its password gate; the
+			// page asks the server for this visitor's session afterwards. The
+			// marker lets it ask for the administrator upgrade only for a tab
+			// that actually came from the dashboard (and thus may hold native
+			// Basic Auth credentials), never for an anonymous visitor.
+			markDashboardEntry();
 			this.$router.push("/public");
 		},
 		gotoSettings: function () {

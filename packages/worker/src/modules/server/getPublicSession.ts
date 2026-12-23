@@ -19,18 +19,23 @@ import type { AppContext } from "../../types";
  */
 export async function getPublicSession(c: AppContext) {
 	const config = c.get("config");
-	const admin = isDashboardAdmin(c);
 	let authenticated = false;
+	let access: Awaited<ReturnType<typeof resolvePublicAccess>> = null;
 	const bucket = getPublicBucket(c.env, config);
 	if (bucket) {
 		const settings = await getPublicSettings(c);
-		authenticated = Boolean(await resolvePublicAccess(c, settings));
-	} else {
-		authenticated = admin;
+		access = await resolvePublicAccess(c, settings);
+		authenticated = Boolean(access);
 	}
+	// An administrator session cookie carries its own `adm` claim, so it is
+	// recognised here without re-sending dashboard credentials. Open instances
+	// (no Basic Auth/Access) keep the documented "everyone is admin" answer.
+	const admin = access?.admin === true || isDashboardAdmin(c);
+	if (!bucket) authenticated = admin;
 
 	const body: {
 		admin: boolean;
+		adminName?: string;
 		authenticated: boolean;
 		readonly: boolean;
 		buckets?: string[];
@@ -40,6 +45,7 @@ export async function getPublicSession(c: AppContext) {
 		authenticated,
 		readonly: config.readonly !== false,
 	};
+	if (admin && access?.adminName) body.adminName = access.adminName;
 
 	if (admin) {
 		const publicBinding = publicBucketBinding(config);
@@ -67,7 +73,7 @@ export async function getPublicSession(c: AppContext) {
 	return Response.json(body, {
 		headers: {
 			"Cache-Control": "no-store",
-			Vary: "Authorization",
+			Vary: "Authorization, Cookie",
 		},
 	});
 }

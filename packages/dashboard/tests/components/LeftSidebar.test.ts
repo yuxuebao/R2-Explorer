@@ -1,6 +1,7 @@
 import { flushPromises } from "@vue/test-utils";
 import LeftSidebar from "components/main/LeftSidebar.vue";
-import { clearPublicSessionHint, publicState } from "src/publicState";
+import { publicState } from "src/publicState";
+import { clearDashboardEntry, hasDashboardEntry } from "src/publicUtils";
 import { useMainStore } from "stores/main-store";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mountWithContext } from "../helpers";
@@ -8,7 +9,7 @@ import { mountWithContext } from "../helpers";
 describe("LeftSidebar", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		clearPublicSessionHint();
+		clearDashboardEntry();
 		vi.spyOn(globalThis, "fetch").mockResolvedValue({
 			ok: false,
 		} as Response);
@@ -79,7 +80,9 @@ describe("LeftSidebar", () => {
 		expect(wrapper.text()).toContain("Files");
 	});
 
-	it("carries the authenticated answer into the public space", async () => {
+	it("navigates to the public space without pre-seeding an admin session", async () => {
+		publicState.admin = false;
+		publicState.authenticated = false;
 		const wrapper = await mountWithContext(LeftSidebar, {
 			initialRoute: "/my-bucket/files",
 		});
@@ -107,9 +110,12 @@ describe("LeftSidebar", () => {
 		await flushPromises();
 
 		expect(push).toHaveBeenCalledWith("/public");
-		expect(publicState.admin).toBe(true);
-		expect(publicState.buckets).toEqual(["my-bucket"]);
-		expect(publicState.prefix).toBe("share/");
+		expect(hasDashboardEntry()).toBe(true);
+		// The public page asks the server after the password gate; leaving the
+		// private space must not make the sidebar look signed in already.
+		expect(publicState.admin).toBe(false);
+		expect(publicState.authenticated).toBe(false);
+		expect(publicState.buckets).toEqual([]);
 	});
 
 	it("shows Email nav when emailRouting is enabled", async () => {

@@ -2115,6 +2115,11 @@ describe("Public space", () => {
 			expect(cookie).toContain("r2e_public_session=");
 			expect(cookie).toContain("HttpOnly");
 			expect(cookie).toContain("SameSite=Lax");
+			// Session-scoped and capped at one day: no Max-Age/Expires header,
+			// so closing the browser drops the cookie instead of keeping a
+			// stale login for a week.
+			expect(cookie).not.toMatch(/Max-Age=/i);
+			expect(cookie).not.toMatch(/Expires=/i);
 			await response.text();
 
 			const sessionCookie = cookieFrom(await login(app));
@@ -2131,6 +2136,65 @@ describe("Public space", () => {
 			});
 			expect(uploaded.status).toBe(200);
 			await uploaded.text();
+		});
+
+		it("issues an admin- session when a dashboard administrator enters with the password", async () => {
+			const app = authApp();
+			const response = await call(
+				app,
+				"/public/auth",
+				"POST",
+				JSON.stringify({ password: DEFAULT_PUBLIC_PASSWORD }),
+				{ ...ADMIN, "Content-Type": "application/json" },
+			);
+			expect(response.status).toBe(200);
+			expect(await response.json()).toMatchObject({
+				admin: true,
+				adminUpgrade: false,
+			});
+			const cookie = cookieFrom(response);
+
+			const session = await call(app, "/public/session", "GET", undefined, {
+				Cookie: cookie,
+			});
+			expect(session.status).toBe(200);
+			const body = (await session.json()) as {
+				admin: boolean;
+				adminName?: string;
+				authenticated: boolean;
+			};
+			expect(body.admin).toBe(true);
+			expect(body.authenticated).toBe(true);
+			expect(body.adminName).toMatch(/^admin-[0-9a-f]{6}$/);
+
+			// The administrator flag lives in the signed cookie, so chat and
+			// /pub accept it without the dashboard Authorization header.
+			const listing = await unauthenticatedCall(app, "/pub", "GET", undefined, {
+				Cookie: cookie,
+			});
+			expect(listing.status).toBe(200);
+			await listing.text();
+		});
+
+		it("does not hand an anonymous visitor an administrator session", async () => {
+			const app = authApp();
+			const response = await login(app);
+			expect(await response.json()).toMatchObject({
+				admin: false,
+				adminUpgrade: true,
+			});
+			const cookie = cookieFrom(response);
+			const session = await call(app, "/public/session", "GET", undefined, {
+				Cookie: cookie,
+			});
+			const body = (await session.json()) as {
+				admin: boolean;
+				authenticated: boolean;
+				adminName?: string;
+			};
+			expect(body.admin).toBe(false);
+			expect(body.authenticated).toBe(true);
+			expect(body.adminName).toBeUndefined();
 		});
 
 		it("logs out by clearing the cookie", async () => {

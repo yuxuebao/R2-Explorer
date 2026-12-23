@@ -1,10 +1,6 @@
 import { flushPromises } from "@vue/test-utils";
 import PublicSidebar from "components/public/PublicSidebar.vue";
-import {
-	clearPublicSessionHint,
-	publicState,
-	setPublicSession,
-} from "src/publicState";
+import { publicState, setPublicSession } from "src/publicState";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mountWithContext } from "../helpers";
 
@@ -26,7 +22,6 @@ function resetPublicState() {
 describe("PublicSidebar", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		clearPublicSessionHint();
 		resetPublicState();
 	});
 
@@ -108,7 +103,6 @@ describe("PublicSidebar", () => {
 describe("PublicSidebar notes entry", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		clearPublicSessionHint();
 		resetPublicState();
 	});
 
@@ -129,7 +123,6 @@ describe("PublicSidebar notes entry", () => {
 describe("PublicSidebar password gate", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
-		clearPublicSessionHint();
 		resetPublicState();
 	});
 

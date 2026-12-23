@@ -14,6 +14,33 @@ export const publicApi = axios.create({ baseURL: window.location.origin });
 /** Where the upload key is remembered between visits. */
 const KEY_STORAGE = "r2-explorer-public-key";
 
+/** Where a tab remembers it entered the public space from the dashboard. */
+const DASHBOARD_ENTRY_KEY = "r2-explorer-from-dashboard";
+
+export function markDashboardEntry() {
+	try {
+		window.sessionStorage.setItem(DASHBOARD_ENTRY_KEY, "1");
+	} catch {
+		// Storage can be refused; the visitor simply stays a plain member.
+	}
+}
+
+export function hasDashboardEntry() {
+	try {
+		return window.sessionStorage.getItem(DASHBOARD_ENTRY_KEY) === "1";
+	} catch {
+		return false;
+	}
+}
+
+export function clearDashboardEntry() {
+	try {
+		window.sessionStorage.removeItem(DASHBOARD_ENTRY_KEY);
+	} catch {
+		// Nothing to clear when storage is unavailable.
+	}
+}
+
 export function storedPublicKey() {
 	try {
 		return window.localStorage.getItem(KEY_STORAGE) || "";
@@ -64,7 +91,15 @@ export async function fetchPublicConfig() {
 
 /** Sign in with the space password; the worker sets an HttpOnly cookie. */
 export async function authenticatePublicSpace(password) {
-	const response = await publicApi.post("/public/auth", { password });
+	// Carry the dashboard credentials when this browser is also an
+	// administrator, so the worker can mint an `admin-<short>` session. An
+	// anonymous visitor has no stored token and sends the plain password only.
+	const authorization = sessionAuthorization();
+	const response = await publicApi.post(
+		"/public/auth",
+		{ password },
+		authorization ? { headers: { Authorization: authorization } } : {},
+	);
 	return response.data;
 }
 
@@ -75,13 +110,22 @@ export async function logoutPublicSpace() {
 }
 
 /**
- * Ask the worker for a public session on behalf of the dashboard
- * administrator. Answers false when this visitor has no dashboard credentials
- * (or the deployment has no authentication configured).
+ * Upgrade an already-signed-in public session to an administrator session.
+ *
+ * Called only after the password gate has been passed, so an administrator
+ * still proves the space password on every visit; the upgrade exists because
+ * native Basic Auth credentials are only attached to `/api/*` requests, while
+ * the public page's own client cannot attach them on its own. The stored
+ * dashboard token (login page flow) is sent explicitly when present.
  */
 export async function ensurePublicAdminSession() {
 	try {
-		const response = await publicApi.post("/api/public/session");
+		const authorization = sessionAuthorization();
+		const response = await publicApi.post(
+			"/api/public/session",
+			{},
+			authorization ? { headers: { Authorization: authorization } } : {},
+		);
 		return response.data?.success === true;
 	} catch {
 		return false;

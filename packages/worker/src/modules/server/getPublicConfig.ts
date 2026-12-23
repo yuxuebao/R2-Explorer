@@ -39,31 +39,43 @@ export async function getPublicConfig(c: AppContext) {
 
 	const settings = await getPublicSettings(c);
 	const authenticated = Boolean(await resolvePublicAccess(c, settings));
+	// The answer differs for visitors, password holders and administrators;
+	// never let a browser or intermediary reuse one identity's copy for another.
+	const headers = {
+		"Cache-Control": "no-store",
+		Vary: "Authorization, Cookie",
+	};
 
 	if (!authenticated) {
 		// An unauthenticated visitor learns only that the space exists and
 		// needs a password; limits, usage and app switches stay behind the gate.
-		return Response.json({
-			enabled: true,
-			authenticated: false,
-			authRequired: true,
-		});
+		return Response.json(
+			{
+				enabled: true,
+				authenticated: false,
+				authRequired: true,
+			},
+			{ headers },
+		);
 	}
 
 	const binding = publicBucketBinding(config);
 	const used = cachedStorageUsage(binding, PUBLIC_PREFIX);
 	const capped = cachedStorageUsageCapped(binding, PUBLIC_PREFIX);
 
-	return Response.json({
-		enabled: true,
-		authenticated: true,
-		authRequired: true,
-		limitBytes: settings.maxBytes,
-		usedBytes: used ?? null,
-		usedBytesCapped: capped,
-		maxUploadBytes: MAX_PUBLIC_OBJECT_BYTES,
-		uploadBytesPerDay: settings.uploadBytesPerDay,
-		notesEnabled: config.apps?.notes?.enabled !== false,
-		chatEnabled: isChatEnabled(c),
-	});
+	return Response.json(
+		{
+			enabled: true,
+			authenticated: true,
+			authRequired: true,
+			limitBytes: settings.maxBytes,
+			usedBytes: used ?? null,
+			usedBytesCapped: capped,
+			maxUploadBytes: MAX_PUBLIC_OBJECT_BYTES,
+			uploadBytesPerDay: settings.uploadBytesPerDay,
+			notesEnabled: config.apps?.notes?.enabled !== false,
+			chatEnabled: isChatEnabled(c),
+		},
+		{ headers },
+	);
 }

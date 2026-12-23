@@ -1,4 +1,5 @@
 import {
+	isReservedMemberName,
 	normalizeMemberName,
 	requireChatAccess,
 	roomRequest,
@@ -14,7 +15,7 @@ import type { AppContext } from "../../types";
  * reaches the room.
  */
 export async function chatWebSocket(c: AppContext) {
-	const { chat, memberId } = await requireChatAccess(c);
+	const { chat, memberId, admin, adminName } = await requireChatAccess(c);
 
 	if (c.req.header("upgrade")?.toLowerCase() !== "websocket") {
 		return Response.json(
@@ -40,8 +41,23 @@ export async function chatWebSocket(c: AppContext) {
 		}
 	}
 
-	const name = normalizeMemberName(c.req.query("name"));
+	let name = normalizeMemberName(c.req.query("name"));
+	if (admin) {
+		name = adminName ?? "admin";
+	} else if (isReservedMemberName(name)) {
+		return Response.json(
+			{
+				message: "Names starting with admin- are reserved for administrators",
+			},
+			{ status: 403 },
+		);
+	}
 	const headers = new Headers(c.req.raw.headers);
-	const request = roomRequest(chat, "/ws", { headers }, { memberId, name });
+	const request = roomRequest(
+		chat,
+		"/ws",
+		{ headers },
+		{ memberId, name, adm: admin ? "1" : "0" },
+	);
 	return await chat.stub.fetch(request);
 }

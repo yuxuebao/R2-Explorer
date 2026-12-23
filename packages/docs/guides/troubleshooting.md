@@ -59,7 +59,7 @@ wrangler deploy
 
 **Cause:** Every read under `/pub` now needs the space password, not only writes. Bookmarks and links created before the upgrade carry no credential.
 
-**Fix:** Open `/public` and enter the space password once per browser (the cookie lasts seven days), or have scripts send the `X-Upload-Key` header / sign in with `POST /public/auth` and reuse the `r2e_public_session` cookie. Dashboard administrators skip the gate automatically.
+**Fix:** Open `/public` and enter the space password (the cookie is a browser-session cookie whose signed token expires after one day), or have scripts send the `X-Upload-Key` header / sign in with `POST /public/auth` and reuse the `r2e_public_session` cookie. Dashboard administrators also pass the gate and then receive an `admin-<short>` session.
 
 ## Chat is missing or `/chat/*` returns 503
 

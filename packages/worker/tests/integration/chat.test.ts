@@ -172,6 +172,126 @@ describe("Chat", () => {
 		});
 	});
 
+	describe("administrator identity", () => {
+		async function loginAsAdmin(app: ReturnType<typeof createTestApp>) {
+			const response = await request(
+				app,
+				"/public/auth",
+				"POST",
+				{ password: DEFAULT_PUBLIC_PASSWORD },
+				{ Authorization: ADMIN_AUTH },
+			);
+			expect(response.status).toBe(200);
+			const cookie = response.headers.get("set-cookie") ?? "";
+			return cookie.split(";")[0] ?? "";
+		}
+
+		it("gives a password-signed-in administrator an admin- name and marks their messages", async () => {
+			const app = adminApp();
+			const cookie = await loginAsAdmin(app);
+
+			const session = await request(app, "/public/session", "GET", undefined, {
+				Cookie: cookie,
+			});
+			expect(session.status).toBe(200);
+			const sessionBody = (await session.json()) as {
+				admin: boolean;
+				adminName: string;
+				authenticated: boolean;
+			};
+			expect(sessionBody.admin).toBe(true);
+			expect(sessionBody.authenticated).toBe(true);
+			expect(sessionBody.adminName).toMatch(/^admin-[0-9a-f]{6}$/);
+
+			const sent = await request(
+				app,
+				"/chat/channels/general/messages",
+				"POST",
+				{ clientId: "admin-1", body: "from the administrator", name: "Spoof" },
+				{ Cookie: cookie },
+			);
+			expect(sent.status).toBe(201);
+			const sentBody = (await sent.json()) as {
+				message: { name: string; fromAdmin: boolean };
+			};
+			expect(sentBody.message.name).toBe(sessionBody.adminName);
+			expect(sentBody.message.fromAdmin).toBe(true);
+
+			const history = await request(
+				app,
+				"/chat/channels/general/messages",
+				"GET",
+				undefined,
+				{ Cookie: cookie },
+			);
+			const historyBody = (await history.json()) as {
+				messages: Array<{ name: string; fromAdmin: boolean }>;
+			};
+			expect(historyBody.messages.at(-1)).toMatchObject({
+				name: sessionBody.adminName,
+				fromAdmin: true,
+			});
+		});
+
+		it("reserves the admin- prefix for verified administrators", async () => {
+			const app = chatApp();
+			const cookie = await login(app);
+
+			for (const name of ["admin-fake", "Admin-Fake", "ADMIN-", " admin-x "]) {
+				const response = await request(
+					app,
+					"/chat/channels/general/messages",
+					"POST",
+					{ clientId: `guest-${name}`, body: "spoof", name },
+					{ Cookie: cookie },
+				);
+				expect(response.status, name).toBe(403);
+				expect(await response.json()).toMatchObject({ error: "reserved_name" });
+			}
+
+			const wsResponse = await app.fetch(
+				createTestRequest("/chat/ws?name=admin-fake", "GET", undefined, {
+					Cookie: cookie,
+					Upgrade: "websocket",
+				}),
+				env as never,
+				{ waitUntil() {}, passThroughOnException() {} } as never,
+			);
+			expect(wsResponse.status).toBe(403);
+			await wsResponse.text();
+
+			const guest = await request(
+				app,
+				"/chat/channels/general/messages",
+				"POST",
+				{ clientId: "guest-ok", body: "hello", name: "Guest-1234" },
+				{ Cookie: cookie },
+			);
+			expect(guest.status).toBe(201);
+			const guestBody = (await guest.json()) as {
+				message: { fromAdmin: boolean };
+			};
+			expect(guestBody.message.fromAdmin).toBe(false);
+		});
+
+		it("marks messages posted with dashboard Basic Auth as administrator messages", async () => {
+			const app = adminApp();
+			const response = await request(
+				app,
+				"/chat/channels/general/messages",
+				"POST",
+				{ clientId: "basic-1", body: "via basic auth", name: "admin-fake" },
+				{ Authorization: ADMIN_AUTH },
+			);
+			expect(response.status).toBe(201);
+			const body = (await response.json()) as {
+				message: { name: string; fromAdmin: boolean };
+			};
+			expect(body.message.fromAdmin).toBe(true);
+			expect(body.message.name).toMatch(/^admin-[0-9a-f]{6}$/);
+		});
+	});
+
 	describe("channels", () => {
 		it("creates a channel and treats the name case-insensitively", async () => {
 			const app = chatApp();

@@ -299,13 +299,19 @@ Returns `{ success, copied, skipped, bytes, missing, failed, hasMore, cursor }`.
 
 ### `POST /api/public/session`
 
-Mint a public-space session cookie for a verified dashboard administrator, so
-the dashboard can open `/public` without typing the space password again.
-Response: `{ success: true, authenticated: true }` plus a `Set-Cookie` header
-for `r2e_public_session` (`Path=/; HttpOnly; SameSite=Lax; Secure` on HTTPS,
-seven-day lifetime). Refuses with `403` on deployments that have no dashboard
-authentication configured (and `401` when Basic Auth is configured and the
-request carries no valid credentials).
+Mint a public-space session cookie for a verified dashboard administrator. The
+dashboard calls this only after the visitor has passed the password gate, to
+upgrade a verified administrator when the page's own sign-in request could not
+carry dashboard credentials (browser Basic Auth only covers `/api/*`); it is
+never called on page load.
+Response: `{ success: true, authenticated: true, admin: true }` plus a
+`Set-Cookie` header for `r2e_public_session` (`Path=/; HttpOnly; SameSite=Lax;
+Secure` on HTTPS, no `Max-Age`; one-day token expiry). Refuses with `403` on
+deployments that have no dashboard authentication configured (and `401` when
+Basic Auth is configured and the request carries no valid credentials). The
+dashboard calls it only after the visitor passed the password gate and only
+when the tab entered `/public` from the private dashboard, so anonymous
+visitors never trigger a Basic Auth challenge.
 
 ### `GET /api/public/chat/channels`
 
@@ -346,7 +352,7 @@ Errors are JSON `{ "error": "<code>", "message": "…" }` with codes such as
 `503`.
 
 A **channel** is `{ id, name, createdBy, createdAt, archivedAt, messageCount }`;
-a **message** is `{ id, seq, channel, memberId, name, body, attachment, createdAt }`
+a **message** is `{ id, seq, channel, memberId, name, body, attachment, createdAt, fromAdmin }`
 where `attachment` is `null` or `{ key, name, size }`. Timestamps are
 milliseconds since the epoch.
 
@@ -357,7 +363,7 @@ milliseconds since the epoch.
 | `GET` | `/chat/channels/:id/messages` | query `before`, `after` (message id), `limit` (default 50, max 100) | `{ channel, messages: [message], hasMore }`; `:id` accepts the channel id or name |
 | `POST` | `/chat/channels/:id/messages` | `{ clientId, body, name?, attachment?: { key, name } }` | `201` `{ message }`; a retry with the same `clientId` returns `{ message, duplicate: true }` |
 | `DELETE` | `/chat/messages/:id` | — | `{ success: true }` (author or administrator); deletes the attachment too |
-| `GET` | `/chat/ws` | WebSocket upgrade, `?name=` display name | `101` upgrade; `426` without `Upgrade: websocket`; `403` when `Origin` does not match the Worker host |
+| `GET` | `/chat/ws` | WebSocket upgrade, `?name=` display name | `101` upgrade; `426` without `Upgrade: websocket`; `403` when `Origin` does not match the Worker host or a non-administrator uses an `admin-` name |
 
 Attachments are uploaded through the ordinary public-space route
 (`PUT /pub/chat/<channelId>/<uuid>-<filename>`) before the message references
@@ -393,9 +399,14 @@ administrator as signed in. The shipped default password is documented in the
 ### `POST /public/auth` and `DELETE /public/auth`
 
 Sign in with `{ "password": "…" }`. Success returns
-`{ "success": true, "authenticated": true }` and sets
-`Set-Cookie: r2e_public_session=…; Path=/; HttpOnly; SameSite=Lax; Secure; Max-Age=604800`
-(`Secure` on HTTPS; seven-day lifetime). Errors are **plain-text** bodies:
+`{ "success": true, "authenticated": true, "admin": false, "adminUpgrade": false }`
+(or `admin: true` when the request also carries verified dashboard
+credentials, in which case the session gets an `admin-<short>` chat name;
+`adminUpgrade` is `true` for a non-admin sign-in on a Basic Auth deployment,
+where the page may follow up with `POST /api/public/session` to upgrade) and sets
+`Set-Cookie: r2e_public_session=…; Path=/; HttpOnly; SameSite=Lax; Secure`
+(`Secure` on HTTPS; no `Max-Age` — a browser-session cookie with a one-day
+signed token expiry). Errors are **plain-text** bodies:
 `400` missing password or non-JSON body, `401` wrong password, `429` too many
 failures (`Retry-After` header; 10 wrong attempts per IP per 10 minutes).
 `DELETE /public/auth` answers `{ "success": true }` and expires the cookie; an
@@ -403,9 +414,10 @@ already-issued token stays valid until its expiry or a password change.
 
 ### `GET /public/session`
 
-Always answers `200` with `Cache-Control: no-store` and `Vary: Authorization`.
-Body: `{ admin, authenticated, readonly }`. When `admin` is `true` it adds
-`buckets` (private bucket bindings, public bucket excluded) and
+Always answers `200` with `Cache-Control: no-store` and
+`Vary: Authorization, Cookie`. Body: `{ admin, authenticated, readonly }`. When
+`admin` is `true` it adds `adminName` (the generated `admin-<short>` chat
+name), `buckets` (private bucket bindings, public bucket excluded) and
 `publicSpace: { enabled, binding, prefix }`.
 
 ### `GET /public/config`

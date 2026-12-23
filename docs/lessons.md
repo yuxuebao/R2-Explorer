@@ -119,3 +119,8 @@
 - **现象**: 为一次性运维任务在临时分支新增 `r2-lifecycle.yml`，`gh workflow run r2-lifecycle.yml --ref <分支>` 返回 404 `not found on the default branch`。
 - **根因**: GitHub 的 `workflow_dispatch` 要求工作流文件存在于默认分支（本仓库为 `main`），只放在功能分支上无法被发现；`--ref` 只决定运行时检出哪份代码。
 - **解决方案**: 不改 `main`，在临时分支给默认分支已有的 `deploy.yml` 增加可选 `task` 输入与条件 job（`if: inputs.task == 'lifecycle'`，原 `deploy` job 相应跳过），用 `gh workflow run deploy.yml --ref <分支> -f task=lifecycle` 执行；完成后删除临时分支。
+
+### [2026-12-23] 公共空间出现“匿名免密进入”，实为旧 7 天会话 Cookie 残留
+- **现象**: Edge 打开 `/public?view=chat` 直接进入且显示 `Guest-7071`，未弹密码门；全新无痕浏览器正常弹门，服务端 `/pub`、`/chat/*` 匿名均 401。
+- **根因**: 管理员从私有页进入 `/public` 时页面自动调用 `POST /api/public/session`，签发的是 7 天 `Max-Age` 的普通访客会话 Cookie；之后即使退出/关闭浏览器，旧 Cookie 仍让页面跳过门禁。
+- **解决方案**: 公开页加载时不再自动调用 `ensurePublicAdminSession()`；Cookie 去掉 `Max-Age` 改为会话级、令牌 TTL 缩短为 1 天并加 `iat` 校验，旧令牌因缺 `iat` 或超期自动失效；管理员改为每次在密码门登录并携带 dashboard 凭据换取 `admin-<short>` 会话（仅当标签页从私有 dashboard 进入 `/public` 时，过门后调用一次 `POST /api/public/session` 升级，匿名直访不发请求以免触发 Basic Auth 弹窗）；同时移除私有页跳转公共页时预置 `admin/authenticated` 的 `privateHint`。
