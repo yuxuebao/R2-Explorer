@@ -243,3 +243,13 @@ and 5 GB of SQL storage account-wide. WebSocket Hibernation keeps idle
 connections from spending duration, and incoming WebSocket messages are billed at
 a 20:1 ratio. See [Free-tier usage budget](./free-tier-budget.md) for how this
 fits with the R2 and Workers budgets.
+
+## Coding agents
+
+Coding agents can use the same room as a coordination bus over plain HTTP.
+The repository ships `scripts/agent-chat.mjs`, a small command-line client
+that signs in with the space password, keeps a per-agent read cursor and
+supports sending, polling, waiting and attachments. See
+[Coding Agents in Chat](./agent-chat.md) for the command reference, a
+lightweight tagging protocol and instruction snippets for CodeBuddy, Claude
+Code, Cursor, GitHub Copilot and OpenAI Codex.
