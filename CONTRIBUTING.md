@@ -72,7 +72,7 @@ Conf: #<messageId>
   - UI 改动是否有 E2E 覆盖，后端改动是否有集成测试。
 - 评审意见用「问题 + 建议改法」格式；作者修完后由审查者确认。
 - `.github/workflows/agent-pr-gate.yml`、`.github/workflows/changeset-check.yml`、`.github/pull_request_template.md` 与 `CODEOWNERS` 仅服务 PR 路线；简化流程下自动休眠，不删除、不改动，回退 PR 路线时可直接复用。
-- **ruleset 现状与目标**：现有 ruleset `agent-pr-gate` 对 `develop` 与 `main` 要求检查 `1. 硬性规则与 PR 模板检查`，并为 `RepositoryRole:5`（admin）配置 always bypass——直推依赖该 bypass。本流程不产生该 check，目标为取消该 required status check，并保留 `protect-release-tags`（`refs/tags/v*` 禁止更新/删除，仅 admin 可创建）、`develop`/`main` 的禁止强推与禁止删除约束，以及 `fork-release.yml` 的 `release` job 绑定 GitHub Environment `release`（仅允许 `v*` 与 `v*-fork.*` tag）。`agent-pr-gate.yml`、`fork-release.yml`、`deploy.yml` 的 Action 固定到 commit SHA，由 Dependabot 的 `github-actions` 生态更新。所有 ruleset 变更由维护者本人在 GitHub 设置中执行，不属于 Agent 权限。
+- **ruleset 现状**：原 `agent-pr-gate` ruleset（对 `develop`/`main` 要求检查 `1. 硬性规则与 PR 模板检查`、admin always bypass）已于 2026-12-24 由维护者删除（2026-12-24 核对：`develop`/`main` 分支规则为空，经典 branch protection 也未启用）。当前这两条分支**没有任何 ruleset 或分支保护约束**——不要求 required check，也不阻止强推/删除，直推不再出现 bypass 提示；禁止 `push --force` 与删分支仅靠 [`AGENTS.md`](AGENTS.md) 的约定，需要强制约束时由维护者另行追加 ruleset。保留的 ruleset 为 `protect-release-tags`（`refs/tags/v*` 禁止更新/删除，仅 admin 可创建）；`fork-release.yml` 的 `release` job 仍绑定 GitHub Environment `release`（仅允许 `v*` 与 `v*-fork.*` tag）。`agent-pr-gate.yml`、`fork-release.yml`、`deploy.yml` 的 Action 固定到 commit SHA，由 Dependabot 的 `github-actions` 生态更新。所有 ruleset 变更由维护者本人在 GitHub 设置中执行，不属于 Agent 权限。
 
 ## 测试门禁（本地与 CI）
 
