@@ -37,7 +37,7 @@ pnpm verify         # 再加 E2E，交付前必跑
 
 ### 3. 集成到 develop
 
-再次跑 `pnpm verify`，生成 changeset（纯文档/内部改动用 `pnpm changeset --empty`）并通过 `pnpm check:changeset`，然后直接 `git push origin develop`（本地用户直接指派的任务在授权范围内不再逐次确认；多 Agent 共用工作区按聊天室写锁串行）。push 后 CI 运行 `Build`（lint、build、单测、打包、E2E）；`.github/workflows/changeset-check.yml` 仅 PR 触发，本流程改由本地 `pnpm check:changeset` 校验。
+再次跑 `pnpm verify`，生成 changeset（纯文档/内部改动用 `pnpm changeset --empty`）并通过 `pnpm check:changeset`，然后直接 `git push origin develop`（本地用户直接指派的任务在授权范围内不再逐次确认；多 Agent 共用工作区按聊天室写锁串行）。push 后 CI 运行 `Build`（lint、build、单测、打包、E2E）；changeset 由本地 `pnpm check:changeset` 校验（PR 专用的 `changeset-check.yml` 已删除，见 ADR 0009）。
 
 ### 4. 预发布部署与冒烟
 

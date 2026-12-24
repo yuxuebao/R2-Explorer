@@ -1,6 +1,6 @@
 # R2-Explorer 开发协作规范
 
-本文件是团队协作的唯一入口。当前日常口径为 **单人 + 多 Agent、仅 `main` + `develop`、无 GitHub Issue / Pull Request / feature 分支**，与 [`AGENTS.md`](AGENTS.md) 的简化版协作约定一致；版本发布与回滚见 [`DELIVERY.md`](DELIVERY.md)。如需切回 PR 路线，由维护者宣布后恢复对应条款。
+本文件是团队协作的唯一入口。当前日常口径为 **单人 + 多 Agent、仅 `main` + `develop`、无 GitHub Issue / Pull Request / feature 分支**，与 [`AGENTS.md`](AGENTS.md) 的简化版协作约定一致；版本发布与回滚见 [`DELIVERY.md`](DELIVERY.md)。PR 门禁资产已删除（见 [`docs/adr/0009`](docs/adr/0009-remove-agent-pr-gate-assets.md)）；如需恢复 PR 路线，由维护者宣布后按该 ADR 重建。
 
 ## 角色与职责
 
@@ -10,7 +10,7 @@
 | 写者 Agent | 在任务授权范围内编码、补测试、本地验证、生成 changeset、提交并推送 `develop`、观察 CI、更新 `PROJECT_INFO` |
 | 审查 Agent（按需） | 按维护者/写者请求对指定提交做语义审查，结论经聊天室 `[RESULT]` 回传 |
 
-代码归属参考 [`.github/CODEOWNERS`](.github/CODEOWNERS)：无 PR 流程下仅作沟通与分工指引，不构成强制评审。踩坑经验库见 [`docs/lessons.md`](docs/lessons.md)，架构决策见 [`docs/adr/`](docs/adr/)；改动涉及未被收录的坑或重要选型时，提交前同步更新这两处。聊天室协作协议、写锁与确认门见本地 `cooperation/AGENTS.md`。
+踩坑经验库见 [`docs/lessons.md`](docs/lessons.md)，架构决策见 [`docs/adr/`](docs/adr/)；改动涉及未被收录的坑或重要选型时，提交前同步更新这两处。聊天室协作协议、写锁与确认门见本地 `cooperation/AGENTS.md`。
 
 ## 分支模型
 
@@ -52,7 +52,7 @@ Conf: #<messageId>
 
 - 用户可感知的行为、配置、文档站内容：`pnpm changeset`，写清楚「改了什么 / 对使用者的影响」。
 - 纯内部改动（重构、CI、测试、工具）及纯文档修订：`pnpm changeset --empty`。
-- **每次推送至少包含一个 changeset 文件**，推送前执行 `pnpm check:changeset`（对照 `origin/develop`，没有该 ref 时用 `origin/main`）。`.github/workflows/changeset-check.yml` 仅 `pull_request` 触发，在本流程中休眠，不作为 CI 门禁。
+- **每次推送至少包含一个 changeset 文件**，推送前执行 `pnpm check:changeset`（对照 `origin/develop`，没有该 ref 时用 `origin/main`）。原 PR 专用的 `.github/workflows/changeset-check.yml` 已删除（见 ADR 0009），本流程以本地 `pnpm check:changeset` 为唯一校验。
 - 不要手改 `CHANGELOG.md`。本仓库 `baseBranch` 为 `develop`（唯一集成线，`main` 只是发布快照），`r2-explorer-dashboard` 等包在 `.changeset/config.json` 中忽略版本，只有 `r2-explorer` 发包。
 
 ## 代码评审（无 PR 流程）
@@ -71,8 +71,8 @@ Conf: #<messageId>
   - 会话/缓存头（`/public/session` 需 `no-store` 与 `Vary: Authorization`）；
   - UI 改动是否有 E2E 覆盖，后端改动是否有集成测试。
 - 评审意见用「问题 + 建议改法」格式；作者修完后由审查者确认。
-- `.github/workflows/agent-pr-gate.yml`、`.github/workflows/changeset-check.yml`、`.github/pull_request_template.md` 与 `CODEOWNERS` 仅服务 PR 路线；简化流程下自动休眠，不删除、不改动，回退 PR 路线时可直接复用。
-- **ruleset 现状**：原 `agent-pr-gate` ruleset（对 `develop`/`main` 要求检查 `1. 硬性规则与 PR 模板检查`、admin always bypass）已于 2026-12-24 由维护者删除（2026-12-24 核对：`develop`/`main` 分支规则为空，经典 branch protection 也未启用）。当前这两条分支**没有任何 ruleset 或分支保护约束**——不要求 required check，也不阻止强推/删除，直推不再出现 bypass 提示；禁止 `push --force` 与删分支仅靠 [`AGENTS.md`](AGENTS.md) 的约定，需要强制约束时由维护者另行追加 ruleset。保留的 ruleset 为 `protect-release-tags`（`refs/tags/v*` 禁止更新/删除，仅 admin 可创建）；`fork-release.yml` 的 `release` job 仍绑定 GitHub Environment `release`（仅允许 `v*` 与 `v*-fork.*` tag）。`agent-pr-gate.yml`、`fork-release.yml`、`deploy.yml` 的 Action 固定到 commit SHA，由 Dependabot 的 `github-actions` 生态更新。所有 ruleset 变更由维护者本人在 GitHub 设置中执行，不属于 Agent 权限。
+- PR 门禁资产（`.github/workflows/agent-pr-gate.yml`、`.github/workflows/changeset-check.yml`、`.github/pull_request_template.md`、`.github/CODEOWNERS`、`docs/skills/pr-review/`、ADR 0005–0007）已于 2026-12-24 删除，见 [`docs/adr/0009`](docs/adr/0009-remove-agent-pr-gate-assets.md)。
+- **ruleset 现状**：原 `agent-pr-gate` ruleset（对 `develop`/`main` 要求检查 `1. 硬性规则与 PR 模板检查`、admin always bypass）已于 2026-12-24 由维护者删除（2026-12-24 核对：`develop`/`main` 分支规则为空，经典 branch protection 也未启用）。当前这两条分支**没有任何 ruleset 或分支保护约束**——不要求 required check，也不阻止强推/删除，直推不再出现 bypass 提示；禁止 `push --force` 与删分支仅靠 [`AGENTS.md`](AGENTS.md) 的约定，需要强制约束时由维护者另行追加 ruleset。保留的 ruleset 为 `protect-release-tags`（`refs/tags/v*` 禁止更新/删除，仅 admin 可创建）；`fork-release.yml` 的 `release` job 仍绑定 GitHub Environment `release`（仅允许 `v*` 与 `v*-fork.*` tag）。`fork-release.yml`、`deploy.yml` 的 Action 固定到 commit SHA，由 Dependabot 的 `github-actions` 生态更新。所有 ruleset 变更由维护者本人在 GitHub 设置中执行，不属于 Agent 权限。
 
 ## 测试门禁（本地与 CI）
 

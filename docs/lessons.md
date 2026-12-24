@@ -1,6 +1,6 @@
 # 项目踩坑与经验库 (Lessons Learned)
 
-> 本文件由维护者与各 Coding Agent 共同维护。新增条目按【现象 → 根因 → 解决方案】精简记录，每条不超过 5 行；提交代码或 PR 前若遇到下列未收录的坑，请直接追加。
+> 本文件由维护者与各 Coding Agent 共同维护。新增条目按【现象 → 根因 → 解决方案】精简记录，每条不超过 5 行；提交代码前若遇到下列未收录的坑，请直接追加。
 
 ## 环境与本机工具链
 
@@ -25,12 +25,12 @@
 - **解决方案**: 删未跟踪文件统一用 `git clean -f -- <显式路径>`，不用 `rm -rf`。
 
 ### [2026-12-09] 工作流路径忽略与根 `docs/`
-- **现象**: 仅修改 `docs/**`、`README.md` 的 PR 不会触发 build/changeset 工作流。
-- **根因**: `.github/workflows/build.yml` 与 `changeset-check.yml` 的 `paths-ignore` 已包含 `docs/**`。
+- **现象**: 仅修改 `docs/**`、`README.md` 的推送不会触发 `Build` 工作流。
+- **根因**: `.github/workflows/build.yml` 的 `paths-ignore` 已包含 `docs/**`。
 - **解决方案**: 把经验库与 ADR 放在根 `docs/` 下即可免于触发重构建；改动 CI/代码时仍须附空 changeset。
 
 ### [2026-12-15] GitHub Actions 默认 bash 开启 pipefail
-- **现象**: `git diff ... | head -c 35000` 在 diff 超过 35 KB 时步骤退出 141，后续 AI Review 不执行。
+- **现象**: `git diff ... | head -c 35000` 在 diff 超过 35 KB 时步骤退出 141，后续步骤不执行。
 - **根因**: Actions 默认 `bash -e -o pipefail`，`head` 提前关闭管道使 `git diff` 收到 SIGPIPE。
 - **解决方案**: 先把完整输出重定向到文件，再对文件执行 `head -c` 截断，避免管道 SIGPIPE。
 
@@ -79,31 +79,6 @@
 - **解决方案**: 变更集只声明 `r2-explorer`；本机旧 git 下需人工核对声明的包名与 `.changeset/config.json` 的 ignore 列表无交集。
 
 ## CI 与协作流程
-
-### [2026-12-15] PR 门禁的 AI Review 层因缺少 `LLM_API_KEY` 永远被跳过
-- **现象**: `agent-pr-review.yml` 的 `ai-code-review` job 每次只输出 warning 就结束，PR 下没有任何 AI 评论。
-- **根因**: 工作流依赖 `secrets.LLM_API_KEY`，而仓库 Secrets 只有 Cloudflare 部署用的三项，该分支成为死代码，且把 diff 发第三方与确定性门禁原则冲突。
-- **解决方案**: 删除 LLM job，改用 `agent-pr-gate.yml` 确定性门禁 + 本地 Coding Agent 按 `docs/skills/pr-review/SKILL.md` 语义审查（见 ADR 0005）。
-
-### [2026-12-15] 机器人 PR 无法填中文交接单导致门禁红灯
-- **现象**: dependabot/renovate 的 PR 分支名不合约定、正文是英文自动文案，门禁要求人工补交接单才能变绿。
-- **根因**: 门禁按人工 PR 同一标准检查，而机器人无法满足命名与模板章节要求。
-- **解决方案**: 门禁识别 `author.type=Bot` 或 `dependabot/*`、`renovate/*` 分支后跳过命名与交接单检查，其余检查照常（见 `agent-pr-gate.yml` 与 ADR 0005）。
-
-### [2026-12-16] git diff 默认转义中文路径导致路径联动被绕过
-- **现象**: `git diff --name-only` 输出 `"packages/worker/\346\265\213\350\257\225.ts"`，前导引号使 `startsWith('packages/worker/')` 为 false，worker/dashboard 路径校验与文件名校验全部失效。
-- **根因**: git 默认 `core.quotepath=true` 会把非 ASCII 字节转义并加引号。
-- **解决方案**: 门禁中所有 `git diff` 统一加 `-c core.quotepath=false`，并保留非 ASCII 文件名红灯校验。
-
-### [2026-12-16] edited 事件重打 needs:review 标签
-- **现象**: 语义审查后移除 `needs:review`，仅修改 PR 标题或错别字再次触发 `edited`，标签被重新打回。
-- **根因**: `handoff-report` 对所有通过的运行无条件 `addLabels`，未比较交接评论里的正文摘要。
-- **解决方案**: 读取已有评论中的 `bodyDigest` 与 `✅ 通过`，仅当 `action === 'edited'` 且摘要一致时跳过打标。
-
-### [2026-12-16] PR 模板与门禁语言规范漂移
-- **现象**: 仓库模板为中文标题、门禁接受中英文别名，而协作规范要求 PR 标题与正文标题行为英文 ASCII；同时 SKILL 命令把审查报告写到仓库根目录 `review.md`。
-- **根因**: 落地时沿用了旧中文模板，未同步英文强制校验与英文标题四段式。
-- **解决方案**: 模板改为 `Summary / Verification & Testing / Lessons Learned / Risks & Handoff`，门禁只认英文别名并校验标题/标题行/文件路径 ASCII；审查报告写入 `/tmp/review_<PR>.md`。
 
 ### [2026-12-21] 公共空间改为口令门禁后，原生 Basic 凭据管理员仍看到密码门
 - **现象**: `auth-navigation` E2E 中浏览器已缓存 Basic 凭据、dashboard 无 session token，从私有页进入 `/public` 仍弹出 Public space password。
