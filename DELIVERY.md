@@ -1,12 +1,12 @@
 # R2-Explorer 交付流程
 
-协作规范见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。本文描述从需求到上线的完整链路，适用于本 fork 的 `develop` 集成节奏。
+协作规范见 [`CONTRIBUTING.md`](CONTRIBUTING.md)（当前口径：单人 + 多 Agent、仅 `main` + `develop`、无 GitHub Issue / PR / feature 分支）。本文描述从需求到上线的完整链路，适用于本 fork 的 `develop` 集成节奏。
 
 ## 分支与产物对应
 
 | 阶段 | 分支/动作 | 产物 |
 | --- | --- | --- |
-| 开发 | `develop` 及功能分支 | 提交、变更集、测试 |
+| 开发 | `develop`（直接在 `develop` 工作，不开功能分支） | 提交、变更集、测试 |
 | 预发布 | `workflow_dispatch` 触发 Deploy（`ref=develop`） | 独立 Worker 部署，供冒烟验证 |
 | 发布候选 | `main`（仅在维护者要求发版时从 `develop` 快进） | 可打标签的提交 |
 | 正式发布 | 打 `v<version>` 或 `v<upstream-version>-fork.<n>` 标签 | `fork-release.yml` 产 tarball artifact + GitHub Release，**不进 npm** |
@@ -22,11 +22,11 @@
 
 ### 1. 需求入账
 
-每个需求或缺陷先建 Issue（使用 `.github/ISSUE_TEMPLATE/` 模板），写清复现步骤、期望行为、影响空间（私有/公共/跨桶）。大改动先拆成可独立验证的子任务。
+每个需求或缺陷先写入公共空间 `PROJECT_INFO`（`notes/R2-Explorer.md`）的待办，写明复现步骤、期望行为、影响空间（私有/公共/跨桶），并分配任务号 `T-<MMDD>-<n>`；不建 GitHub Issue。大改动先拆成可独立验证的子任务。多 Agent 共用工作区时，开工前在聊天室发 `[CLAIM]` 申请写锁（任务号 + 范围 + 预计时长）。
 
 ### 2. 开发与本地验证
 
-按 `CONTRIBUTING.md` 从 `develop` 开分支。完成前执行：
+直接在 `develop` 上工作（多 Agent 先 `[CLAIM]`），不开分支。完成前执行：
 
 ```bash
 pnpm verify:quick   # lint + unit + build
@@ -37,9 +37,11 @@ pnpm verify         # 再加 E2E，交付前必跑
 
 ### 3. 集成到 develop
 
-将功能分支并入 `develop` 后再次跑 `pnpm verify`。**单人本地开发时全绿后直接 `git push origin develop`，不再逐次确认**；多个 Agent 共享同一工作区时另按协作目录 `AGENTS.md` 的确认门执行。CI 会重复跑 `build.yml` 与 `changeset-check.yml`。
+再次跑 `pnpm verify`，生成 changeset（纯文档/内部改动用 `pnpm changeset --empty`）并通过 `pnpm check:changeset`，然后直接 `git push origin develop`（本地用户直接指派的任务在授权范围内不再逐次确认；多 Agent 共用工作区按聊天室写锁串行）。push 后 CI 运行 `Build`（lint、build、单测、打包、E2E）；`.github/workflows/changeset-check.yml` 仅 PR 触发，本流程改由本地 `pnpm check:changeset` 校验。
 
 ### 4. 预发布部署与冒烟
+
+部署与回滚须经本地用户确认（或聊天室确认门 `admin-*` 确认）；如本地用户已书面预授权可直接回滚并在完成后报告，预授权记入 `PROJECT_INFO`。
 
 在 GitHub Actions 页面手动运行 **Deploy**，或用 CLI：
 
@@ -90,7 +92,7 @@ git fetch origin
 git push origin develop        # 唯一常规推送目标
 ```
 
-仅当维护者明确要求「发版 / 出快照」时，才把 `main` 快进到 `develop` 当前提交：
+仅当维护者明确要求「发版 / 出快照」并经确认后，才把 `main` 快进到 `develop` 当前提交（`main` 快进与在 `main` 上打 tag 均须确认）：
 
 ```bash
 git switch main && git merge --ff-only develop && git push origin main
@@ -133,7 +135,7 @@ fork 内手工 `npm publish`。
 Changeset 在本 fork 的用途是**记录**用户可见改动、驱动 CHANGELOG，而不是驱动 npm 发版：`.changeset/config.json`
 的 changelog 指向本仓库，版本号由 `v<upstream-version>-fork.<n>` 标签表达，`packages/worker/package.json`
 的 `version` 保持上游基线（见 [`FORK.md`](FORK.md)）。fork 专属改动（`FORK.md`、`fork-release.yml`、
-`release:artifact` 脚本、包元数据改向本仓库）不写 changeset。
+`release:artifact` 脚本、包元数据改向本仓库）同样以 `pnpm changeset --empty` 记录，确保每次推送至少有一个 changeset、`pnpm check:changeset` 始终可执行。
 
 ## 回滚
 
@@ -143,19 +145,19 @@ Changeset 在本 fork 的用途是**记录**用户可见改动、驱动 CHANGELO
 gh workflow run deploy.yml -f ref=<good-commit-sha>
 ```
 
-回退后立即重跑第 4 步冒烟。配置错误（如 `R2EXPLORER_CONFIG`）需恢复上一版 Secret 再部署。
+回退前须经本地用户确认（已预授权除外）；回退后立即重跑第 4 步冒烟。配置错误（如 `R2EXPLORER_CONFIG`）需恢复上一版 Secret 再部署。
 
 **npm 包**：本 fork 不发布 npm 包，不存在 unpublish 需求。已打出去的 `-fork.<n>` 标签与其 Release 不可变，
-用新的 `-fork.<n+1>` 修复，并在 Issue 中记录受影响版本。
+用新的 `-fork.<n+1>` 修复，并在 `PROJECT_INFO` 中记录受影响版本。
 
-**develop 上的错误提交**：用 `git revert <sha>` 生成新提交并跑完整门禁，不要强推覆盖历史。确需把分支整体
-退回旧提交时用 `git push --force-with-lease origin <sha>:<branch>`，不用裸 `--force`。
+**develop 上的错误提交**：用 `git revert <sha>` 生成新提交并重新跑门禁；禁止 `push --force` 或改写已推送历史。
 
 ## 交付清单（每次发布前逐项确认）
 
-- [ ] Issue/需求已记录，验收标准明确
-- [ ] `pnpm verify` 全绿，CI build + changeset check 全绿
-- [ ] changeset 已生成且版本级别正确
+- [ ] 需求/任务已记录在 `PROJECT_INFO`（任务号 `T-<MMDD>-<n>`），验收标准明确
+- [ ] `pnpm verify` 全绿，`pnpm check:changeset` 通过，push 后 `Build` CI 绿
+- [ ] changeset 已生成（内部/文档为 `--empty`）
+- [ ] 提交带 `Agent:`/`Task:` trailer，写锁已释放，`PROJECT_INFO` 已更新
 - [ ] 预发布部署完成，认证 / 公共空间门禁 / 聊天 / Range 冒烟通过
 - [ ] 权限相关改动覆盖未登录访客 / 口令成员 / 管理员 / readonly 四种情形
 - [ ] 部署日志出现 `CHAT_ROOM` 绑定，公共桶 `share/` 生命周期规则存在
