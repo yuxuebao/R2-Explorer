@@ -698,8 +698,12 @@ export function resetPublicSpaceState(): void {
  * Guessing the space password is cheap, so it is capped per address and
  * checked before the PBKDF2 comparison: a blocked address must not be able to
  * buy CPU time by hammering the endpoint. Login, header reads, writes and
- * management share one counter; callers must skip empty credentials so
- * anonymous probes cannot spend it.
+ * management share one counter on purpose, matching the documented
+ * 10-per-10-minutes-per-IP cap: a burst of wrong keys on any of those paths
+ * spends the same budget (so a read-path burst also delays logins from the
+ * same address). Splitting counters per path would let an attacker multiply
+ * the per-IP budget by switching paths. Callers must skip empty credentials
+ * so anonymous probes cannot spend it.
  */
 const PASSWORD_FAIL_LIMIT = 10;
 const PASSWORD_FAIL_WINDOW_MS = 10 * 60 * 1000;

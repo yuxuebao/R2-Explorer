@@ -2383,6 +2383,40 @@ describe("Public space", () => {
 			expect(session.status).toBe(200);
 			await session.text();
 
+			// Keyed probes from a locked-out address keep the 200 visitor JSON
+			// shape instead of leaking the raw 429 from resolvePublicAccess.
+			const keyedConfig = await unauthenticatedCall(
+				app,
+				"/public/config",
+				"GET",
+				undefined,
+				{ ...ip, "X-Upload-Key": "wrong-key" },
+			);
+			expect(keyedConfig.status).toBe(200);
+			expect(keyedConfig.headers.get("content-type")).toContain(
+				"application/json",
+			);
+			expect(await keyedConfig.json()).toMatchObject({
+				enabled: true,
+				authenticated: false,
+				authRequired: true,
+			});
+			const keyedSession = await unauthenticatedCall(
+				app,
+				"/public/session",
+				"GET",
+				undefined,
+				{ ...ip, "X-Upload-Key": "wrong-key" },
+			);
+			expect(keyedSession.status).toBe(200);
+			expect(keyedSession.headers.get("content-type")).toContain(
+				"application/json",
+			);
+			expect(await keyedSession.json()).toMatchObject({
+				admin: false,
+				authenticated: false,
+			});
+
 			// An established session still reads and writes normally.
 			const listing = await unauthenticatedCall(app, "/pub", "GET", undefined, {
 				...ip,
@@ -2440,7 +2474,7 @@ describe("Public space", () => {
 			await locked.text();
 		});
 
-		it("rate-limits wrong keys on management endpoints separately", async () => {
+		it("rate-limits wrong keys on management endpoints and shares the login budget", async () => {
 			const app = publicApp();
 			const setPassword = await call(
 				app,
@@ -2493,9 +2527,10 @@ describe("Public space", () => {
 			expect(config.status).toBe(200);
 			await config.text();
 
-			// A correct management key works again once the budget is cleared.
-			resetRateLimits();
-			const updated = await unauthenticatedCall(
+			// While the bucket is spent even a correct key is refused with 429
+			// before any PBKDF2 comparison (clearing on success needs an open
+			// window, covered by "clears the read failure budget..." above).
+			const stillLocked = await unauthenticatedCall(
 				app,
 				"/api/public/settings",
 				"POST",
@@ -2506,8 +2541,19 @@ describe("Public space", () => {
 					"X-Upload-Key": "custom-key",
 				},
 			);
-			expect(updated.status).toBe(200);
-			await updated.text();
+			expect(stillLocked.status).toBe(429);
+			await stillLocked.text();
+
+			// The shared budget also blocks a correct login from this address.
+			const blockedLogin = await unauthenticatedCall(
+				app,
+				"/public/auth",
+				"POST",
+				JSON.stringify({ password: "custom-key" }),
+				{ ...ip, "Content-Type": "application/json" },
+			);
+			expect(blockedLogin.status).toBe(429);
+			await blockedLogin.text();
 		});
 	});
 });

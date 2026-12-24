@@ -47,7 +47,7 @@ Two runtime rules matter for API callers:
 | `/pub`, `/pub/*`, `/public/*` | `requestLimitPerDay` / day / IP, default 600 | one shared daily counter for the public space; editable in settings |
 | Public-space writes | `writeLimitPerDay` / day / IP, default 200 | upload, delete, move and folder changes; listings are not writes |
 | Public-space upload bytes | `uploadBytesPerDay` / day / IP, default 200 MB | every upload charges its full size, including overwrites |
-| Wrong space passwords | 10 / 10 minutes / IP | `/public/auth`, `X-Upload-Key` on `/pub*`, `/chat/*` and `/api/public/*` share one failure counter; then `429` with `Retry-After`. Requests without a key are anonymous probes and do not spend it |
+| Wrong space passwords | 10 / 10 minutes / IP | `/public/auth`, `X-Upload-Key` on `/pub*`, `/chat/*` and `/api/public/*`, plus wrong keys sent to `/public/config` and `/public/session`, share one failure counter; keyed endpoints then answer `429` with `Retry-After`, while `/public/config` and `/public/session` always return their `200` visitor response. Requests without a key are anonymous probes and do not spend it |
 | Chat message sends | 10 / 10 seconds and 30 / minute per member | Durable Object; `429 rate_limited`; includes pending messages |
 
 These limits are enforced by per-IP token buckets in each Worker isolate: tokens
@@ -430,12 +430,18 @@ already-issued token stays valid until its expiry or a password change.
 ### `GET /public/session`
 
 Always answers `200` with `Cache-Control: no-store` and
-`Vary: Authorization, Cookie`. Body: `{ admin, authenticated, readonly }`. When
-`admin` is `true` it adds `adminName` (the generated `admin-<short>` chat
-name), `buckets` (private bucket bindings, public bucket excluded) and
-`publicSpace: { enabled, binding, prefix }`.
+`Vary: Authorization, Cookie`, including when a wrong `X-Upload-Key` is
+rejected or the address has spent its password-failure budget (then it
+returns the unauthenticated visitor body below). Body:
+`{ admin, authenticated, readonly }`. When `admin` is `true` it adds
+`adminName` (the generated `admin-<short>` chat name), `buckets` (private
+bucket bindings, public bucket excluded) and `publicSpace: { enabled,
+binding, prefix }`.
 
 ### `GET /public/config`
+
+Always answers `200`; a wrong or rate-limited `X-Upload-Key` yields the
+unauthenticated response rather than `401`/`429`.
 
 - Without a public bucket: `{ "enabled": false }`.
 - Before sign-in: `{ "enabled": true, "authenticated": false, "authRequired": true }`.

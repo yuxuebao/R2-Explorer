@@ -1,3 +1,4 @@
+import { HTTPException } from "hono/http-exception";
 import { isChatEnabled } from "../../foundation/chat";
 import {
 	MAX_PUBLIC_OBJECT_BYTES,
@@ -38,7 +39,17 @@ export async function getPublicConfig(c: AppContext) {
 	}
 
 	const settings = await getPublicSettings(c);
-	const authenticated = Boolean(await resolvePublicAccess(c, settings));
+	let access: Awaited<ReturnType<typeof resolvePublicAccess>> = null;
+	try {
+		access = await resolvePublicAccess(c, settings);
+	} catch (error) {
+		// Keyed requests from a locked-out address get a 429 inside
+		// resolvePublicAccess; this endpoint keeps its anonymous 200 shape.
+		if (!(error instanceof HTTPException && error.status === 429)) {
+			throw error;
+		}
+	}
+	const authenticated = Boolean(access);
 	// The answer differs for visitors, password holders and administrators;
 	// never let a browser or intermediary reuse one identity's copy for another.
 	const headers = {

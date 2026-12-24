@@ -1,3 +1,4 @@
+import { HTTPException } from "hono/http-exception";
 import { listR2Buckets } from "../../foundation/buckets";
 import { isDashboardAdmin } from "../../foundation/publicSession";
 import {
@@ -24,7 +25,16 @@ export async function getPublicSession(c: AppContext) {
 	const bucket = getPublicBucket(c.env, config);
 	if (bucket) {
 		const settings = await getPublicSettings(c);
-		access = await resolvePublicAccess(c, settings);
+		try {
+			access = await resolvePublicAccess(c, settings);
+		} catch (error) {
+			// A spent password-failure budget rejects every keyed guess with
+			// 429; this probe still answers its documented 200 visitor shape.
+			if (!(error instanceof HTTPException && error.status === 429)) {
+				throw error;
+			}
+			access = null;
+		}
 		authenticated = Boolean(access);
 	}
 	// An administrator session cookie carries its own `adm` claim, so it is
