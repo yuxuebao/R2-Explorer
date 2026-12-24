@@ -22,7 +22,7 @@
 
 ### 1. 需求入账
 
-每个需求或缺陷先写入公共空间 `PROJECT_INFO`（`notes/R2-Explorer.md`）的待办，写明复现步骤、期望行为、影响空间（私有/公共/跨桶），并分配任务号 `T-<MMDD>-<n>`；不建 GitHub Issue。大改动先拆成可独立验证的子任务。多 Agent 共用工作区时，开工前在聊天室发 `[CLAIM]` 申请写锁（任务号 + 范围 + 预计时长）。
+每个需求或缺陷先写入公共空间 `PROJECT_INFO`（`notes/R2-Explorer.md`）的待办，写明复现步骤、期望行为、影响空间（私有/公共/跨桶），并分配任务号 `T-<MMDD>-<n>`；不建 GitHub Issue。大改动先拆成可独立验证的子任务。多 Agent 共用工作区时，开工前在聊天室发 `[CLAIM]` 认领范围（任务号 + 范围 + 预计时长）。
 
 ### 2. 开发与本地验证
 
@@ -37,7 +37,7 @@ pnpm verify         # 再加 E2E，交付前必跑
 
 ### 3. 集成到 develop
 
-再次跑 `pnpm verify`，生成 changeset（纯文档/内部改动用 `pnpm changeset --empty`）并通过 `pnpm check:changeset`，然后直接 `git push origin develop`（本地用户直接指派的任务在授权范围内不再逐次确认；多 Agent 共用工作区按聊天室写锁串行）。push 后 CI 运行 `Build`（lint、build、单测、打包、E2E）；changeset 由本地 `pnpm check:changeset` 校验（PR 专用的 `changeset-check.yml` 已删除，见 ADR 0009）。
+再次跑 `pnpm verify`，生成 changeset（纯文档/内部改动用 `pnpm changeset --empty`）并通过 `pnpm check:changeset`，然后直接 `git push origin develop`（本地用户直接指派的任务在授权范围内不再逐次确认；多 Agent 共用工作区按聊天室 `[CLAIM]` 认领约定串行）。push 后 CI 运行 `Build`（lint、build、单测、打包、E2E）；changeset 由本地 `pnpm check:changeset` 校验（PR 专用的 `changeset-check.yml` 已删除，见 ADR 0009）。
 
 ### 4. 预发布部署与冒烟
 
@@ -157,7 +157,7 @@ gh workflow run deploy.yml -f ref=<good-commit-sha>
 - [ ] 需求/任务已记录在 `PROJECT_INFO`（任务号 `T-<MMDD>-<n>`），验收标准明确
 - [ ] `pnpm verify` 全绿，`pnpm check:changeset` 通过，push 后 `Build` CI 绿
 - [ ] changeset 已生成（内部/文档为 `--empty`）
-- [ ] 提交带 `Agent:`/`Task:` trailer，写锁已释放，`PROJECT_INFO` 已更新
+- [ ] 提交带 `Agent:`/`Task:` trailer，已发 `[RESULT]`，`PROJECT_INFO` 已更新
 - [ ] 预发布部署完成，认证 / 公共空间门禁 / 聊天 / Range 冒烟通过
 - [ ] 权限相关改动覆盖未登录访客 / 口令成员 / 管理员 / readonly 四种情形
 - [ ] 部署日志出现 `CHAT_ROOM` 绑定，公共桶 `share/` 生命周期规则存在
