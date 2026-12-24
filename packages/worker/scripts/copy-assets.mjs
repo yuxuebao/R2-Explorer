@@ -72,6 +72,10 @@ copyFile(path.join(repoRoot, "LICENSE"), path.join(workerDir, "LICENSE"));
 const outDocs = path.join(workerDir, "docs");
 rmSync(outDocs, { recursive: true, force: true });
 copyFile(path.join(docsDir, "index.md"), path.join(outDocs, "index.md"));
+copyFile(
+	path.join(docsDir, "api-reference.md"),
+	path.join(outDocs, "api-reference.md"),
+);
 copyMarkdownDir(
 	path.join(docsDir, "getting-started"),
 	path.join(outDocs, "getting-started"),

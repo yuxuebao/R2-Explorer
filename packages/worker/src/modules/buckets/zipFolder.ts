@@ -2,6 +2,7 @@ import { OpenAPIRoute } from "chanfana";
 import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { requireBucket } from "../../foundation/buckets";
+import { encodeDownloadName } from "../../foundation/downloadName";
 import { decodeKey } from "../../foundation/encoding";
 import { type WalkedObject, walkFolder } from "../../foundation/folderWalk";
 import { isInternalKey } from "../../foundation/shares";
@@ -99,7 +100,7 @@ async function* entriesOf(
 function attachmentName(folderName: string): string {
 	const fileName = `${folderName}.zip`;
 	const ascii = fileName.replace(/[^\x20-\x7E]/g, "_").replace(/"/g, "'");
-	return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(fileName)}`;
+	return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeDownloadName(fileName)}`;
 }
 
 export class ZipFolder extends OpenAPIRoute {

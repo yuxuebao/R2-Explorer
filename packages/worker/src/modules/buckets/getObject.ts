@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod";
 import { requireBucket } from "../../foundation/buckets";
 import { resolveContentType } from "../../foundation/contentTypes";
+import { encodeDownloadName } from "../../foundation/downloadName";
 import { decodeKeyLenient } from "../../foundation/encoding";
 import { isApiReachableKey } from "../../foundation/shares";
 import type { AppContext } from "../../types";
@@ -99,7 +100,7 @@ function setDownloadHeaders(
 		.replace(/"/g, "'");
 	headers.set(
 		"Content-Disposition",
-		`attachment; filename="${asciiFileName}"; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+		`attachment; filename="${asciiFileName}"; filename*=UTF-8''${encodeDownloadName(fileName)}`,
 	);
 }
 

@@ -149,6 +149,17 @@ describe("GET /api/buckets/:bucket/zip", () => {
 		expect(await inflate(entryNamed(entries, "nested/b.json"))).toBe('{"a":1}');
 	});
 
+	it("escapes RFC 5987 reserved characters in the archive name", async () => {
+		await bucket.put("it's (draft) */a.txt", "hello");
+
+		const response = await zip(app, "it's (draft) */");
+		expect(response.status).toBe(200);
+		expect(response.headers.get("content-disposition")).toContain(
+			"filename*=UTF-8''it%27s%20%28draft%29%20%2A.zip",
+		);
+		await response.arrayBuffer();
+	});
+
 	it("keeps an empty subfolder as a directory entry", async () => {
 		await bucket.put("docs/a.txt", "hello");
 		await bucket.put("docs/empty/", "");

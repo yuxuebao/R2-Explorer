@@ -65,13 +65,10 @@ export async function putPublicObject(c: AppContext) {
 		});
 		const isFolderMarker = relative.endsWith("/");
 
-		if (isFolderMarker) {
-			if (declaredSize !== 0) {
-				throw new HTTPException(400, {
-					message: "A folder marker must be empty",
-				});
-			}
-		} else {
+		if (isFolderMarker && declaredSize !== 0) {
+			throw new HTTPException(400, {
+				message: "A folder marker must be empty",
+			});
 		}
 
 		if (declaredSize > MAX_PUBLIC_OBJECT_BYTES) {

@@ -41,7 +41,7 @@ administrator.
 | `bucket`            | `string`  or `undefined`| Binding name that holds the public space, default: `PUBLIC_BUCKET` | `PUBLIC_BUCKET`  |
 | `maxBytes`          | `number`  or `undefined`| Starting storage cap for `share/`, default: 1 GB                    | `1073741824`       |
 | `writeLimitPerDay`  | `number`  or `undefined`| Starting daily write allowance, default: 200                        | `200`              |
-| `requestLimitPerDay`| `number`  or `undefined`| Starting daily read allowance, default: 600                         | `600`              |
+| `requestLimitPerDay`| `number`  or `undefined`| Starting daily request allowance for `/pub`, `/pub/*` and `/public/*` (reads and writes), default: 600 | `600`              |
 | `uploadBytesPerDay` | `number`  or `undefined`| Starting daily upload byte allowance, default: 200 MB               | `209715200`        |
 
 The numeric values are starting points: an administrator edits them from the

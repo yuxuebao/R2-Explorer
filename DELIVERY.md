@@ -37,7 +37,7 @@ pnpm verify         # 再加 E2E，交付前必跑
 
 ### 3. 集成到 develop
 
-将功能分支并入 `develop` 后再次跑 `pnpm verify`。**全绿后直接 `git push origin develop`，不再逐次确认**；CI 会重复跑 `build.yml` 与 `changeset-check.yml`。
+将功能分支并入 `develop` 后再次跑 `pnpm verify`。**单人本地开发时全绿后直接 `git push origin develop`，不再逐次确认**；多个 Agent 共享同一工作区时另按协作目录 `AGENTS.md` 的确认门执行。CI 会重复跑 `build.yml` 与 `changeset-check.yml`。
 
 ### 4. 预发布部署与冒烟
 
@@ -79,7 +79,7 @@ curl -u "$R2_USER:$R2_PASS" -r 0-99 -s -o /dev/null -D - \
 wrangler r2 bucket lifecycle list my-public-bucket
 ```
 
-涉及公共空间或聊天的改动必须额外检查：匿名 `/pub`、`/chat/channels`、`/chat/ws` 返回 401；`/public/config` 未登录只返回 `enabled/authenticated/authRequired`；管理员 `POST /api/public/session` 拿到 `r2e_public_session` Cookie 后 `/pub` 与 `/chat/channels` 为 200，`/chat/ws` 带 Cookie 且同源 `Origin` 握手返回 101；错口令 10 次/10 分钟后 429；部署日志出现 `env.CHAT_ROOM (ChatRoom)` 绑定；公共桶存在 `share/` 前缀的 30 天生命周期规则（`expire-public`）。
+涉及公共空间或聊天的改动必须额外检查：匿名 `/pub`、`/chat/channels`、`/chat/ws` 返回 401；`/public/config` 未登录只返回 `enabled/authenticated/authRequired`；管理员 `POST /api/public/session` 拿到 `r2e_public_session` Cookie 后 `/pub` 与 `/chat/channels` 为 200，`/chat/ws` 带 Cookie 且同源 `Origin` 握手返回 101；错口令 10 次/10 分钟后 429（读、写、登录、管理共享每 IP 每 isolate 的连续补充计数，不带口令的匿名探测不计数）；部署日志出现 `env.CHAT_ROOM (ChatRoom)` 绑定；公共桶存在 `share/` 前缀的 30 天生命周期规则（`expire-public`）。
 
 ### 5. 发布（默认不发版）
 

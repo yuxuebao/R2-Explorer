@@ -1,9 +1,9 @@
 /**
  * Anonymous file space.
  *
- * A second bucket, exposed under `/pub/*` without authentication, where
- * visitors with the upload key may add and remove files and anyone may read
- * them. Everything here is the policy layer: where the space lives, how big it
+ * A second bucket, exposed under `/pub/*` behind the space password, where
+ * visitors with a valid session or upload key may read, add and remove files.
+ * Everything here is the policy layer: where the space lives, how big it
  * may get, how often an address may act, what a key may look like, and what
  * must never be served.
  *
@@ -154,7 +154,9 @@ export async function requirePublicManager(
 	if (await verifyPublicSessionCookie(c, settings)) return next();
 
 	const provided = c.req.header(PUBLIC_PASSWORD_HEADER) ?? "";
-	if (!(await verifyPublicPassword(provided, settings))) {
+	if (
+		!(provided && (await verifyPublicPasswordWithLimit(c, settings, provided)))
+	) {
 		throw new HTTPException(401, {
 			message: `Managing this public space requires its space password (${PUBLIC_PASSWORD_HEADER} header or a public session)`,
 		});
@@ -432,7 +434,15 @@ export async function resolvePublicAccess(
 		};
 	}
 	const provided = c.req.header(PUBLIC_PASSWORD_HEADER) ?? "";
-	if (provided && (await verifyPublicPassword(provided, settings))) {
+	// An empty header is an anonymous visitor, not a password guess: probing
+	// endpoints such as /public/config and /public/session must keep answering
+	// 200 without spending the shared failure budget. A supplied key goes
+	// through the same counter as /public/auth and writes, so the documented
+	// ten-attempts-per-address cap holds for every read and write path.
+	if (
+		provided &&
+		(await verifyPublicPasswordWithLimit(c, settings, provided))
+	) {
 		return { memberId: null, admin: false };
 	}
 	return null;
@@ -685,15 +695,17 @@ export function resetPublicSpaceState(): void {
 }
 
 /**
- * Guessing the upload key is cheap, so it is capped per address and checked
- * before the PBKDF2 comparison: a blocked address must not be able to buy CPU
- * time by hammering the endpoint.
+ * Guessing the space password is cheap, so it is capped per address and
+ * checked before the PBKDF2 comparison: a blocked address must not be able to
+ * buy CPU time by hammering the endpoint. Login, header reads, writes and
+ * management share one counter; callers must skip empty credentials so
+ * anonymous probes cannot spend it.
  */
 const PASSWORD_FAIL_LIMIT = 10;
 const PASSWORD_FAIL_WINDOW_MS = 10 * 60 * 1000;
 
 /**
- * Require the upload key for a write.
+ * Require the upload key for a write, or verify a supplied key on a read.
  *
  * Called before any object lookup on purpose: if a missing object answered 404
  * while a wrong key answered 401, an anonymous client could enumerate the space

@@ -559,6 +559,19 @@ describe("Object Specific Endpoints", () => {
 			);
 			await response.text();
 		});
+
+		it("escapes RFC 5987 reserved characters in private downloads", async () => {
+			const name = "it's (draft) *.txt";
+			await MY_TEST_BUCKET_1.put(name, "hello", {
+				httpMetadata: { contentType: "text/plain" },
+			});
+			const response = await get(name);
+			expect(response.status).toBe(200);
+			expect(response.headers.get("content-disposition")).toContain(
+				"filename*=UTF-8''it%27s%20%28draft%29%20%2A.txt",
+			);
+			await response.text();
+		});
 	});
 
 	describe("PutMetadata (POST /api/buckets/:bucket/:key/metadata)", () => {

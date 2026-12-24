@@ -2317,5 +2317,197 @@ describe("Public space", () => {
 			expect(oldCookie.status).toBe(401);
 			await oldCookie.text();
 		});
+
+		it("rate-limits wrong keys on reads without breaking anonymous probes or sessions", async () => {
+			const app = authApp();
+			await upload(app, "/pub/secret.txt", "secret");
+			const ip = { "CF-Connecting-IP": "203.0.113.10" };
+			const signedIn = await call(
+				app,
+				"/public/auth",
+				"POST",
+				JSON.stringify({ password: DEFAULT_PUBLIC_PASSWORD }),
+				{ ...ip, "Content-Type": "application/json" },
+			);
+			expect(signedIn.status).toBe(200);
+			const cookie = cookieFrom(signedIn);
+			await signedIn.text();
+
+			for (let i = 0; i < 10; i++) {
+				const denied = await unauthenticatedCall(
+					app,
+					"/pub",
+					"GET",
+					undefined,
+					{ ...ip, "X-Upload-Key": "wrong-key" },
+				);
+				expect(denied.status).toBe(401);
+				await denied.text();
+			}
+			const locked = await unauthenticatedCall(app, "/pub", "GET", undefined, {
+				...ip,
+				"X-Upload-Key": "wrong-key",
+			});
+			expect(locked.status).toBe(429);
+			expect(locked.headers.get("retry-after")).toBeTruthy();
+			await locked.text();
+
+			// The counter is shared with /public/auth, as documented.
+			const blockedLogin = await call(
+				app,
+				"/public/auth",
+				"POST",
+				JSON.stringify({ password: DEFAULT_PUBLIC_PASSWORD }),
+				{ ...ip, "Content-Type": "application/json" },
+			);
+			expect(blockedLogin.status).toBe(429);
+			await blockedLogin.text();
+
+			// Anonymous probes carry no key and must never spend the failure budget.
+			const config = await unauthenticatedCall(
+				app,
+				"/public/config",
+				"GET",
+				undefined,
+				ip,
+			);
+			expect(config.status).toBe(200);
+			await config.text();
+			const session = await unauthenticatedCall(
+				app,
+				"/public/session",
+				"GET",
+				undefined,
+				ip,
+			);
+			expect(session.status).toBe(200);
+			await session.text();
+
+			// An established session still reads and writes normally.
+			const listing = await unauthenticatedCall(app, "/pub", "GET", undefined, {
+				...ip,
+				Cookie: cookie,
+			});
+			expect(listing.status).toBe(200);
+			await listing.text();
+
+			const uploaded = await call(app, "/pub/ok.txt", "PUT", "hello", {
+				...ip,
+				Cookie: cookie,
+				"Content-Length": "5",
+			});
+			expect(uploaded.status).toBe(200);
+			await uploaded.text();
+		});
+
+		it("clears the read failure budget after a correct key", async () => {
+			const app = authApp();
+			const ip = { "CF-Connecting-IP": "203.0.113.11" };
+			for (let i = 0; i < 9; i++) {
+				const denied = await unauthenticatedCall(
+					app,
+					"/pub",
+					"GET",
+					undefined,
+					{ ...ip, "X-Upload-Key": "wrong-key" },
+				);
+				expect(denied.status).toBe(401);
+				await denied.text();
+			}
+			const valid = await unauthenticatedCall(app, "/pub", "GET", undefined, {
+				...ip,
+				...KEY_HEADER,
+			});
+			expect(valid.status).toBe(200);
+			await valid.text();
+
+			for (let i = 0; i < 10; i++) {
+				const denied = await unauthenticatedCall(
+					app,
+					"/pub",
+					"GET",
+					undefined,
+					{ ...ip, "X-Upload-Key": "wrong-key" },
+				);
+				expect(denied.status).toBe(401);
+				await denied.text();
+			}
+			const locked = await unauthenticatedCall(app, "/pub", "GET", undefined, {
+				...ip,
+				"X-Upload-Key": "wrong-key",
+			});
+			expect(locked.status).toBe(429);
+			await locked.text();
+		});
+
+		it("rate-limits wrong keys on management endpoints separately", async () => {
+			const app = publicApp();
+			const setPassword = await call(
+				app,
+				"/api/public/settings",
+				"POST",
+				JSON.stringify({ password: "custom-key" }),
+				{ "Content-Type": "application/json" },
+			);
+			expect(setPassword.status).toBe(200);
+			await setPassword.text();
+
+			const ip = { "CF-Connecting-IP": "203.0.113.12" };
+			for (let i = 0; i < 10; i++) {
+				const denied = await unauthenticatedCall(
+					app,
+					"/api/public/settings",
+					"POST",
+					JSON.stringify({ writeLimitPerDay: 123 }),
+					{
+						...ip,
+						"Content-Type": "application/json",
+						"X-Upload-Key": "wrong-key",
+					},
+				);
+				expect(denied.status).toBe(401);
+				await denied.text();
+			}
+			const locked = await unauthenticatedCall(
+				app,
+				"/api/public/settings",
+				"POST",
+				JSON.stringify({ writeLimitPerDay: 123 }),
+				{
+					...ip,
+					"Content-Type": "application/json",
+					"X-Upload-Key": "wrong-key",
+				},
+			);
+			expect(locked.status).toBe(429);
+			await locked.text();
+
+			// Anonymous probes stay 200 even while the shared counter is spent.
+			const config = await unauthenticatedCall(
+				app,
+				"/public/config",
+				"GET",
+				undefined,
+				ip,
+			);
+			expect(config.status).toBe(200);
+			await config.text();
+
+			// A correct management key works again once the budget is cleared.
+			resetRateLimits();
+			const updated = await unauthenticatedCall(
+				app,
+				"/api/public/settings",
+				"POST",
+				JSON.stringify({ writeLimitPerDay: 123 }),
+				{
+					...ip,
+					"Content-Type": "application/json",
+					"X-Upload-Key": "custom-key",
+				},
+			);
+			expect(updated.status).toBe(200);
+			await updated.text();
+		});
 	});
 });

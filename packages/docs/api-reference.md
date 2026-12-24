@@ -47,8 +47,14 @@ Two runtime rules matter for API callers:
 | `/pub`, `/pub/*`, `/public/*` | `requestLimitPerDay` / day / IP, default 600 | one shared daily counter for the public space; editable in settings |
 | Public-space writes | `writeLimitPerDay` / day / IP, default 200 | upload, delete, move and folder changes; listings are not writes |
 | Public-space upload bytes | `uploadBytesPerDay` / day / IP, default 200 MB | every upload charges its full size, including overwrites |
-| Wrong space passwords | 10 / 10 minutes / IP | `/public/auth` and `X-Upload-Key` on `/pub*`; then `429` with `Retry-After` |
+| Wrong space passwords | 10 / 10 minutes / IP | `/public/auth`, `X-Upload-Key` on `/pub*`, `/chat/*` and `/api/public/*` share one failure counter; then `429` with `Retry-After`. Requests without a key are anonymous probes and do not spend it |
 | Chat message sends | 10 / 10 seconds and 30 / minute per member | Durable Object; `429 rate_limited`; includes pending messages |
+
+These limits are enforced by per-IP token buckets in each Worker isolate: tokens
+refill continuously, so the steady-state rate matches the per-window figures
+above, while a short burst can spend several tokens at once. Buckets are
+per isolate, so a Cloudflare WAF rate-limit rule remains the cross-isolate
+control.
 
 See the [Public Space guide](./guides/public-space.md) for the quota semantics
 and the [Chat guide](./guides/chat.md) for message limits.
