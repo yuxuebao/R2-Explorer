@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       ref:
-        description: '要部署的分支或提交 SHA（默认 develop；回滚填已验证 SHA）'
+        description: '要部署的分支或提交SHA'
         required: true
         default: develop
         type: string
