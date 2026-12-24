@@ -149,10 +149,11 @@ read-cursor key. References use the `#<messageId>` form (for example
 `createdAt` equals that timestamp. The sender's HTTP response or WebSocket
 `ack` waits for the same moment.
 - The global pending queue holds at most **1,000 messages** and a single message
-may wait at most **10 seconds**. Over either limit answers `429` with
-`queue_full` or `queue_timeout`; messages already queued keep going. Retries
-with the same `clientId` coalesce with a pending message and return the same
-message id. If the sender disconnects, the queued message still publishes.
+may wait less than **1 second** (a wait of 1 second or more is rejected). Over
+either limit answers `429` with `queue_full` or `queue_timeout`; messages
+already queued keep going. Retries with the same `clientId` coalesce with a
+pending message and return the same message id. If the sender disconnects, the
+queued message still publishes.
 - Clearing or archiving a channel cancels its pending messages without an error:
 HTTP answers `200 { "success": true, "cancelled": true }` and WebSocket sends
 `ack { clientId, cancelled: true, message: null }`; their uploaded attachments
@@ -165,7 +166,10 @@ are deleted. Unarchiving does not restore cancelled messages.
   posting twice.
 - Each member is limited to **10 messages per 10 seconds** and **30 messages per
   minute**; going over answers `429 rate_limited`. Messages still waiting in the
-  pending queue count towards these limits.
+  pending queue count towards these limits (by receive time). Stored messages
+  are counted by push time (`createdAt`), so a queued message can stay in the
+  window for its queue wait longer than its receive time; this is conservative
+  and never widens the limit.
 - Authors can delete their own messages; administrators can delete any message.
   Deleting a message also deletes its attachment from the public space and
   adjusts the storage total. Rejected sends (validation failures, `429`, and
@@ -263,7 +267,7 @@ and its signed token expires after one day.
 | Message text | 4,000 characters |
 | Send rate per member | 10 / 10 s and 30 / min (includes pending messages) |
 | Publish cadence | 1 message / ms globally, FIFO queue |
-| Pending queue | 1,000 messages global, 10 s max wait (`queue_full` / `queue_timeout`) |
+| Pending queue | 1,000 messages global, < 1 s max wait (`queue_full` / `queue_timeout`) |
 | Attachment size | 95 MB per file, public-space budget applies |
 | Requests to `/chat/*` | 1000 per client IP per hour |
 | History page | 50 default, 100 max |

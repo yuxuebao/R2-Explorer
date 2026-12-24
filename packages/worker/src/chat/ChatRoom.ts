@@ -83,7 +83,7 @@ const RATE_SHORT_MAX = 10;
 const RATE_LONG_WINDOW_MS = 60_000;
 const RATE_LONG_MAX = 30;
 const MAX_PENDING_MESSAGES = 1000;
-const MAX_PENDING_WAIT_MS = 10_000;
+const MAX_PENDING_WAIT_MS = 1_000;
 
 class ChatError extends Error {
 	constructor(
@@ -631,10 +631,9 @@ export class ChatRoom extends DurableObject<AppEnv> {
 	}
 
 	private async flushPending() {
-		const now = Date.now();
 		while (this.pending.length > 0) {
 			const head = this.pending[0];
-			if (!head || head.slotMs > now) break;
+			if (!head || head.slotMs > Date.now()) break;
 			const entry = this.pending.shift();
 			if (!entry) break;
 			this.pendingByKey.delete(entry.key);
@@ -653,6 +652,11 @@ export class ChatRoom extends DurableObject<AppEnv> {
 					entry.slotMs,
 				);
 				if (stored.duplicate) {
+					await this.removeAttachment(
+						entry.publicBinding,
+						entry.attachment?.key,
+						entry.attachment?.size,
+					);
 					entry.resolve(stored);
 					continue;
 				}
@@ -742,6 +746,13 @@ export class ChatRoom extends DurableObject<AppEnv> {
 					}
 					return { message: messageJson(raced), duplicate: true };
 				}
+				const idConflict = this.row<{ id: string }>(
+					"SELECT id FROM messages WHERE id = ?",
+					id,
+				);
+				if (!idConflict) {
+					throw new ChatError(500, "message_failed", "Could not store message");
+				}
 				const next = Math.max(Date.now(), this.lastSlotMs + 1, createdAt + 1);
 				this.lastSlotMs = next;
 				createdAt = next;
@@ -830,13 +841,17 @@ export class ChatRoom extends DurableObject<AppEnv> {
 			clientId,
 		);
 		if (existing) {
+			await this.removeAttachment(publicBinding, rawAttachmentKey);
 			if (existing.deleted_at !== null) {
 				throw new ChatError(409, "message_deleted", "Message was deleted");
 			}
 			return { message: messageJson(existing), duplicate: true };
 		}
 		const pendingExisting = this.pendingByKey.get(key);
-		if (pendingExisting) return await pendingExisting.promise;
+		if (pendingExisting) {
+			await this.removeAttachment(publicBinding, rawAttachmentKey);
+			return await pendingExisting.promise;
+		}
 
 		const attachment = await this.validateAttachment(
 			channel.id,
@@ -851,15 +866,22 @@ export class ChatRoom extends DurableObject<AppEnv> {
 			clientId,
 		);
 		if (racedExisting) {
+			await this.removeAttachment(publicBinding, rawAttachmentKey);
 			if (racedExisting.deleted_at !== null) {
 				throw new ChatError(409, "message_deleted", "Message was deleted");
 			}
 			return { message: messageJson(racedExisting), duplicate: true };
 		}
 		const racedPending = this.pendingByKey.get(key);
-		if (racedPending) return await racedPending.promise;
+		if (racedPending) {
+			await this.removeAttachment(publicBinding, rawAttachmentKey);
+			return await racedPending.promise;
+		}
 
 		const now = Date.now();
+		// Stored messages are counted by push time (created_at); a queued message
+		// can therefore stay in the window for its queue wait longer than its
+		// receive time. That is conservative and never widens the limit.
 		const pendingEntries = this.pending.filter(
 			(entry) => entry.memberId === input.memberId,
 		);
@@ -924,7 +946,7 @@ export class ChatRoom extends DurableObject<AppEnv> {
 				"Chat message queue is full, retry shortly",
 			);
 		}
-		if (slotMs - nowMs > MAX_PENDING_WAIT_MS) {
+		if (slotMs - nowMs >= MAX_PENDING_WAIT_MS) {
 			await this.removeAttachment(
 				publicBinding,
 				attachment?.key,
@@ -948,14 +970,22 @@ export class ChatRoom extends DurableObject<AppEnv> {
 			admin,
 		};
 		if (slotMs <= Date.now()) {
-			const stored = this.insertMessageAt(base, slotMs);
-			if (stored.duplicate) return stored;
-			this.upsertMember(input.memberId, memberName, stored.message.createdAt);
-			this.broadcast(channel.id, {
-				type: "message",
-				message: stored.message,
-			});
-			return stored;
+			try {
+				const stored = this.insertMessageAt(base, slotMs);
+				if (stored.duplicate) {
+					await this.removeAttachment(publicBinding, rawAttachmentKey);
+					return stored;
+				}
+				this.upsertMember(input.memberId, memberName, stored.message.createdAt);
+				this.broadcast(channel.id, {
+					type: "message",
+					message: stored.message,
+				});
+				return stored;
+			} catch (error) {
+				await this.removeAttachment(publicBinding, rawAttachmentKey);
+				throw error;
+			}
 		}
 
 		let resolve!: (result: PostMessageResult) => void;

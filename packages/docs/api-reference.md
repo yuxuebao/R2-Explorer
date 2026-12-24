@@ -48,7 +48,7 @@ Two runtime rules matter for API callers:
 | Public-space writes | `writeLimitPerDay` / day / IP, default 200 | upload, delete, move and folder changes; listings are not writes |
 | Public-space upload bytes | `uploadBytesPerDay` / day / IP, default 200 MB | every upload charges its full size, including overwrites |
 | Wrong space passwords | 10 / 10 minutes / IP | `/public/auth` and `X-Upload-Key` on `/pub*`; then `429` with `Retry-After` |
-| Chat message sends | 10 / 10 seconds and 30 / minute per member | Durable Object; `429 rate_limited` |
+| Chat message sends | 10 / 10 seconds and 30 / minute per member | Durable Object; `429 rate_limited`; includes pending messages |
 
 See the [Public Space guide](./guides/public-space.md) for the quota semantics
 and the [Chat guide](./guides/chat.md) for message limits.
@@ -358,7 +358,12 @@ a **message** is `{ id, seq, channel, memberId, name, body, attachment, createdA
 where `attachment` is `null` or `{ key, name, size }`. Timestamps are
 milliseconds since the epoch. `id` is a 15-digit UTC+8 millisecond timestamp of
 the message's actual push time; the room publishes at most one message per
-millisecond globally and `createdAt` matches the id timestamp.
+millisecond globally and `createdAt` matches the id timestamp. A message waits
+less than 1 second in the global queue (at most 1,000 pending messages);
+otherwise the send answers `429 queue_timeout` or `429 queue_full`. Pending
+messages count towards the rate limit by receive time while stored messages are
+counted by push time (`createdAt`), so a queued message can remain in the
+window up to ~1 second longer; this is conservative and never widens the limit.
 
 | Method | Path | Request | Response |
 | --- | --- | --- | --- |

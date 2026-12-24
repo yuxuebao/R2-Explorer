@@ -709,7 +709,7 @@ describe("Chat", () => {
 
 		it("returns queue_timeout and queue_full when the queue cannot accept the message", async () => {
 			const app = chatApp();
-			await setRoomLastSlot(11_000);
+			await setRoomLastSlot(2_000);
 			const timedOut = await request(
 				app,
 				"/chat/channels/general/messages",
@@ -734,7 +734,7 @@ describe("Chat", () => {
 		it("cancels pending messages on clear without erroring the sender", async () => {
 			const app = adminApp();
 			const headers = { Authorization: ADMIN_AUTH };
-			await setRoomLastSlot(5000);
+			await setRoomLastSlot(800);
 			const sending = request(
 				app,
 				"/chat/channels/general/messages",
@@ -769,7 +769,7 @@ describe("Chat", () => {
 		it("cancels pending messages on archive without erroring the sender", async () => {
 			const app = adminApp();
 			const headers = { Authorization: ADMIN_AUTH };
-			await setRoomLastSlot(5000);
+			await setRoomLastSlot(800);
 			const sending = request(
 				app,
 				"/chat/channels/general/messages",
@@ -1005,7 +1005,7 @@ describe("Chat", () => {
 			).toBeNull();
 
 			await uploadAttachment(app, "/pub/chat/general/reject-2-timeout.txt");
-			await setRoomLastSlot(11_000);
+			await setRoomLastSlot(2_000);
 			const timedOut = await request(
 				app,
 				"/chat/channels/general/messages",
@@ -1026,13 +1026,104 @@ describe("Chat", () => {
 			).toBeNull();
 		});
 
+		it("removes a re-uploaded attachment when an idempotent retry returns the stored message", async () => {
+			const app = chatApp();
+			const cookie = await login(app);
+			const bucket = env.MY_TEST_PUBLIC_BUCKET as R2Bucket;
+
+			await uploadAttachment(app, "/pub/chat/general/retry-1-original.txt");
+			const first = await request(
+				app,
+				"/chat/channels/general/messages",
+				"POST",
+				{
+					name: "Alice",
+					clientId: "retry-att",
+					body: "with file",
+					attachment: {
+						key: "chat/general/retry-1-original.txt",
+						name: "original.txt",
+					},
+				},
+				{ Cookie: cookie },
+			);
+			expect(first.status).toBe(201);
+			const firstBody = (await first.json()) as {
+				message: { id: string; attachment: { key: string } };
+			};
+			expect(firstBody.message.attachment.key).toBe(
+				"chat/general/retry-1-original.txt",
+			);
+
+			await uploadAttachment(app, "/pub/chat/general/retry-2-extra.txt");
+			const retry = await request(
+				app,
+				"/chat/channels/general/messages",
+				"POST",
+				{
+					name: "Alice",
+					clientId: "retry-att",
+					body: "with file",
+					attachment: {
+						key: "chat/general/retry-2-extra.txt",
+						name: "extra.txt",
+					},
+				},
+				{ Cookie: cookie },
+			);
+			expect(retry.status).toBe(201);
+			expect(await retry.json()).toMatchObject({
+				duplicate: true,
+				message: { id: firstBody.message.id },
+			});
+			expect(
+				await bucket.head("share/chat/general/retry-2-extra.txt"),
+			).toBeNull();
+			expect(
+				await bucket.head("share/chat/general/retry-1-original.txt"),
+			).not.toBeNull();
+
+			const deleted = await request(
+				app,
+				`/chat/messages/${firstBody.message.id}`,
+				"DELETE",
+				undefined,
+				{ Cookie: cookie },
+			);
+			expect(deleted.status).toBe(200);
+			await deleted.text();
+			await uploadAttachment(app, "/pub/chat/general/retry-3-deleted.txt");
+			const retryDeleted = await request(
+				app,
+				"/chat/channels/general/messages",
+				"POST",
+				{
+					name: "Alice",
+					clientId: "retry-att",
+					body: "with file",
+					attachment: {
+						key: "chat/general/retry-3-deleted.txt",
+						name: "deleted.txt",
+					},
+				},
+				{ Cookie: cookie },
+			);
+			expect(retryDeleted.status).toBe(409);
+			expect(await retryDeleted.json()).toMatchObject({
+				error: "message_deleted",
+			});
+			expect(
+				await bucket.head("share/chat/general/retry-3-deleted.txt"),
+			).toBeNull();
+		});
+
 		it("removes pending attachments when clear or archive cancels queued messages", async () => {
 			const app = adminApp();
 			const headers = { Authorization: ADMIN_AUTH };
 			const bucket = env.MY_TEST_PUBLIC_BUCKET as R2Bucket;
 
 			await uploadAttachment(app, "/pub/chat/general/pending-clear.txt");
-			await setRoomLastSlot(5000);
+			await setRoomLastSlot(800);
 			const sendingClear = request(
 				app,
 				"/chat/channels/general/messages",
@@ -1067,7 +1158,7 @@ describe("Chat", () => {
 			).toBeNull();
 
 			await uploadAttachment(app, "/pub/chat/general/pending-archive.txt");
-			await setRoomLastSlot(5000);
+			await setRoomLastSlot(800);
 			const sendingArchive = request(
 				app,
 				"/chat/channels/general/messages",

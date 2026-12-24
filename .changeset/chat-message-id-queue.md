@@ -10,10 +10,13 @@ publish at a global cadence of one per millisecond.
   the id timestamp and `seq` remains the internal cursor/order key. Messages
   arriving in the same millisecond wait in a FIFO queue for the next free
   millisecond.
-- The room keeps at most 1,000 pending messages globally and waits at most 10
-  seconds per message; over either limit answers `429` with `queue_full` or
-  `queue_timeout`. Pending messages count towards the per-member send rate
-  limits and retries with the same `clientId` coalesce with a queued message.
+- The room keeps at most 1,000 pending messages globally and a message waits
+  less than 1 second (a wait of 1 second or more answers `429 queue_timeout`;
+  a full queue answers `429 queue_full`). Pending messages count towards the
+  per-member send rate limits by receive time; stored messages are counted by
+  push time (`createdAt`), which can keep a queued message in the window for up
+  to ~1 second longer and never widens the limit. Retries with the same
+  `clientId` coalesce with a queued message.
 - Clearing or archiving a channel cancels queued messages without an error:
   HTTP returns `200 { success: true, cancelled: true }`, WebSocket sends
   `ack { clientId, cancelled: true, message: null }`, and uploaded attachments
