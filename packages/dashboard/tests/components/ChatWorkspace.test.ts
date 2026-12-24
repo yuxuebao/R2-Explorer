@@ -158,6 +158,65 @@ describe("ChatWorkspace", () => {
 		wrapper.unmount();
 	});
 
+	it("renders the message header as #messageId with the time in its title", async () => {
+		const createdAt = Date.UTC(2026, 11, 24, 0, 56, 0);
+		vi.mocked(chatUtils.fetchChatHistory).mockResolvedValue({
+			messages: [
+				{
+					id: "261224085600123",
+					channel: "c1",
+					memberId: "other",
+					name: "Bob",
+					body: "hello there",
+					createdAt,
+				},
+			],
+			hasMore: false,
+		});
+		const wrapper = await mountChat();
+		const socket = lastSocket();
+		socket.emit("open");
+		socket.emit("message", {
+			data: JSON.stringify({ type: "welcome", memberId: "me-1" }),
+		});
+		socket.emit("message", {
+			data: JSON.stringify({ type: "subscribed", channel: "c1" }),
+		});
+		await flushPromises();
+
+		const id = wrapper.find(".chat-id");
+		expect(id.text()).toBe("#261224085600123");
+		expect(id.attributes("title")).toBe(wrapper.vm.formatTime(createdAt));
+		expect(wrapper.find(".chat-time").exists()).toBe(false);
+		wrapper.unmount();
+	});
+
+	it("removes a pending message when the server cancels it", async () => {
+		const wrapper = await mountChat();
+		const socket = lastSocket();
+		socket.emit("open");
+		socket.emit("message", {
+			data: JSON.stringify({ type: "welcome", memberId: "me-1" }),
+		});
+		wrapper.vm.draft = "cancelled";
+		wrapper.vm.send();
+		expect(wrapper.vm.pending).toHaveLength(1);
+
+		socket.emit("message", {
+			data: JSON.stringify({
+				type: "ack",
+				clientId: "client-1",
+				cancelled: true,
+				message: null,
+			}),
+		});
+
+		expect(wrapper.vm.pending).toHaveLength(0);
+		expect(wrapper.vm.messages).toHaveLength(0);
+		expect(notify).not.toHaveBeenCalled();
+		wrapper.unmount();
+	});
+
 	it("also accepts a channel object in the subscribed event", async () => {
 		vi.mocked(chatUtils.fetchChatHistory).mockResolvedValue({
 			messages: [],

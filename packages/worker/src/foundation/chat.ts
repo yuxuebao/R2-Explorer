@@ -19,6 +19,21 @@ export const DEFAULT_MAX_CHANNELS = 50;
 export const MAX_CHANNELS_CEILING = 200;
 export const CHAT_ATTACHMENT_PREFIX = "chat/";
 
+/** Message ids encode the push time in UTC+8 as YYMMDDHHMMSSmmm. */
+const MESSAGE_ID_UTC_OFFSET_MS = 8 * 60 * 60 * 1000;
+
+export function formatMessageId(timestampMs: number): string {
+	const date = new Date(timestampMs + MESSAGE_ID_UTC_OFFSET_MS);
+	const year = String(date.getUTCFullYear() % 100).padStart(2, "0");
+	const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+	const day = String(date.getUTCDate()).padStart(2, "0");
+	const hours = String(date.getUTCHours()).padStart(2, "0");
+	const minutes = String(date.getUTCMinutes()).padStart(2, "0");
+	const seconds = String(date.getUTCSeconds()).padStart(2, "0");
+	const milliseconds = String(date.getUTCMilliseconds()).padStart(3, "0");
+	return `${year}${month}${day}${hours}${minutes}${seconds}${milliseconds}`;
+}
+
 export function chatBindingName(config: R2ExplorerConfig): string {
 	return config.chat?.binding ?? DEFAULT_CHAT_BINDING;
 }

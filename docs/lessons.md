@@ -36,6 +36,11 @@
 
 ## Worker 与 API
 
+### [2026-12-24] 聊天消息 1ms 槽位要用分配时间生成 ID 与 createdAt
+- **现象**: 方案 B 下消息排队等待到分配的推送毫秒；若用定时器唤醒时的 `Date.now()` 生成 ID，定时器合并会让相邻消息落到同一毫秒并撞 `UNIQUE(id)`。
+- **根因**: Durable Object 的 `setTimeout` 精度有限，实际唤醒时间不等于分配的槽位时间。
+- **解决方案**: 在同步分配段按 `max(now, lastSlotMs + 1)` 预约槽位，ID 与 `created_at` 都取该 `slotMs`；定时器只负责触发发布，不参与时间戳计算。
+
 ### [2026-12-14] 字面量路由必须注册在 `:key` 对象路由之前
 - **现象**: `GET /api/buckets/:bucket/zip`、`/folder-sizes` 被对象路由的 `:key` 捕获，返回 404 或把 `zip` 当文件名。
 - **根因**: Hono 按注册顺序匹配，`:key` 会命中任意单段路径。

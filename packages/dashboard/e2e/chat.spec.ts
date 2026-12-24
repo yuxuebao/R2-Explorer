@@ -80,6 +80,7 @@ test.describe("public space chat", () => {
 				timeout: 10_000,
 			});
 			await expect(pageB.getByText("Alice", { exact: true })).toBeVisible();
+			await expect(pageB.locator(".chat-id").last()).toHaveText(/^#\d{15}$/);
 
 			await sendMessage(pageB, "hello back from Bob");
 			await expect(pageA.getByText("hello back from Bob")).toBeVisible({

@@ -11,3 +11,4 @@
 | [0005](0005-deterministic-agent-pr-gate.md) | PR 门禁改为纯确定性检查（部分由 0006 修订） |
 | [0006](0006-gate-bot-draft-and-path-rules.md) | 机器人/草稿 PR 豁免、验证项路径联动与待审标签（部分由 0007 修订） |
 | [0007](0007-english-gate-template-and-release-hardening.md) | 门禁英文规范、PR 模板英文标题与发布 tag 加固 |
+| [0008](0008-chat-message-id-and-push-queue.md) | 聊天消息 15 位毫秒时间戳 ID 与推送队列 |

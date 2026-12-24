@@ -1,5 +1,6 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import { formatMessageId } from "../../src/foundation/chat";
 import {
 	DEFAULT_PUBLIC_PASSWORD,
 	resetPublicSpaceState,
@@ -74,7 +75,18 @@ async function login(app: ReturnType<typeof createTestApp>) {
 
 async function resetRoom() {
 	const stub = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName("global"));
-	await runInDurableObject(stub, async (_instance, state) => {
+	await runInDurableObject(stub, async (instance, state) => {
+		const room = instance as unknown as {
+			lastSlotMs: number;
+			pending: unknown[];
+			pendingByKey: Map<string, unknown>;
+			pendingTimer: ReturnType<typeof setTimeout> | null;
+		};
+		if (room.pendingTimer) clearTimeout(room.pendingTimer);
+		room.pendingTimer = null;
+		room.pending = [];
+		room.pendingByKey.clear();
+		room.lastSlotMs = 0;
 		state.storage.sql.exec("DELETE FROM messages");
 		state.storage.sql.exec("DELETE FROM channels");
 		state.storage.sql.exec("DELETE FROM members");
@@ -83,6 +95,41 @@ async function resetRoom() {
 			Date.now(),
 		);
 	});
+}
+
+async function setRoomLastSlot(offsetMs: number) {
+	const stub = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName("global"));
+	await runInDurableObject(stub, async (instance) => {
+		(instance as unknown as { lastSlotMs: number }).lastSlotMs =
+			Date.now() + offsetMs;
+	});
+}
+
+async function fillRoomPending(count: number) {
+	const stub = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName("global"));
+	await runInDurableObject(stub, async (instance) => {
+		(instance as unknown as { pending: unknown[] }).pending = Array.from(
+			{ length: count },
+			() => ({ channelId: "other" }),
+		);
+	});
+}
+
+async function pendingCount(): Promise<number> {
+	const stub = env.CHAT_ROOM.get(env.CHAT_ROOM.idFromName("global"));
+	return runInDurableObject(
+		stub,
+		async (instance) =>
+			(instance as unknown as { pending: unknown[] }).pending.length,
+	);
+}
+
+async function waitForPending(expected = 1) {
+	for (let attempt = 0; attempt < 100; attempt++) {
+		if ((await pendingCount()) >= expected) return;
+		await new Promise((resolve) => setTimeout(resolve, 5));
+	}
+	throw new Error("Timed out waiting for a pending message");
 }
 
 describe("Chat", () => {
@@ -556,6 +603,195 @@ describe("Chat", () => {
 		});
 	});
 
+	describe("message ids and queue", () => {
+		it("generates 15-digit UTC+8 ids aligned with createdAt", async () => {
+			const app = chatApp();
+			const cookie = await login(app);
+			const responses = await Promise.all(
+				Array.from({ length: 5 }, (_, index) =>
+					request(
+						app,
+						"/chat/channels/general/messages",
+						"POST",
+						{
+							name: "Alice",
+							clientId: `id-${index}`,
+							body: `message ${index}`,
+						},
+						{ Cookie: cookie },
+					),
+				),
+			);
+			const bodies = await Promise.all(
+				responses.map(async (response) => {
+					expect(response.status).toBe(201);
+					return (await response.json()) as {
+						message: { id: string; createdAt: number };
+					};
+				}),
+			);
+			const ids = bodies.map((body) => body.message.id);
+			for (const id of ids) expect(id).toMatch(/^\d{15}$/);
+			expect(new Set(ids).size).toBe(ids.length);
+
+			const history = await request(
+				app,
+				"/chat/channels/general/messages",
+				"GET",
+				undefined,
+				{ Cookie: cookie },
+			);
+			const historyBody = (await history.json()) as {
+				messages: Array<{ id: string; createdAt: number; seq: number }>;
+			};
+			expect(historyBody.messages).toHaveLength(5);
+			const historyIds = historyBody.messages.map((message) => message.id);
+			expect(historyIds).toEqual([...historyIds].sort());
+			for (const message of historyBody.messages) {
+				expect(formatMessageId(message.createdAt)).toBe(message.id);
+			}
+		});
+
+		it("waits until the allocated millisecond before publishing", async () => {
+			const app = chatApp();
+			await setRoomLastSlot(30);
+			const started = Date.now();
+			const response = await request(
+				app,
+				"/chat/channels/general/messages",
+				"POST",
+				{ clientId: "wait-1", body: "delayed" },
+			);
+			expect(response.status).toBe(201);
+			const body = (await response.json()) as {
+				message: { id: string; createdAt: number };
+			};
+			expect(Date.now() - started).toBeGreaterThanOrEqual(15);
+			expect(formatMessageId(body.message.createdAt)).toBe(body.message.id);
+		});
+
+		it("coalesces retries while a message is pending", async () => {
+			const app = chatApp();
+			const cookie = await login(app);
+			await setRoomLastSlot(40);
+			const [first, second] = await Promise.all([
+				request(
+					app,
+					"/chat/channels/general/messages",
+					"POST",
+					{ name: "Alice", clientId: "same", body: "once" },
+					{ Cookie: cookie },
+				),
+				request(
+					app,
+					"/chat/channels/general/messages",
+					"POST",
+					{ name: "Alice", clientId: "same", body: "once" },
+					{ Cookie: cookie },
+				),
+			]);
+			expect(first.status).toBe(201);
+			expect(second.status).toBe(201);
+			const firstBody = (await first.json()) as { message: { id: string } };
+			const secondBody = (await second.json()) as { message: { id: string } };
+			expect(secondBody.message.id).toBe(firstBody.message.id);
+			const history = await request(
+				app,
+				"/chat/channels/general/messages",
+				"GET",
+				undefined,
+				{ Cookie: cookie },
+			);
+			expect(
+				((await history.json()) as { messages: unknown[] }).messages,
+			).toHaveLength(1);
+		});
+
+		it("returns queue_timeout and queue_full when the queue cannot accept the message", async () => {
+			const app = chatApp();
+			await setRoomLastSlot(11_000);
+			const timedOut = await request(
+				app,
+				"/chat/channels/general/messages",
+				"POST",
+				{ clientId: "timeout-1", body: "too far" },
+			);
+			expect(timedOut.status).toBe(429);
+			expect(await timedOut.json()).toMatchObject({ error: "queue_timeout" });
+
+			await resetRoom();
+			await fillRoomPending(1000);
+			const full = await request(
+				app,
+				"/chat/channels/general/messages",
+				"POST",
+				{ clientId: "full-1", body: "no room" },
+			);
+			expect(full.status).toBe(429);
+			expect(await full.json()).toMatchObject({ error: "queue_full" });
+		});
+
+		it("cancels pending messages on clear without erroring the sender", async () => {
+			const app = adminApp();
+			const headers = { Authorization: ADMIN_AUTH };
+			await setRoomLastSlot(5000);
+			const sending = request(
+				app,
+				"/chat/channels/general/messages",
+				"POST",
+				{ clientId: "clear-pending", body: "queued" },
+				headers,
+			);
+			await waitForPending();
+			const cleared = await request(
+				app,
+				"/api/public/chat/channels/general/clear",
+				"POST",
+				undefined,
+				headers,
+			);
+			expect(cleared.status).toBe(200);
+			const sent = await sending;
+			expect(sent.status).toBe(200);
+			expect(await sent.json()).toEqual({ success: true, cancelled: true });
+			const history = await request(
+				app,
+				"/chat/channels/general/messages",
+				"GET",
+				undefined,
+				headers,
+			);
+			expect(
+				((await history.json()) as { messages: unknown[] }).messages,
+			).toHaveLength(0);
+		});
+
+		it("cancels pending messages on archive without erroring the sender", async () => {
+			const app = adminApp();
+			const headers = { Authorization: ADMIN_AUTH };
+			await setRoomLastSlot(5000);
+			const sending = request(
+				app,
+				"/chat/channels/general/messages",
+				"POST",
+				{ clientId: "archive-pending", body: "queued" },
+				headers,
+			);
+			await waitForPending();
+			const archived = await request(
+				app,
+				"/api/public/chat/channels/general/archive",
+				"POST",
+				{},
+				headers,
+			);
+			expect(archived.status).toBe(200);
+			const sent = await sending;
+			expect(sent.status).toBe(200);
+			expect(await sent.json()).toEqual({ success: true, cancelled: true });
+		});
+	});
+
 	describe("attachments", () => {
 		async function uploadAttachment(
 			app: ReturnType<typeof createTestApp>,
@@ -744,6 +980,126 @@ describe("Chat", () => {
 			expect(clearedBody.deletedObjects).toBe(2);
 			expect(await bucket.head("share/chat/general/clear-a.txt")).toBeNull();
 			expect(await bucket.head("share/chat/general/clear-b.txt")).toBeNull();
+		});
+
+		it("removes an uploaded attachment when the message is rejected", async () => {
+			const app = chatApp();
+			const bucket = env.MY_TEST_PUBLIC_BUCKET as R2Bucket;
+			await uploadAttachment(app, "/pub/chat/general/reject-1-bad.txt");
+			const tooLong = await request(
+				app,
+				"/chat/channels/general/messages",
+				"POST",
+				{
+					clientId: "reject-long",
+					body: "x".repeat(4001),
+					attachment: {
+						key: "chat/general/reject-1-bad.txt",
+						name: "bad.txt",
+					},
+				},
+			);
+			expect(tooLong.status).toBe(400);
+			expect(
+				await bucket.head("share/chat/general/reject-1-bad.txt"),
+			).toBeNull();
+
+			await uploadAttachment(app, "/pub/chat/general/reject-2-timeout.txt");
+			await setRoomLastSlot(11_000);
+			const timedOut = await request(
+				app,
+				"/chat/channels/general/messages",
+				"POST",
+				{
+					clientId: "reject-timeout",
+					body: "queued too long",
+					attachment: {
+						key: "chat/general/reject-2-timeout.txt",
+						name: "timeout.txt",
+					},
+				},
+			);
+			expect(timedOut.status).toBe(429);
+			expect(await timedOut.json()).toMatchObject({ error: "queue_timeout" });
+			expect(
+				await bucket.head("share/chat/general/reject-2-timeout.txt"),
+			).toBeNull();
+		});
+
+		it("removes pending attachments when clear or archive cancels queued messages", async () => {
+			const app = adminApp();
+			const headers = { Authorization: ADMIN_AUTH };
+			const bucket = env.MY_TEST_PUBLIC_BUCKET as R2Bucket;
+
+			await uploadAttachment(app, "/pub/chat/general/pending-clear.txt");
+			await setRoomLastSlot(5000);
+			const sendingClear = request(
+				app,
+				"/chat/channels/general/messages",
+				"POST",
+				{
+					clientId: "pending-clear",
+					body: "queued with file",
+					attachment: {
+						key: "chat/general/pending-clear.txt",
+						name: "pending-clear.txt",
+					},
+				},
+				headers,
+			);
+			await waitForPending();
+			const cleared = await request(
+				app,
+				"/api/public/chat/channels/general/clear",
+				"POST",
+				undefined,
+				headers,
+			);
+			expect(cleared.status).toBe(200);
+			const sentClear = await sendingClear;
+			expect(sentClear.status).toBe(200);
+			expect(await sentClear.json()).toEqual({
+				success: true,
+				cancelled: true,
+			});
+			expect(
+				await bucket.head("share/chat/general/pending-clear.txt"),
+			).toBeNull();
+
+			await uploadAttachment(app, "/pub/chat/general/pending-archive.txt");
+			await setRoomLastSlot(5000);
+			const sendingArchive = request(
+				app,
+				"/chat/channels/general/messages",
+				"POST",
+				{
+					clientId: "pending-archive",
+					body: "queued with file",
+					attachment: {
+						key: "chat/general/pending-archive.txt",
+						name: "pending-archive.txt",
+					},
+				},
+				headers,
+			);
+			await waitForPending();
+			const archived = await request(
+				app,
+				"/api/public/chat/channels/general/archive",
+				"POST",
+				{},
+				headers,
+			);
+			expect(archived.status).toBe(200);
+			const sentArchive = await sendingArchive;
+			expect(sentArchive.status).toBe(200);
+			expect(await sentArchive.json()).toEqual({
+				success: true,
+				cancelled: true,
+			});
+			expect(
+				await bucket.head("share/chat/general/pending-archive.txt"),
+			).toBeNull();
 		});
 	});
 

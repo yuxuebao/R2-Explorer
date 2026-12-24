@@ -138,6 +138,25 @@ accepted and the worker reports `chatEnabled: true` in `/public/config`.
 
 ## Messages
 
+- Message ids are 15-digit UTC+8 millisecond timestamps (`YYMMDDHHMMSSmmm`, for
+example `261224085600123`), generated from the millisecond a message is
+actually published. The room publishes at most one message per millisecond
+across all channels; messages arriving in the same millisecond wait in FIFO
+order for the next free millisecond. `seq` remains the internal ordering and
+read-cursor key. References use the `#<messageId>` form (for example
+`#261224085600123`).
+- A message is stored and broadcast only at its allocated push millisecond;
+`createdAt` equals that timestamp. The sender's HTTP response or WebSocket
+`ack` waits for the same moment.
+- The global pending queue holds at most **1,000 messages** and a single message
+may wait at most **10 seconds**. Over either limit answers `429` with
+`queue_full` or `queue_timeout`; messages already queued keep going. Retries
+with the same `clientId` coalesce with a pending message and return the same
+message id. If the sender disconnects, the queued message still publishes.
+- Clearing or archiving a channel cancels its pending messages without an error:
+HTTP answers `200 { "success": true, "cancelled": true }` and WebSocket sends
+`ack { clientId, cancelled: true, message: null }`; their uploaded attachments
+are deleted. Unarchiving does not restore cancelled messages.
 - Message text is limited to **4,000 characters** (counted as Unicode code
   points). An attachment may be sent with or without text, but a message needs at
   least one of the two.
@@ -145,10 +164,12 @@ accepted and the worker reports `chatEnabled: true` in `/public/config`.
   the same `clientId` returns the original message (`duplicate: true`) instead of
   posting twice.
 - Each member is limited to **10 messages per 10 seconds** and **30 messages per
-  minute**; going over answers `429 rate_limited`.
+  minute**; going over answers `429 rate_limited`. Messages still waiting in the
+  pending queue count towards these limits.
 - Authors can delete their own messages; administrators can delete any message.
   Deleting a message also deletes its attachment from the public space and
-  adjusts the storage total.
+  adjusts the storage total. Rejected sends (validation failures, `429`, and
+  cancelled pending messages) also remove their uploaded attachment.
 - Text messages are kept until deleted or the channel is cleared. There is no
   automatic expiry for message rows.
 
@@ -240,7 +261,9 @@ and its signed token expires after one day.
 | Channel name | 1–32 characters, case-insensitive |
 | Display name | 1–32 characters (default `Guest`); `admin-*` and `admin` reserved for verified administrators |
 | Message text | 4,000 characters |
-| Send rate per member | 10 / 10 s and 30 / min |
+| Send rate per member | 10 / 10 s and 30 / min (includes pending messages) |
+| Publish cadence | 1 message / ms globally, FIFO queue |
+| Pending queue | 1,000 messages global, 10 s max wait (`queue_full` / `queue_timeout`) |
 | Attachment size | 95 MB per file, public-space budget applies |
 | Requests to `/chat/*` | 1000 per client IP per hour |
 | History page | 50 default, 100 max |

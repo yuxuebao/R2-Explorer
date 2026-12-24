@@ -2,13 +2,19 @@ import { DurableObject } from "cloudflare:workers";
 import { isR2Bucket } from "../foundation/buckets";
 import {
 	CHAT_ATTACHMENT_PREFIX,
+	formatMessageId,
 	hasControlCharacter,
 	isReservedMemberName,
 	normalizeChannelName,
 	normalizeMemberName,
 } from "../foundation/chat";
 import { adminDisplayNameFor } from "../foundation/publicSession";
-import { normalizePublicKey, publicObjectKey } from "../foundation/publicSpace";
+import {
+	PUBLIC_PREFIX,
+	normalizePublicKey,
+	publicObjectKey,
+} from "../foundation/publicSpace";
+import { adjustStorageUsage } from "../foundation/quota";
 import type { AppEnv } from "../types";
 
 /**
@@ -76,6 +82,8 @@ const RATE_SHORT_WINDOW_MS = 10_000;
 const RATE_SHORT_MAX = 10;
 const RATE_LONG_WINDOW_MS = 60_000;
 const RATE_LONG_MAX = 30;
+const MAX_PENDING_MESSAGES = 1000;
+const MAX_PENDING_WAIT_MS = 10_000;
 
 class ChatError extends Error {
 	constructor(
@@ -122,6 +130,30 @@ function jsonResponse(data: unknown, status = 200): Response {
 	return Response.json(data, { status });
 }
 
+type ChatMessage = ReturnType<typeof messageJson>;
+
+type PostMessageResult =
+	| { message: ChatMessage; duplicate: boolean }
+	| { cancelled: true };
+
+type PendingEntry = {
+	key: string;
+	channelId: string;
+	memberId: string;
+	name: string;
+	body: string;
+	attachment: { key: string; name: string; size: number } | null;
+	publicBinding: string;
+	admin: boolean;
+	clientId: string;
+	receivedAt: number;
+	slotMs: number;
+	cancelled: boolean;
+	resolve: (result: PostMessageResult) => void;
+	reject: (error: ChatError) => void;
+	promise: Promise<PostMessageResult>;
+};
+
 /** Parse a JSON object body, returning null when the payload is malformed. */
 async function parseJsonObject(
 	request: Request,
@@ -137,6 +169,11 @@ async function parseJsonObject(
 }
 
 export class ChatRoom extends DurableObject<AppEnv> {
+	private lastSlotMs = 0;
+	private pending: PendingEntry[] = [];
+	private readonly pendingByKey = new Map<string, PendingEntry>();
+	private pendingTimer: ReturnType<typeof setTimeout> | null = null;
+
 	constructor(ctx: DurableObjectState, env: AppEnv) {
 		super(ctx, env);
 		const sql = this.ctx.storage.sql;
@@ -196,6 +233,10 @@ export class ChatRoom extends DurableObject<AppEnv> {
 			"INSERT OR IGNORE INTO channels (id, name, created_by, created_at) VALUES ('general', 'general', 'system', ?)",
 			Date.now(),
 		);
+		const latest = this.row<{ max_at: number | null }>(
+			"SELECT MAX(created_at) AS max_at FROM messages",
+		);
+		this.lastSlotMs = Number(latest?.max_at ?? 0) || 0;
 	}
 
 	private get sql() {
@@ -307,7 +348,7 @@ export class ChatRoom extends DurableObject<AppEnv> {
 		};
 	}
 
-	archiveChannel(channelId: string, archived: boolean) {
+	async archiveChannel(channelId: string, archived: boolean) {
 		const channel = this.requireChannel(channelId);
 		const archivedAt = archived ? Date.now() : null;
 		this.sql.exec(
@@ -315,6 +356,7 @@ export class ChatRoom extends DurableObject<AppEnv> {
 			archivedAt,
 			channel.id,
 		);
+		if (archived) await this.cancelPendingForChannel(channel.id);
 		const updated = this.requireChannel(channel.id);
 		this.broadcast(channel.id, {
 			type: "channel_updated",
@@ -467,6 +509,257 @@ export class ChatRoom extends DurableObject<AppEnv> {
 		return { key: relative, name, size: head.size };
 	}
 
+	private pendingKey(memberId: string, clientId: string) {
+		return `${memberId}\u0000${clientId}`;
+	}
+
+	private rawAttachmentKey(channelId: string, raw: unknown): string | null {
+		if (!raw || typeof raw !== "object") return null;
+		const candidate = raw as { key?: unknown };
+		if (typeof candidate.key !== "string") return null;
+		try {
+			const relative = normalizePublicKey(candidate.key);
+			const expectedPrefix = `${CHAT_ATTACHMENT_PREFIX}${channelId}/`;
+			if (
+				relative.endsWith("/") ||
+				!relative.startsWith(expectedPrefix) ||
+				relative.length <= expectedPrefix.length
+			) {
+				return null;
+			}
+			return relative;
+		} catch {
+			return null;
+		}
+	}
+
+	private async removeAttachment(
+		publicBinding: string,
+		relativeKey: string | null | undefined,
+		knownSize?: number,
+	) {
+		if (!relativeKey) return;
+		try {
+			const referenced = Number(
+				this.row<{ n: number }>(
+					"SELECT COUNT(*) AS n FROM messages WHERE attachment_key = ? AND deleted_at IS NULL",
+					relativeKey,
+				)?.n ?? 0,
+			);
+			if (referenced > 0) return;
+			if (this.pending.some((entry) => entry.attachment?.key === relativeKey)) {
+				return;
+			}
+			const bucket = this.env[publicBinding];
+			if (!isR2Bucket(bucket)) return;
+			const key = publicObjectKey(relativeKey);
+			let size = knownSize;
+			if (size === undefined) {
+				const head = await bucket.head(key);
+				if (!head) return;
+				size = head.size;
+			}
+			await bucket.delete(key);
+			adjustStorageUsage(publicBinding, -size, PUBLIC_PREFIX);
+		} catch (error) {
+			console.error("Failed to delete chat attachment", relativeKey, error);
+		}
+	}
+
+	private async removeAttachments(
+		entries: Array<{
+			publicBinding: string;
+			attachment: { key: string; size: number } | null;
+		}>,
+	) {
+		const groups = new Map<string, Map<string, number>>();
+		for (const entry of entries) {
+			const attachment = entry.attachment;
+			if (!attachment) continue;
+			const referenced = Number(
+				this.row<{ n: number }>(
+					"SELECT COUNT(*) AS n FROM messages WHERE attachment_key = ? AND deleted_at IS NULL",
+					attachment.key,
+				)?.n ?? 0,
+			);
+			if (referenced > 0) continue;
+			if (
+				this.pending.some((entry) => entry.attachment?.key === attachment.key)
+			) {
+				continue;
+			}
+			let group = groups.get(entry.publicBinding);
+			if (!group) {
+				group = new Map();
+				groups.set(entry.publicBinding, group);
+			}
+			group.set(
+				attachment.key,
+				Math.max(group.get(attachment.key) ?? 0, attachment.size),
+			);
+		}
+		for (const [publicBinding, group] of groups) {
+			if (group.size === 0) continue;
+			try {
+				const bucket = this.env[publicBinding];
+				if (!isR2Bucket(bucket)) continue;
+				await bucket.delete([...group.keys()].map(publicObjectKey));
+				const total = [...group.values()].reduce((sum, size) => sum + size, 0);
+				adjustStorageUsage(publicBinding, -total, PUBLIC_PREFIX);
+			} catch (error) {
+				console.error(
+					"Failed to delete chat attachments",
+					publicBinding,
+					error,
+				);
+			}
+		}
+	}
+
+	private schedulePendingTimer() {
+		if (this.pendingTimer !== null) {
+			clearTimeout(this.pendingTimer);
+			this.pendingTimer = null;
+		}
+		const head = this.pending[0];
+		if (!head) return;
+		const delay = Math.max(0, head.slotMs - Date.now());
+		this.pendingTimer = setTimeout(() => {
+			this.pendingTimer = null;
+			void this.flushPending();
+		}, delay);
+	}
+
+	private async flushPending() {
+		const now = Date.now();
+		while (this.pending.length > 0) {
+			const head = this.pending[0];
+			if (!head || head.slotMs > now) break;
+			const entry = this.pending.shift();
+			if (!entry) break;
+			this.pendingByKey.delete(entry.key);
+			if (entry.cancelled) continue;
+			try {
+				const stored = this.insertMessageAt(
+					{
+						channelId: entry.channelId,
+						clientId: entry.clientId,
+						memberId: entry.memberId,
+						name: entry.name,
+						body: entry.body,
+						attachment: entry.attachment,
+						admin: entry.admin,
+					},
+					entry.slotMs,
+				);
+				if (stored.duplicate) {
+					entry.resolve(stored);
+					continue;
+				}
+				this.upsertMember(entry.memberId, entry.name, stored.message.createdAt);
+				this.broadcast(entry.channelId, {
+					type: "message",
+					message: stored.message,
+				});
+				entry.resolve(stored);
+			} catch (error) {
+				await this.removeAttachment(
+					entry.publicBinding,
+					entry.attachment?.key,
+					entry.attachment?.size,
+				);
+				entry.reject(
+					error instanceof ChatError
+						? error
+						: new ChatError(500, "message_failed", "Could not store message"),
+				);
+			}
+		}
+		this.schedulePendingTimer();
+	}
+
+	private async cancelPendingForChannel(channelId: string) {
+		const cancelled: PendingEntry[] = [];
+		const remaining: PendingEntry[] = [];
+		for (const entry of this.pending) {
+			if (entry.channelId === channelId) {
+				entry.cancelled = true;
+				this.pendingByKey.delete(entry.key);
+				cancelled.push(entry);
+			} else {
+				remaining.push(entry);
+			}
+		}
+		this.pending = remaining;
+		this.schedulePendingTimer();
+		if (cancelled.length === 0) return;
+		await this.removeAttachments(cancelled);
+		for (const entry of cancelled) entry.resolve({ cancelled: true });
+	}
+
+	private insertMessageAt(
+		input: {
+			channelId: string;
+			clientId: string;
+			memberId: string;
+			name: string;
+			body: string;
+			attachment: { key: string; name: string; size: number } | null;
+			admin: boolean;
+		},
+		slotMs: number,
+	): { message: ChatMessage; duplicate: boolean } {
+		let createdAt = slotMs;
+		let id = formatMessageId(createdAt);
+		for (let attempt = 0; attempt < 5; attempt++) {
+			try {
+				this.sql.exec(
+					`INSERT INTO messages
+					   (id, channel_id, client_id, member_id, name, body,
+					    attachment_key, attachment_name, attachment_size, created_at, is_admin)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+					id,
+					input.channelId,
+					input.clientId,
+					input.memberId,
+					input.name,
+					input.body,
+					input.attachment?.key ?? null,
+					input.attachment?.name ?? null,
+					input.attachment?.size ?? null,
+					createdAt,
+					input.admin ? 1 : 0,
+				);
+			} catch {
+				const raced = this.row<MessageRow>(
+					"SELECT * FROM messages WHERE member_id = ? AND client_id = ?",
+					input.memberId,
+					input.clientId,
+				);
+				if (raced) {
+					if (raced.deleted_at !== null) {
+						throw new ChatError(409, "message_deleted", "Message was deleted");
+					}
+					return { message: messageJson(raced), duplicate: true };
+				}
+				const next = Math.max(Date.now(), this.lastSlotMs + 1, createdAt + 1);
+				this.lastSlotMs = next;
+				createdAt = next;
+				id = formatMessageId(createdAt);
+				continue;
+			}
+			const stored = this.row<MessageRow>(
+				"SELECT * FROM messages WHERE id = ?",
+				id,
+			);
+			if (!stored) {
+				throw new ChatError(500, "message_failed", "Could not store message");
+			}
+			return { message: messageJson(stored), duplicate: false };
+		}
+		throw new ChatError(500, "message_failed", "Could not store message");
+	}
+
 	async postMessage(input: {
 		channelIdOrName: string;
 		memberId: string;
@@ -476,9 +769,16 @@ export class ChatRoom extends DurableObject<AppEnv> {
 		body?: unknown;
 		attachment?: unknown;
 		publicBinding: string;
-	}) {
+	}): Promise<PostMessageResult> {
+		const receivedAt = Date.now();
 		const channel = this.requireChannel(input.channelIdOrName);
+		const publicBinding = input.publicBinding;
+		const rawAttachmentKey = this.rawAttachmentKey(
+			channel.id,
+			input.attachment,
+		);
 		if (channel.archived_at !== null) {
+			await this.removeAttachment(publicBinding, rawAttachmentKey);
 			throw new ChatError(409, "channel_archived", "Channel is archived");
 		}
 
@@ -489,6 +789,7 @@ export class ChatRoom extends DurableObject<AppEnv> {
 				memberName = adminDisplayNameFor(input.memberId);
 			}
 		} else if (isReservedMemberName(memberName)) {
+			await this.removeAttachment(publicBinding, rawAttachmentKey);
 			throw new ChatError(
 				403,
 				"reserved_name",
@@ -497,18 +798,19 @@ export class ChatRoom extends DurableObject<AppEnv> {
 		}
 		const body = typeof input.body === "string" ? input.body : "";
 		if (Array.from(body).length > MAX_BODY_CHARS) {
+			await this.removeAttachment(publicBinding, rawAttachmentKey);
 			throw new ChatError(
 				400,
 				"body_too_long",
 				`Messages are limited to ${MAX_BODY_CHARS} characters`,
 			);
 		}
-		const attachment = await this.validateAttachment(
-			channel.id,
-			input.attachment,
-			input.publicBinding,
-		);
-		if (!attachment && !body.trim()) {
+		const hasAttachment =
+			input.attachment !== null && input.attachment !== undefined;
+		if (hasAttachment && !rawAttachmentKey) {
+			throw new ChatError(400, "invalid_attachment", "Invalid attachment");
+		}
+		if (!hasAttachment && !body.trim()) {
 			throw new ChatError(400, "empty_message", "Message is empty");
 		}
 
@@ -518,6 +820,7 @@ export class ChatRoom extends DurableObject<AppEnv> {
 			rawClientId && rawClientId.length <= 64
 				? rawClientId
 				: crypto.randomUUID();
+		const key = this.pendingKey(input.memberId, clientId);
 
 		// Idempotency comes before the rate limit: a retried send must return
 		// the message it already stored, not spend another allowance.
@@ -532,30 +835,74 @@ export class ChatRoom extends DurableObject<AppEnv> {
 			}
 			return { message: messageJson(existing), duplicate: true };
 		}
+		const pendingExisting = this.pendingByKey.get(key);
+		if (pendingExisting) return await pendingExisting.promise;
+
+		const attachment = await this.validateAttachment(
+			channel.id,
+			input.attachment,
+			publicBinding,
+		);
+
+		// Re-check after the awaited head(): a concurrent retry may have won.
+		const racedExisting = this.row<MessageRow>(
+			"SELECT * FROM messages WHERE member_id = ? AND client_id = ?",
+			input.memberId,
+			clientId,
+		);
+		if (racedExisting) {
+			if (racedExisting.deleted_at !== null) {
+				throw new ChatError(409, "message_deleted", "Message was deleted");
+			}
+			return { message: messageJson(racedExisting), duplicate: true };
+		}
+		const racedPending = this.pendingByKey.get(key);
+		if (racedPending) return await racedPending.promise;
 
 		const now = Date.now();
-		const shortCount = Number(
-			this.row<{ n: number }>(
-				"SELECT COUNT(*) AS n FROM messages WHERE member_id = ? AND created_at > ?",
-				input.memberId,
-				now - RATE_SHORT_WINDOW_MS,
-			)?.n ?? 0,
+		const pendingEntries = this.pending.filter(
+			(entry) => entry.memberId === input.memberId,
 		);
+		const shortCount =
+			Number(
+				this.row<{ n: number }>(
+					"SELECT COUNT(*) AS n FROM messages WHERE member_id = ? AND created_at > ?",
+					input.memberId,
+					now - RATE_SHORT_WINDOW_MS,
+				)?.n ?? 0,
+			) +
+			pendingEntries.filter(
+				(entry) => entry.receivedAt > now - RATE_SHORT_WINDOW_MS,
+			).length;
 		if (shortCount >= RATE_SHORT_MAX) {
+			await this.removeAttachment(
+				publicBinding,
+				attachment?.key,
+				attachment?.size,
+			);
 			throw new ChatError(
 				429,
 				"rate_limited",
 				"You are sending messages too quickly",
 			);
 		}
-		const longCount = Number(
-			this.row<{ n: number }>(
-				"SELECT COUNT(*) AS n FROM messages WHERE member_id = ? AND created_at > ?",
-				input.memberId,
-				now - RATE_LONG_WINDOW_MS,
-			)?.n ?? 0,
-		);
+		const longCount =
+			Number(
+				this.row<{ n: number }>(
+					"SELECT COUNT(*) AS n FROM messages WHERE member_id = ? AND created_at > ?",
+					input.memberId,
+					now - RATE_LONG_WINDOW_MS,
+				)?.n ?? 0,
+			) +
+			pendingEntries.filter(
+				(entry) => entry.receivedAt > now - RATE_LONG_WINDOW_MS,
+			).length;
 		if (longCount >= RATE_LONG_MAX) {
+			await this.removeAttachment(
+				publicBinding,
+				attachment?.key,
+				attachment?.size,
+			);
 			throw new ChatError(
 				429,
 				"rate_limited",
@@ -563,47 +910,81 @@ export class ChatRoom extends DurableObject<AppEnv> {
 			);
 		}
 
-		const id = crypto.randomUUID();
-		try {
-			this.sql.exec(
-				`INSERT INTO messages
-				   (id, channel_id, client_id, member_id, name, body,
-				    attachment_key, attachment_name, attachment_size, created_at, is_admin)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				id,
-				channel.id,
-				clientId,
-				input.memberId,
-				memberName,
-				body,
-				attachment?.key ?? null,
-				attachment?.name ?? null,
-				attachment?.size ?? null,
-				now,
-				admin ? 1 : 0,
+		const nowMs = Date.now();
+		const slotMs = Math.max(nowMs, this.lastSlotMs + 1);
+		if (this.pending.length >= MAX_PENDING_MESSAGES) {
+			await this.removeAttachment(
+				publicBinding,
+				attachment?.key,
+				attachment?.size,
 			);
-		} catch {
-			// A concurrent retry can win the UNIQUE(member_id, client_id) race
-			// while an awaited head() yielded the object. Return that row.
-			const raced = this.row<MessageRow>(
-				"SELECT * FROM messages WHERE member_id = ? AND client_id = ?",
-				input.memberId,
-				clientId,
+			throw new ChatError(
+				429,
+				"queue_full",
+				"Chat message queue is full, retry shortly",
 			);
-			if (raced) {
-				return { message: messageJson(raced), duplicate: true };
-			}
-			throw new ChatError(500, "message_failed", "Could not store message");
+		}
+		if (slotMs - nowMs > MAX_PENDING_WAIT_MS) {
+			await this.removeAttachment(
+				publicBinding,
+				attachment?.key,
+				attachment?.size,
+			);
+			throw new ChatError(
+				429,
+				"queue_timeout",
+				"Chat message queue wait exceeded",
+			);
+		}
+		this.lastSlotMs = slotMs;
+
+		const base = {
+			channelId: channel.id,
+			clientId,
+			memberId: input.memberId,
+			name: memberName,
+			body,
+			attachment,
+			admin,
+		};
+		if (slotMs <= Date.now()) {
+			const stored = this.insertMessageAt(base, slotMs);
+			if (stored.duplicate) return stored;
+			this.upsertMember(input.memberId, memberName, stored.message.createdAt);
+			this.broadcast(channel.id, {
+				type: "message",
+				message: stored.message,
+			});
+			return stored;
 		}
 
-		this.upsertMember(input.memberId, memberName, now);
-		const stored = this.row<MessageRow>(
-			"SELECT * FROM messages WHERE id = ?",
-			id,
-		);
-		const message = messageJson(stored as MessageRow);
-		this.broadcast(channel.id, { type: "message", message });
-		return { message, duplicate: false };
+		let resolve!: (result: PostMessageResult) => void;
+		let reject!: (error: ChatError) => void;
+		const promise = new Promise<PostMessageResult>((res, rej) => {
+			resolve = res;
+			reject = rej;
+		});
+		const entry: PendingEntry = {
+			key,
+			channelId: channel.id,
+			memberId: input.memberId,
+			name: memberName,
+			body,
+			attachment,
+			publicBinding,
+			admin,
+			clientId,
+			receivedAt,
+			slotMs,
+			cancelled: false,
+			resolve,
+			reject,
+			promise,
+		};
+		this.pending.push(entry);
+		this.pendingByKey.set(key, entry);
+		this.schedulePendingTimer();
+		return await promise;
 	}
 
 	deleteMessage(messageId: string, actorId: string, admin: boolean) {
@@ -649,7 +1030,7 @@ export class ChatRoom extends DurableObject<AppEnv> {
 		};
 	}
 
-	clearChannel(channelId: string) {
+	async clearChannel(channelId: string) {
 		const channel = this.requireChannel(channelId);
 		const cleared = Number(
 			this.row<{ n: number }>(
@@ -658,6 +1039,7 @@ export class ChatRoom extends DurableObject<AppEnv> {
 			)?.n ?? 0,
 		);
 		this.sql.exec("DELETE FROM messages WHERE channel_id = ?", channel.id);
+		await this.cancelPendingForChannel(channel.id);
 		this.broadcast(channel.id, {
 			type: "channel_cleared",
 			channel: channel.id,
@@ -728,6 +1110,9 @@ export class ChatRoom extends DurableObject<AppEnv> {
 						admin: body.admin === true,
 						publicBinding: url.searchParams.get("pb") || "PUBLIC_BUCKET",
 					});
+					if ("cancelled" in result) {
+						return jsonResponse({ success: true, cancelled: true });
+					}
 					return jsonResponse(result, 201);
 				}
 			}
@@ -751,7 +1136,7 @@ export class ChatRoom extends DurableObject<AppEnv> {
 			}
 			const clearRoute = path.match(/^\/channels\/([^/]+)\/clear$/);
 			if (clearRoute && request.method === "POST") {
-				const result = this.clearChannel(
+				const result = await this.clearChannel(
 					decodeURIComponent(clearRoute[1] as string),
 				);
 				return jsonResponse(result);
@@ -761,7 +1146,7 @@ export class ChatRoom extends DurableObject<AppEnv> {
 				const body = (await request.json().catch(() => ({}))) as {
 					archived?: boolean;
 				};
-				const result = this.archiveChannel(
+				const result = await this.archiveChannel(
 					decodeURIComponent(archiveRoute[1] as string),
 					body.archived !== false,
 				);
@@ -968,6 +1353,15 @@ export class ChatRoom extends DurableObject<AppEnv> {
 						attachment: payload.attachment,
 						publicBinding: attachment.publicBinding,
 					});
+					if ("cancelled" in result) {
+						this.sendTo(ws, {
+							type: "ack",
+							clientId: clientId ?? null,
+							cancelled: true,
+							message: null,
+						});
+						break;
+					}
 					this.sendTo(ws, {
 						type: "ack",
 						clientId: clientId ?? null,

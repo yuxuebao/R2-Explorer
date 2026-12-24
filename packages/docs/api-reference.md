@@ -322,12 +322,14 @@ with the same channel shape as `GET /chat/channels`.
 
 Archive or unarchive a channel. Body: `{ "archived": true }` (an empty body
 means archive). Archived channels stay readable but refuse new messages with
-`409 channel_archived`. Returns `{ channel }`.
+`409 channel_archived`. Archiving cancels pending messages for the channel
+(their senders receive `{ success: true, cancelled: true }` and their uploaded
+attachments are removed). Returns `{ channel }`.
 
 ### `POST /api/public/chat/channels/:id/clear`
 
-Delete every message in the channel and sweep its attachments from the public
-space. Returns `{ success, cleared, deletedObjects, more }`; `more: true` means
+Delete every message in the channel, cancel its pending messages and sweep its
+attachments from the public space. Returns `{ success, cleared, deletedObjects, more }`; `more: true` means
 the attachment sweep hit its per-call limit (20,000 objects) and should be
 repeated.
 
@@ -347,21 +349,23 @@ Errors are JSON `{ "error": "<code>", "message": "…" }` with codes such as
 `invalid_channel_name` / `empty_message` / `body_too_long` (`400`),
 `channel_not_found` / `message_not_found` (`404`), `channel_limit` /
 `channel_archived` / `message_deleted` / `forbidden` (`409` or `403`) and
-`rate_limited` (`429`). Missing credentials answer `401`, read-only mode answers
+`rate_limited` / `queue_full` / `queue_timeout` (`429`). Missing credentials answer `401`, read-only mode answers
 `403`, and a deployment without the `CHAT_ROOM` Durable Object binding answers
 `503`.
 
 A **channel** is `{ id, name, createdBy, createdAt, archivedAt, messageCount }`;
 a **message** is `{ id, seq, channel, memberId, name, body, attachment, createdAt, fromAdmin }`
 where `attachment` is `null` or `{ key, name, size }`. Timestamps are
-milliseconds since the epoch.
+milliseconds since the epoch. `id` is a 15-digit UTC+8 millisecond timestamp of
+the message's actual push time; the room publishes at most one message per
+millisecond globally and `createdAt` matches the id timestamp.
 
 | Method | Path | Request | Response |
 | --- | --- | --- | --- |
 | `GET` | `/chat/channels` | — | `{ channels: [channel] }`, `general` first |
 | `POST` | `/chat/channels` | `{ "name": "…" }` | `201` `{ channel, created: true }`, or `200` `{ channel, created: false }` when the name already exists; `409 channel_limit` past the cap |
 | `GET` | `/chat/channels/:id/messages` | query `before`, `after` (message id), `limit` (default 50, max 100) | `{ channel, messages: [message], hasMore }`; `:id` accepts the channel id or name |
-| `POST` | `/chat/channels/:id/messages` | `{ clientId, body, name?, attachment?: { key, name } }` | `201` `{ message }`; a retry with the same `clientId` returns `{ message, duplicate: true }` |
+| `POST` | `/chat/channels/:id/messages` | `{ clientId, body, name?, attachment?: { key, name } }` | `201` `{ message }`; a retry with the same `clientId` returns `{ message, duplicate: true }`; if the channel is cleared/archived while queued, `200` `{ success: true, cancelled: true }` |
 | `DELETE` | `/chat/messages/:id` | — | `{ success: true }` (author or administrator); deletes the attachment too |
 | `GET` | `/chat/ws` | WebSocket upgrade, `?name=` display name | `101` upgrade; `426` without `Upgrade: websocket`; `403` when `Origin` does not match the Worker host or a non-administrator uses an `admin-` name |
 

@@ -125,7 +125,7 @@
               <div class="chat-meta">
                 <span class="chat-author">{{ message.name }}</span>
                 <q-badge v-if="message.fromAdmin" color="primary" label="admin" />
-                <span class="chat-time">{{ formatTime(message.createdAt) }}</span>
+                <span class="chat-id" :title="formatTime(message.createdAt)">#{{ message.id }}</span>
                 <q-btn
                   v-if="canDelete(message)"
                   flat
@@ -958,6 +958,7 @@ export default defineComponent({
 }
 .chat-meta {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   font-size: 12px;
@@ -965,6 +966,11 @@ export default defineComponent({
 }
 .chat-author {
   font-weight: 600;
+}
+.chat-id {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  word-break: break-all;
+  overflow-wrap: anywhere;
 }
 .chat-body {
   white-space: pre-wrap;
