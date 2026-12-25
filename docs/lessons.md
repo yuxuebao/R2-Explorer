@@ -61,6 +61,16 @@
 - **根因**: R2 delimited list 不返回子目录元数据；免费版 Worker 仅 50 subrequest/请求。
 - **解决方案**: 共用 `foundation/folderWalk.ts`；ZIP 限制 1000 条 / 1 GB；目录大小仅在点击 Size 排序时查询，页预算 5 页、结果缓存 60s、超出标 `partial` 显示下界。
 
+### [2026-12-25] 公共空间读/管理路径的错口令须走共享失败计数，但空凭据不计入
+- **现象**: 读路径 `resolvePublicAccess` 与管理端点 `requirePublicManager` 带错 `X-Upload-Key` 未计入 10/10min/IP 失败预算，可绕过限流；反之若把空 header 直接送进 `verifyPublicPasswordWithLimit`，匿名探针 `/public/config`、`/public/session` 会不断 `recordRateLimitHit`，连带把同 IP 的 `/public/auth` 锁死。
+- **根因**: 限流原先只在 `/public/auth` 与写路径执行；空 header 表示匿名访客而非一次猜口令，不能与带 key 的请求共用失败记账。
+- **解决方案**: 读/管理路径统一调用 `verifyPublicPasswordWithLimit`，调用前先判 `provided &&`；登录、读、写、管理共享一个 `pub-key:${clientKey}` 计数，防止切换路径放大每 IP 预算。
+
+### [2026-12-25] 探测端点须把共享口令预算的 429 收敛为既定 200 响应
+- **现象**: 口令失败预算耗尽后，`/public/config`、`/public/session` 把 `resolvePublicAccess` 抛出的 429 纯文本透出，泄漏限流状态并破坏文档承诺的 200 访客响应。
+- **根因**: `resolvePublicAccess` 对带 key 的锁定请求抛 `HTTPException(429)`，探测端点未拦截即冒泡。
+- **解决方案**: 两处仅精确吞掉 `error instanceof HTTPException && error.status === 429` 并回落 `access = null`（其余异常重抛），保持 200 访客结构；带 key 的失败仍计入共享预算。
+
 ## Dashboard 与测试
 
 ### [2026-12-14] Quasar QTable 本地排序不会触发 `request` 事件

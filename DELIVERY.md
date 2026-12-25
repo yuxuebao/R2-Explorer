@@ -81,7 +81,7 @@ curl -u "$R2_USER:$R2_PASS" -r 0-99 -s -o /dev/null -D - \
 wrangler r2 bucket lifecycle list my-public-bucket
 ```
 
-涉及公共空间或聊天的改动必须额外检查：匿名 `/pub`、`/chat/channels`、`/chat/ws` 返回 401；`/public/config` 未登录只返回 `enabled/authenticated/authRequired`；管理员 `POST /api/public/session` 拿到 `r2e_public_session` Cookie 后 `/pub` 与 `/chat/channels` 为 200，`/chat/ws` 带 Cookie 且同源 `Origin` 握手返回 101；错口令 10 次/10 分钟后 429（读、写、登录、管理共享每 IP 每 isolate 的连续补充计数，不带口令的匿名探测不计数）；部署日志出现 `env.CHAT_ROOM (ChatRoom)` 绑定；公共桶存在 `share/` 前缀的 30 天生命周期规则（`expire-public`）。
+涉及公共空间或聊天的改动必须额外检查：匿名 `/pub`、`/chat/channels`、`/chat/ws` 返回 401；`/public/config` 未登录只返回 `enabled/authenticated/authRequired`；管理员 `POST /api/public/session` 拿到 `r2e_public_session` Cookie 后 `/pub` 与 `/chat/channels` 为 200，`/chat/ws` 带 Cookie 且同源 `Origin` 握手返回 101；错口令 10 次/10 分钟后 429（读、写、登录、管理共享每 IP 每 isolate 的连续补充计数，不带口令的匿名探测不计数；管理端点仅在设置了自定义口令时才校验并计入，默认口令下直接放行）；部署日志出现 `env.CHAT_ROOM (ChatRoom)` 绑定；公共桶存在 `share/` 前缀的 30 天生命周期规则（`expire-public`）。
 
 ### 5. 发布（默认不发版）
 

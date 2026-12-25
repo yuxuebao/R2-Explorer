@@ -47,7 +47,7 @@ Two runtime rules matter for API callers:
 | `/pub`, `/pub/*`, `/public/*` | `requestLimitPerDay` / day / IP, default 600 | one shared daily counter for the public space; editable in settings |
 | Public-space writes | `writeLimitPerDay` / day / IP, default 200 | upload, delete, move and folder changes; listings are not writes |
 | Public-space upload bytes | `uploadBytesPerDay` / day / IP, default 200 MB | every upload charges its full size, including overwrites |
-| Wrong space passwords | 10 / 10 minutes / IP | `/public/auth`, `X-Upload-Key` on `/pub*`, `/chat/*` and `/api/public/*`, plus wrong keys sent to `/public/config` and `/public/session`, share one failure counter; keyed endpoints then answer `429` with `Retry-After`, while `/public/config` and `/public/session` always return their `200` visitor response. Requests without a key are anonymous probes and do not spend it |
+| Wrong space passwords | 10 / 10 minutes / IP | `/public/auth`, `X-Upload-Key` on `/pub*`, `/chat/*` and `/api/public/*`, plus wrong keys sent to `/public/config` and `/public/session`, share one failure counter; keyed endpoints then answer `429` with `Retry-After`, while `/public/config` and `/public/session` always return their `200` visitor response. Requests without a key are anonymous probes and do not spend it. `/api/public/*` management endpoints check the password and spend this counter only when a custom space password is set; with the shipped default password, `requirePublicManager` lets them through |
 | Chat message sends | 10 / 10 seconds and 30 / minute per member | Durable Object; `429 rate_limited`; includes pending messages |
 
 These limits are enforced by per-IP token buckets in each Worker isolate: tokens

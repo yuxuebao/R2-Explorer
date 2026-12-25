@@ -69,6 +69,6 @@ wrangler deploy
 
 ## `429` in the public space
 
-**Cause:** One of the public-space allowances was spent: the daily request counter (`/pub`, `/pub/*`, `/public/*`, default 600 per address), the daily write counter (default 200), the daily upload-byte allowance (default 200 MB), ten wrong space passwords per ten minutes (one shared counter for `/public/auth`, `X-Upload-Key` reads/writes and `/api/public/*` management; requests with no key are anonymous probes and do not spend it), or the chat message rate (10 per 10 seconds, 30 per minute per member). The public-space counters are continuously refilling token buckets kept per Worker isolate.
+**Cause:** One of the public-space allowances was spent: the daily request counter (`/pub`, `/pub/*`, `/public/*`, default 600 per address), the daily write counter (default 200), the daily upload-byte allowance (default 200 MB), ten wrong space passwords per ten minutes (one shared counter for `/public/auth`, `X-Upload-Key` reads/writes and `/api/public/*` management — the last only when a custom space password is set, since with the shipped default password `requirePublicManager` lets management through; requests with no key are anonymous probes and do not spend it), or the chat message rate (10 per 10 seconds, 30 per minute per member). The public-space counters are continuously refilling token buckets kept per Worker isolate.
 
 **Fix:** Wait for the `Retry-After` interval or raise the editable limits from the dashboard settings. See [Free-tier usage budget](./free-tier-budget.md).
