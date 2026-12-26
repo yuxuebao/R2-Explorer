@@ -65,7 +65,8 @@ check_changeset() {
 	fi
 
 	# @changesets/git 内部调用 git diff --no-relative；git < 2.3x 没有该选项。
-	# 老机器上退化为「至少有一个 changeset 文件」，CI（ubuntu-latest）仍做完整校验。
+	# 老机器上退化为「至少有一个 changeset 文件」。注意 CI 不校验 changeset
+	#（changeset-check.yml 已删除），本地 check:changeset 是唯一校验。
 	if git diff --name-only --no-relative HEAD >/dev/null 2>&1; then
 		pnpm exec changeset status --since="$CHECK_REF"
 		return
@@ -82,7 +83,7 @@ check_changeset() {
 		printf 'verify.sh: 未找到 changeset；运行 pnpm changeset 或 pnpm changeset --empty\n' >&2
 		return 1
 	fi
-	printf 'verify.sh: %s 不支持 --no-relative，跳过 status；发现 %d 个 changeset，CI 将完整校验\n' "$(git --version)" "$count"
+	printf 'verify.sh: %s 不支持 --no-relative，跳过 changeset status（CI 不校验 changeset）；发现 %d 个 changeset，请人工核对只声明 r2-explorer\n' "$(git --version)" "$count"
 }
 
 case "$MODE" in

@@ -19,10 +19,17 @@ You can read the full [documentation here](https://r2explorer.com/).
 
 ## Updating the instance
 
-Install latest version
+> **Fork note (`yuxuebao/R2-Explorer`)**: `npm install r2-explorer@latest` installs the **upstream** npm package
+> (`G4brym/R2-Explorer`), not this fork's code, and this fork never publishes its tags to npm. If you want the
+> fork's build, download the release `.tgz` from the fork's GitHub Releases and install that file instead.
+> Also note that syncing the fork (`Sync fork`) does **not** auto-deploy: `deploy.yml` is manual-only.
+
+Install latest upstream version (or replace with `./r2-explorer-<version>.tgz` for a fork release tarball)
 
 ```bash
 npm install r2-explorer@latest --save
+# or for a fork release tarball:
+# npm install ./r2-explorer-<version>.tgz --save
 ```
 
 Deploy to Cloudflare Workers
