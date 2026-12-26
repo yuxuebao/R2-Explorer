@@ -358,6 +358,12 @@ Two consequences worth knowing:
   expire — up to 30 days. Watch the remaining room shown in the dashboard.
 - A folder marker is a zero-byte object under the same prefix, so empty folders
   disappear after 30 days. Files inside them are unaffected.
+- Notes (`share/notes/*.md`) and chat attachments (`share/chat/…`) also live under
+  `share/`. They expire 30 days after their last write and are all removed by the
+  dashboard's **Clear public space** action, which deletes the whole `share/`
+  prefix without exemptions. Expiring chat attachments show as expired in the UI
+  by design, but keep a separate backup of any long-lived notes you cannot afford
+  to lose and check it before clearing the space.
 
 ## Notes and editing
 

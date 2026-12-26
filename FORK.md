@@ -18,7 +18,7 @@ distribution），**不是上游的镜像，也不向上游 npm 包回传**。�
 
 - 改名要同步改动 7 处（两个 workspace 包名、根 `package.json` 的 `--filter`、`template/wrangler.toml`
   的 assets 路径、`prepareDeploy.js` 的默认 worker 名、`.changeset/config.json` 的 `ignore`、
-  `docs/getting-started/*`），而这些文件恰好位于上游改动最频繁的一档，每次同步都要在此解冲突；
+  `packages/docs/getting-started/*`），而这些文件恰好位于上游改动最频繁的一档，每次同步都要在此解冲突；
 - 改名会让「把共享核心提回上游」的 patch 里夹带纯改名差异，PR 不可直接采纳；
 - 现状下 npm 上的 `r2-explorer` 仍是上游的包，本仓库不发布同名包，二者不会互相覆盖。
 
@@ -91,14 +91,16 @@ git push origin develop          # 只推 develop，不碰 main
 3. `modules/buckets/copyObject.ts` / `moveObject.ts` / 文件夹批量操作；
 4. `.github/workflows/*` 与 `scripts/verify.sh`。
 
-提交上游的做法（保持 PR 干净，不带 fork 专属内容）：
+提交上游的做法（保持 PR 干净，不带 fork 专属内容）。**这是「不开 PR、不推临时远端分支」原则的唯一例外，必须先得到维护者明确授权才执行**；PR 在 GitHub 上合并或关闭后，必须立即删除 `origin` 上的临时远端分支，使 `origin` 平时始终只有 `develop` 与 `main` 两条分支：
 
 ```bash
-git switch -c pr/<topic> upstream/main          # 从上游头开分支，不是从 develop
+git fetch upstream
+git switch -c pr/<topic> upstream/main          # 从上游头开本地分支，不是从 develop
 git cherry-pick <commit>                        # 只摘该能力，解掉 public-space 依赖
 git diff --stat upstream/main                   # 确认 fork 专属文件未进入
-git push origin pr/<topic>                      # 推到自己的 fork
-# 在 GitHub 上向 G4brym/R2-Explorer 开 PR
+git push origin pr/<topic>                      # 推到自己的 fork（临时远端分支）
+# 在 GitHub 上向 G4brym/R2-Explorer 开 PR；合并/关闭后立即清理远端临时分支：
+git push origin --delete pr/<topic> && git branch -D pr/<topic>
 ```
 
 `FORK.md`、`.github/workflows/fork-release.yml`、`release:artifact` 脚本、`packages/worker/package.json`
@@ -109,8 +111,9 @@ git push origin pr/<topic>                      # 推到自己的 fork
 本仓库由 fork 维护者直接维护（无人审稿的 PR 流程），因此把「什么算可以合入」写成可执行的判据，
 而不是依赖记忆：
 
-**单一工作线 `develop`**：所有开发、修复、上游同步都落在 `develop` 上，推送到远端也只推
-`develop`。`feat/*` 分支按需临时存在，合并后即删，不作为长期同线分支。
+**单一工作线 `develop`**：所有开发、修复、上游同步都落在 `develop` 上，日常推送到远端也只推
+`develop`。不建 `feat/*` 或临时远端分支，不开面向本仓库的 Pull Request；唯一例外是上一节经
+维护者明确授权的「向上游贡献补丁」临时 `pr/<topic>` 分支，用完（PR 合并或关闭）即删。
 
 **`main` 是发布快照，不自动跟进**：`develop` 有新提交**不会**自动合并到 `main`。仅当维护者
 明确要求「发版 / 出快照」时，才执行一次快进：
@@ -142,12 +145,15 @@ git status --porcelain      # 必须为空
 验证门的 `develop` 提交并推送，再在 `main` 的该提交上打标签；`develop` 是开发分支，不在
 `develop` 上打发布标签（标签不在 `main` 上时工作流会拒绝）。
 
-**回滚**：优先 `git revert <sha>`（保留历史，可再次前进）；确需把分支整体退回旧提交时用
-`git push --force-with-lease origin <sha>:<branch>`，不用裸 `--force`，避免覆盖他处推送。
+**回滚**：代码历史回滚统一用 `git revert <sha>`（生成新提交、保留历史并推 `develop`，验证后推送）；
+线上运行版本回滚用 `Deploy`（`ref=<已验证 SHA>`）把部署产物切回历史提交，**不回退 Git 分支历史**。
+禁止用 `git push --force` 或 `git push --force-with-lease` 回退远端 `develop`/`main`（`develop`/`main`
+当前无 ruleset 阻止强推，此禁令与 `AGENTS.md`、`CONTRIBUTING.md` 一致，必须靠纪律遵守）。
 
-**变更记账**：用户可见的行为改动写一份 changeset；fork 专属内容（`FORK.md`、
-`.github/workflows/fork-release.yml`、`release:artifact` 脚本、包元数据改向本仓库）不写 changeset，
-因为它们不对应任何发行版本。
+**变更记账**：用户可见的行为/配置/文档站改动写普通 changeset；fork 专属内容（`FORK.md`、
+`.github/workflows/fork-release.yml`、`release:artifact` 脚本、包元数据改向本仓库）及纯文档/内部改动
+**同样必须随推送附带 `pnpm changeset --empty` 空 changeset**，以满足 `CONTRIBUTING.md`「每次推送
+至少包含一个 changeset 文件」和 `pnpm check:changeset` 门禁；空 changeset 只过门禁，不驱动版本号。
 
 **本机环境事实**（换机需重做，否则验证门会假失败）：
 

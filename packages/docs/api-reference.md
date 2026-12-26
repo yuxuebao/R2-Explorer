@@ -166,19 +166,29 @@ Create an empty folder marker. Body: `{ "key": "<base64 folder key>" }`.
 ### `POST /api/buckets/:bucket/folder/move`
 
 Move a folder incrementally. Body: `{ "key": "<base64>", "destination":
-"<base64>", "limit": <number, optional> }`. Returns a `cursor` when more objects
-remain; repeat with the same body plus `cursor` until it is absent.
+"<base64>", "limit": <integer >=1, optional> }` (`cursor` is not accepted here).
+Returns `{ count, bytes, hasMore, cursor: null, restart }` (or `{ count: 0,
+bytes: 0, hasMore: false, cursor: null }` when no objects remain). Because moved
+objects leave the source prefix, `cursor` is always `null` (`restart: true` when
+more remain): repeat with the **same body and no `cursor`** while `hasMore` is
+`true`.
 
 ### `POST /api/buckets/:bucket/folder/copy`
 
-Copy a folder into another bucket incrementally. Body adds a required
-`destinationBucket` binding to the folder/move fields, plus an optional `cursor`.
-Repeat with `cursor` until it is absent.
+Copy a folder into another bucket incrementally. Body: `{ "key": "<base64>",
+"destination": "<base64>", "destinationBucket": "<binding>", "cursor":
+"<string, optional>", "limit": <integer >=1, optional> }`. `destinationBucket`
+must differ from the path `:bucket` (same-bucket copy answers `400`). Returns
+`{ count, bytes, hasMore, cursor }`; pass the returned `cursor` on the next call
+and repeat while `hasMore` is `true` (omit `cursor` on the first call).
 
 ### `POST /api/buckets/:bucket/folder/delete`
 
-Delete a folder incrementally. Body: `{ "key": "<base64>", "limit": <number,
-optional> }`. Returns a `cursor` while objects remain.
+Delete a folder incrementally. Body: `{ "key": "<base64>", "limit": <integer >=1,
+optional> }`. Like move, returns `{ count, bytes, hasMore, cursor: null,
+restart }` (or `{ count: 0, bytes: 0, hasMore: false, cursor: null }` when empty)
+and `cursor` is always `null`: repeat with the **same body and no `cursor`**
+while `hasMore` is `true`.
 
 ### `GET /api/buckets/:bucket/folder-sizes`
 
@@ -220,7 +230,8 @@ Body: `{ "uploadId": "<id>", "parts": [{ "etag": "<etag>", "partNumber": 1 }],
 
 ### `POST /api/buckets/:bucket/:key/share`
 
-Create a shareable link. `:key` is a plain path parameter. Body:
+Create a shareable link. `:key` must be the **base64-encoded UTF-8** object key
+(not plain text; malformed base64 returns `400`). Body:
 
 | Field | Type | Notes |
 | --- | --- | --- |
