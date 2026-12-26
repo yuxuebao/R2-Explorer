@@ -7,7 +7,7 @@
 | 阶段 | 分支/动作 | 产物 |
 | --- | --- | --- |
 | 开发 | `develop`（直接在 `develop` 工作，不开功能分支） | 提交、变更集、测试 |
-| 预发布 | `workflow_dispatch` 触发 Deploy（`ref=develop`） | 独立 Worker 部署，供冒烟验证 |
+| 生产部署（手动验证） | `workflow_dispatch` 触发 Deploy（`ref=develop`） | 部署到线上生产 Worker（无独立预发布环境），供部署后冒烟与回滚验证 |
 | 发布候选 | `main`（仅在维护者要求发版时从 `develop` 快进） | 可打标签的提交 |
 | 正式发布 | 打 `v<version>` 或 `v<upstream-version>-fork.<n>` 标签 | `fork-release.yml` 产 tarball artifact + GitHub Release，**不进 npm** |
 | 回退 | Deploy（`ref=<已验证 SHA>`） | Worker 回滚到指定提交 |
@@ -39,9 +39,11 @@ pnpm verify         # 再加 E2E，交付前必跑
 
 再次跑 `pnpm verify`，生成 changeset（纯文档/内部改动用 `pnpm changeset --empty`）并通过 `pnpm check:changeset`，然后直接 `git push origin develop`（本地用户直接指派的任务在授权范围内不再逐次确认；多 Agent 共用工作区按聊天室 `[CLAIM]` 认领约定串行）。push 后 CI 运行 `Build`（lint、build、单测、打包、E2E）；changeset 由本地 `pnpm check:changeset` 校验（PR 专用的 `changeset-check.yml` 已删除，见 ADR 0009）。
 
-### 4. 预发布部署与冒烟
+### 4. 生产部署与线上冒烟
 
-部署与回滚须经本地用户确认（或聊天室确认门 `admin-*` 确认）；如本地用户已书面预授权可直接回滚并在完成后报告，预授权记入 `PROJECT_INFO`。
+本 fork **没有独立预发布 Worker**：手动运行 Deploy 会直接替换线上生产 Worker（`vars.R2EXPLORER_WORKER_NAME` 指向的同一个 Worker）。部署前以本地 `pnpm verify` 与 Build CI 绿灯把关，部署后立即执行下方线上冒烟；若冒烟异常，立即用下方回滚命令把 `ref` 指回上一个已验证的提交 SHA。push 到 `develop`/`main` 不会触发本步骤。
+
+部署与回滚须经本地用户确认（或聊天室确认门中服务端标记 `fromAdmin: true` 的 `admin-*` 新消息按确认门规则确认）；如本地用户已书面预授权可直接回滚并在完成后报告，预授权记入 `PROJECT_INFO`。
 
 在 GitHub Actions 页面手动运行 **Deploy**，或用 CLI：
 
@@ -158,7 +160,7 @@ gh workflow run deploy.yml -f ref=<good-commit-sha>
 - [ ] `pnpm verify` 全绿，`pnpm check:changeset` 通过，push 后 `Build` CI 绿
 - [ ] changeset 已生成（内部/文档为 `--empty`）
 - [ ] 提交带 `Agent:`/`Task:` trailer，已发 `[RESULT]`，`PROJECT_INFO` 已更新
-- [ ] 预发布部署完成，认证 / 公共空间门禁 / 聊天 / Range 冒烟通过
+- [ ] 生产 Worker 部署完成，认证 / 公共空间门禁 / 聊天 / Range 冒烟通过
 - [ ] 权限相关改动覆盖未登录访客 / 口令成员 / 管理员 / readonly 四种情形
 - [ ] 部署日志出现 `CHAT_ROOM` 绑定，公共桶 `share/` 生命周期规则存在
 - [ ] 文档与模板版本同步

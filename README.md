@@ -160,7 +160,7 @@ We're actively working on these exciting features:
 We welcome contributions! Whether it's bug fixes, new features, or documentation improvements:
 
 1. Read the [协作规范](CONTRIBUTING.md) — branch naming, commit convention, changesets and test gates.
-2. Read the [交付流程](DELIVERY.md) — develop integration, staging smoke tests, release and rollback.
+2. Read the [交付流程](DELIVERY.md) — develop integration, production deploy smoke tests, release and rollback.
 3. Fork the repository, create a feature branch from `develop`, run `pnpm verify`, then open a Pull Request.
 
 ## Support
