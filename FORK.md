@@ -52,7 +52,8 @@ pnpm --filter r2-explorer package            # 产出 r2-explorer-<version>.tgz
 - 打包时由 `.github/workflows/fork-release.yml` 从 tag 派生版本写入 `package.json`，只影响该次 CI 的
   checkout，不回写仓库；
 - 语义：`1.2.0-fork.n` 与 npm 上的 `1.2.0` **不等价**，禁止互相替换。
-- 维护者也可以使用纯 `v<version>` 标签（如 `v1.3.1`）发布；打包版本取标签去掉 `v` 的部分。
+- 维护者也可以使用纯 `v<version>` 标签（如 `v1.3.3`）发布；打包版本取标签去掉 `v` 的部分（工作流两种格式均支持）。
+- **版本与 Changesets 解耦**：本 fork 从不运行 `changeset version` / `changeset publish`，changeset 文件只作每次推送的变更记录与 `check:changeset` 门禁凭据，不驱动版本号和 CHANGELOG；每次正式发版后将已发布的非空 changeset 归档到 `docs/changeset-archive/` 或删除（详见 `DELIVERY.md`「版本规则」）。
 
 不在仓库里手改该 `version` 字段：workspace 包的版本变更会让 pnpm 判定依赖状态过期，下一次
 `pnpm <script>` 会先尝试 `pnpm install`。本机（银河麒麟 V10 SP1）的 install 被安全组件拦截，
@@ -124,17 +125,19 @@ git switch main && git merge --ff-only develop && git push origin main
 
 平时 `main` 落后于 `develop` 是正常状态，不是待办。
 
-**合入前验证门**（单一命令，等价于 lint + unit + build + e2e；`CONTRIBUTING.md` 与 `DELIVERY.md`
-描述同一道门，两者以 `scripts/verify.sh` 的实际行为为准）：
+**合入前验证门**（默认 `verify:quick`，命中 UI/公共空间/聊天/鉴权/权限、配额限流、跨包协议或依赖升级时跑全量
+`verify`；`CONTRIBUTING.md` 与 `DELIVERY.md` 与此一致，以 `scripts/verify.sh` 的实际行为为准）：
 
 ```bash
-pnpm verify                 # = scripts/verify.sh：lint + unit + build + e2e
-pnpm verify:quick           # 迭代时：lint + unit + build
-git status --porcelain      # 必须为空
+pnpm verify:quick           # 日常默认：lint + unit + build
+pnpm verify                 # 高风险范围全量：lint + unit + build + e2e + e2e:auth
+git status --porcelain      # 提交后必须为空
 ```
 
-`pnpm hooks:install` 会装 `.githooks/`（commit-msg 校验 Conventional Commits，pre-push 对
-`develop`/`main` 跑 `verify:quick`），把门禁从「记得跑」变成「推不动就推不了」。
+`pnpm hooks:install` 会为本克隆启用 `.githooks/`（commit-msg 校验 Conventional Commits、scope 白名单、小写
+subject 和 `Agent:`/`Task:` trailer；pre-push 对 `develop`/`main` 跑 `verify:quick` 与 `check:changeset`）。
+钩子只在**已安装且未设 `VERIFY_ON_PUSH=0`** 的本克隆生效，也不是 GitHub 服务端强制（`develop`/`main` 无
+required-check ruleset），因此它把门禁前置到本地，但不能替代自觉运行全量 `pnpm verify` 与 CI 结果确认。
 
 **同步上游的节奏**：**按需触发，收到维护者通知才同步**——不设定时任务、不建自动同步流水线，
 也不在无人要求时主动 merge 上游。同步与日常推送都只落在 `develop`，不连带更新 `main`。上游安全
@@ -155,14 +158,14 @@ git status --porcelain      # 必须为空
 **同样必须随推送附带 `pnpm changeset --empty` 空 changeset**，以满足 `CONTRIBUTING.md`「每次推送
 至少包含一个 changeset 文件」和 `pnpm check:changeset` 门禁；空 changeset 只过门禁，不驱动版本号。
 
-**本机环境事实**（换机需重做，否则验证门会假失败）：
+**麒麟 V10 SP1 特定主机的环境事实**（仅适用于那台 Linux 主机，**不是通用仓库前提**；当前 Windows 维护工作区 git 为新版、`pnpm` 与 `changeset status` 均可直接运行，切勿把下表限制套到其他机器上）：
 
-| 事实 | 影响 |
+| 该麒麟主机的事实 | 影响 |
 | --- | --- |
-| git 2.25.1，无 `git diff --no-relative`（2.28+ 才有） | `changeset status` 本机跑不了，改用静态脚本校验 mixed changeset；CI 用新版 git 不受影响 |
-| `pnpm install` 被安全组件拦截（退出 255） | 不要手改 workspace 包的 `version`，会让 pnpm 判定依赖过期进而使 lint/build/test 全部不可用 |
-| workerd 需 glibc ≥ 2.32，本机为 2.31 | 所有命令统一走 `./scripts/dev-env.sh exec <cmd>` |
-| `rm` / `os.remove` 被 trash shim 拦在 `/data/.Trash-1000` 权限上 | 删未跟踪文件用 `git clean -f -- <显式路径>` |
+| 该机 git 2.25.1，无 `git diff --no-relative`（2.28+ 才有） | 该机 `changeset status` 退化为文件存在性检查，需人工核对只声明 `r2-explorer`；**CI 也不校验 changeset**，无 CI 兜底（新版 git 机器可直接跑 `pnpm check:changeset`） |
+| 该机 `pnpm install` 被安全组件拦截（退出 255） | 不要手改 workspace 包的 `version`（任何机器都遵守），避免触发依赖状态重算导致该机上 lint/build/test 不可用 |
+| 该机 glibc 为 2.31，而 workerd 需 ≥ 2.32 | 仅该机上命令需统一走其本地私有脚本 `./scripts/dev-env.sh exec <cmd>`（该脚本未入库，其他机器没有） |
+| 该机 `rm` / `os.remove` 被 trash shim 拦在 `/data/.Trash-1000` 权限上 | 仅该机上删未跟踪文件用 `git clean -f -- <显式路径>`（其他机器正常删除即可） |
 
 ## 署名与许可
 

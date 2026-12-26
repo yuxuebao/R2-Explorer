@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# pre-push — 推送 develop/main 前跑快速门禁，避免未验证代码进入集成分支。
+# pre-push — 推送 develop/main 前跑快速门禁与本地 changeset 校验（CI 不查 changeset）。
 set -euo pipefail
 
 if [ "${VERIFY_ON_PUSH-1}" = 0 ] || [ "${VERIFY_ON_PUSH-1}" = false ]; then
@@ -21,5 +21,6 @@ fi
 
 ROOT=$(git rev-parse --show-toplevel)
 cd "$ROOT"
-printf '[pre-push] 运行 pnpm verify:quick（VERIFY_ON_PUSH=0 可跳过）\n'
+printf '[pre-push] 运行 pnpm verify:quick 与 pnpm check:changeset（VERIFY_ON_PUSH=0 可跳过）\n'
 pnpm verify:quick
+pnpm check:changeset

@@ -362,13 +362,14 @@ route uses the public-space credential (session cookie, `X-Upload-Key`, or a
 verified dashboard administrator). See the [Chat guide](./guides/chat.md) for
 the protocol, limits and WebSocket frames.
 
-Errors are JSON `{ "error": "<code>", "message": "…" }` with codes such as
-`invalid_channel_name` / `empty_message` / `body_too_long` (`400`),
-`channel_not_found` / `message_not_found` (`404`), `channel_limit` /
-`channel_archived` / `message_deleted` / `forbidden` (`409` or `403`) and
-`rate_limited` / `queue_full` / `queue_timeout` (`429`). Missing credentials answer `401`, read-only mode answers
-`403`, and a deployment without the `CHAT_ROOM` Durable Object binding answers
-`503`.
+Business/domain errors raised inside the room (`ChatError`) are JSON `{ "error": "<code>", "message": "…" }`
+with codes such as `invalid_channel_name` / `empty_message` / `body_too_long` (`400`),
+`channel_not_found` / `message_not_found` (`404`), `channel_limit` / `channel_archived` / `message_deleted` /
+`forbidden` (`409` or `403`) and `rate_limited` / `queue_full` / `queue_timeout` (`429`). **Other errors have
+different shapes**: middleware gate failures (`401` missing/invalid space credential, `503` when chat is disabled
+or the `CHAT_ROOM` binding is missing, `400` non-JSON request body) throw Hono `HTTPException` and return a
+**plain-text** message body; read-only mode returns `403` with the Cloudflare-style envelope
+`{ "success": false, "errors": [{ "code": 10005, "message": "…" }] }`.
 
 A **channel** is `{ id, name, createdBy, createdAt, archivedAt, messageCount }`;
 a **message** is `{ id, seq, channel, memberId, name, body, attachment, createdAt, fromAdmin }`
@@ -407,7 +408,7 @@ base64) paths relative to `share/`.
 | `POST` | `/public/auth` | space password in body | Sign in; sets the `r2e_public_session` cookie |
 | `DELETE` | `/public/auth` | none | Clear the session cookie |
 | `GET` | `/public/config` | none | Minimal info before sign-in; limits and feature switches afterwards |
-| `GET` | `/public/session` | none | Whether this visitor is signed in or holds dashboard credentials |
+| `GET` | `/public/session` | none | Public-space session status (`authenticated`, `admin`, `readonly`; `admin: true` only for verified dashboard admin) |
 | `GET` | `/pub` | session or `X-Upload-Key` | List a folder |
 | `GET`, `HEAD` | `/pub/<path>` | session or `X-Upload-Key` | Download one file |
 | `PUT` | `/pub/<path>` | session or `X-Upload-Key` | Upload a file; trailing `/` creates a folder marker |
@@ -477,7 +478,9 @@ Download one file. Missing objects answer `404` with
 `{ "msg": "Object Not Found" }`. Every response is forced to
 `Content-Type: application/octet-stream` with `Content-Disposition: attachment`,
 `Content-Security-Policy: sandbox`, `X-Content-Type-Options: nosniff`,
-`Referrer-Policy: no-referrer` and `Cache-Control: public, max-age=60`.
+`Referrer-Policy: no-referrer`, `Cache-Control: private, max-age=60` and
+`Vary: Authorization, Cookie` (private browser cache only — shared caches must
+not serve one visitor's download to another).
 The response carries the object's `ETag`; a matching `If-None-Match` header
 (weak tags, comma-separated lists and `*` included) answers `304` with no body,
 so a cached copy revalidates without downloading the file again.

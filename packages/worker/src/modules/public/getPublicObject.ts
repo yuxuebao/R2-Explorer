@@ -32,7 +32,7 @@ function ifNoneMatchSatisfied(
  * Serve one file from the public space.
  *
  * The content type is forced to `application/octet-stream` and the disposition
- * to `attachment`: this path is anonymous, so anything a browser would render
+ * to `attachment`: this path is password-gated but serves untrusted uploads, so anything a browser would render
  * is an opportunity to host a page on this domain. `Content-Security-Policy:
  * sandbox` removes the remaining capability (scripts, forms, navigation) if a
  * client ignores both headers, and `nosniff` stops a browser from reinterpreting
@@ -54,7 +54,10 @@ export async function getPublicObject(c: AppContext) {
 	const asciiFileName = fileName
 		.replace(/[^\x20-\x7E]/g, "_")
 		.replace(/"/g, "'");
-	const cacheControl = "public, max-age=60";
+	// Private cache only: downloads require a space session/X-Upload-Key, so a
+	// shared cache must never serve one visitor's file to another.
+	const cacheControl = "private, max-age=60";
+	const cacheVary = "Authorization, Cookie";
 	const etag = object.httpEtag;
 
 	// A cached copy that still matches is revalidated without downloading the
@@ -63,7 +66,11 @@ export async function getPublicObject(c: AppContext) {
 		await object.body?.cancel().catch(() => {});
 		return new Response(null, {
 			status: 304,
-			headers: new Headers({ "cache-control": cacheControl, etag }),
+			headers: new Headers({
+				"cache-control": cacheControl,
+				vary: cacheVary,
+				etag,
+			}),
 		});
 	}
 
@@ -75,6 +82,7 @@ export async function getPublicObject(c: AppContext) {
 		"x-content-type-options": "nosniff",
 		"referrer-policy": "no-referrer",
 		"cache-control": cacheControl,
+		vary: cacheVary,
 		"accept-ranges": "none",
 		etag,
 	});

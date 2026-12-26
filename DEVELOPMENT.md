@@ -1,9 +1,11 @@
 # Development
 
-Two packages ship from this repository: the Worker (`packages/worker`, published
-as `r2-explorer`) and the dashboard (`packages/dashboard`, a Quasar SPA deployed
-to Cloudflare Pages). Both are driven by the root `package.json` scripts — there
-is no Makefile.
+Two packages ship from this repository: the Worker (`packages/worker`, packaged as
+the `r2-explorer` tarball on this fork — npm publishing belongs to upstream only)
+and the dashboard (`packages/dashboard`, a Quasar SPA that this fork bundles into
+the Worker's static assets via `pnpm build-dashboard`; Cloudflare Pages deployment
+scripts exist only for upstream-style Pages hosting and are not used by this fork's
+`deploy.yml`). Both are driven by the root `package.json` scripts — there is no Makefile.
 
 Everything needs pnpm. Install once from the repository root:
 
@@ -32,11 +34,13 @@ pnpm build-worker      # bundle into packages/worker/dist/
 pnpm deploy-dev-worker # wrangler deploy with the dev entry point
 ```
 
-Releases are published from the root, through changesets:
+Releases on this fork are cut from Git tags on `main` (`.github/workflows/fork-release.yml`), **never through `changeset publish`**:
 
 ```bash
-pnpm changeset     # describe the change
-pnpm release       # build, publint the tarball, then changeset publish
+pnpm changeset       # or pnpm changeset --empty; describe the change for the push gate
+pnpm release:artifact # local tarball build only (build + package, does NOT publish)
+# Do NOT run `pnpm release` or `npm publish`: `pnpm release` runs `changeset publish` to npm.
+# Official release procedure (fast-forward main → tag vX.Y.Z or vX.Y.Z-fork.n): see DELIVERY.md.
 ```
 
 ## Tests
@@ -45,7 +49,7 @@ pnpm release       # build, publint the tarball, then changeset publish
 pnpm lint       # biome over src, tests and e2e
 pnpm test       # worker (tsc + vitest) and dashboard (vitest)
 pnpm test:e2e   # builds the dashboard, then playwright
-pnpm verify     # lint + unit + e2e + build, the pre-push gate
+pnpm verify     # full gate: lint -> unit -> build -> e2e -> e2e:auth (required for UI/public-space/auth/quota/cross-package/deps changes); pre-push hook runs verify:quick + check:changeset
 ```
 
 ## Regenerating the PWA icons

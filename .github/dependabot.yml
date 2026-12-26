@@ -2,12 +2,12 @@ version: 2
 updates:
   - package-ecosystem: "npm"
     directories:
-      - "/pnpm-lock.yaml"
-      - "/packages/worker"
-      - "/packages/worker/dev"
-      - "/packages/github-action"
+      - "/"
+    target-branch: "develop"
     schedule:
       interval: "weekly"
+    commit-message:
+      prefix: "chore"
     groups:
       prod-deps:
         dependency-type: "production"
@@ -15,8 +15,11 @@ updates:
         dependency-type: "development"
   - package-ecosystem: "github-actions"
     directory: "/"
+    target-branch: "develop"
     schedule:
       interval: "weekly"
+    commit-message:
+      prefix: "chore"
     groups:
       github-actions:
         patterns:

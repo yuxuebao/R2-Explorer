@@ -18,4 +18,4 @@
 
 - 日常直推 `develop` 的流程不变，PR 门禁仅在确有 PR 时生效。
 - 未配置 `LLM_API_KEY` 时 AI Review 步骤跳过并告警，不阻断其余检查。
-- 文档位于根 `docs/`，被现有工作流 `paths-ignore` 覆盖，纯经验更新不会触发重构建。
+- 文档位于根 `docs/`，被现有工作流 `paths-ignore` 覆盖，纯经验更新（连同 `.changeset/**` 空变更集）不会触发重构建。

@@ -151,11 +151,18 @@ outside that prefix: it is not counted against the space's size limit, and the
 | `GET` | `/public/config` | none | Minimal `{enabled, authenticated, authRequired}` before sign-in; limits, remaining room and `chatEnabled` afterwards |
 | `GET` | `/public/session` | none | Whether this visitor is signed in and whether they are a dashboard administrator |
 | `POST` | `/api/public/session` | dashboard auth | Mint a public-space session cookie for a verified administrator |
-| `GET`/`POST` | `/api/public/settings` | dashboard auth or space password | Read or change the settings |
-| `POST` | `/api/public/clear` | dashboard auth or space password | Delete everything in `share/` |
-| `POST` | `/api/public/copy-to-private` | dashboard auth or space password | Copy files into a private bucket |
+| `GET`/`POST` | `/api/public/settings` | dashboard auth when configured; else space session/`X-Upload-Key` for writes | Read or change the settings |
+| `POST` | `/api/public/clear` | dashboard auth when configured; else space session/`X-Upload-Key` | Delete everything in `share/` |
+| `POST` | `/api/public/copy-to-private` | dashboard auth when configured; else space session/`X-Upload-Key` | Copy files into a private bucket |
 | `*` | `/chat/*` | session or `X-Upload-Key` | Chat channels, messages, WebSocket; see [Chat](./chat.md) |
-| `*` | `/api/public/chat/*` | dashboard auth or space password | Administrator moderation; see [Chat](./chat.md) |
+| `*` | `/api/public/chat/*` | dashboard auth when configured; else space session/`X-Upload-Key` | Administrator moderation; see [Chat](./chat.md) |
+
+> **Why space credentials alone fail on `/api/public/*` with dashboard auth**: `basicAuth` and Cloudflare Access
+> middleware are mounted on the whole `/api/*` prefix *before* `requirePublicManager`. On any instance with
+> `basicAuth` or CF Access configured, every `/api/public/*` call must pass dashboard authentication first — a
+> space session cookie or `X-Upload-Key` by itself gets `401` there. Space credentials alone are accepted by
+> `requirePublicManager` only on instances **without** dashboard auth (for non-GET requests once a custom password
+> exists), and on non-`/api` routes such as `/pub` and `/chat/*`.
 
 A browser holds the credential in the `r2e_public_session` cookie; scripts may
 keep using the `X-Upload-Key` header with the same password. `/public/auth`
@@ -320,9 +327,11 @@ space.
 - Rotate it from the dashboard. Setting a new value takes effect immediately
   and rotates the signing secret, which signs out every visitor and drops every
   chat connection. Clearing the field restores the shipped default.
-- Managing the space accepts the same credentials: a signed-in session cookie,
-  `X-Upload-Key`, or dashboard auth. Before a custom password is set there is
-  no secret to check, so those routes stay open — which also means a visitor on
+- Managing the space (`/api/public/*`) passes dashboard auth (when `basicAuth` or Cloudflare Access is
+  configured on `/api/*`, this is **required first** and space credentials alone return 401); on instances
+  without dashboard auth, `requirePublicManager` accepts a signed-in session cookie or `X-Upload-Key`. Before
+  a custom password is set on a no-dashboard-auth instance there is no space secret to check, so those routes
+  pass `requirePublicManager` — which also means a visitor on
   an instance without `basicAuth` or Cloudflare Access can set the password
   first. Deploy with dashboard credentials if the space needs a private
   administrator. A space locked this way is recoverable: delete

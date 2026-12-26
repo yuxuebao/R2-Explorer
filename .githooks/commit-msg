@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# commit-msg — 校验 Conventional Commits；合并/revert/版本提交放行。
+# commit-msg — 校验 Conventional Commits、scope/subject 规范与必填 trailer；合并/revert/版本提交放行。
 set -euo pipefail
 
 MSG_FILE=${1:-}
@@ -20,6 +20,38 @@ commit-msg: 提交信息需符合 Conventional Commits
   格式: <type>(<scope>): <subject>
   示例: fix(worker): cache public session per caller
   类型: feat fix docs chore test refactor perf build ci
+  scope(可选): worker dashboard docs ci deps public-space folder
+EOF
+	exit 1
+fi
+
+re_scope='^[a-z]+\(([^)]+)\)!?: '
+if [[ "$subject" =~ $re_scope ]]; then
+	scope="${BASH_REMATCH[1]}"
+	case "$scope" in
+	worker | dashboard | docs | ci | deps | public-space | folder) ;;
+	*)
+		printf 'commit-msg: 非法 scope "%s"（允许: worker dashboard docs ci deps public-space folder）\n' "$scope" >&2
+		exit 1
+		;;
+	esac
+fi
+
+rest="${subject#*: }"
+first_char="${rest:0:1}"
+last_char="${rest: -1}"
+if [[ ! "$first_char" =~ [a-z] ]] || [ "$last_char" = "." ]; then
+	printf 'commit-msg: subject 需英文小写开头且不带句末点: %s\n' "$rest" >&2
+	exit 1
+fi
+
+trailers=$(git interpret-trailers --parse < "$MSG_FILE")
+if ! printf '%s\n' "$trailers" | grep -Eq '^Agent:[[:space:]]+[^[:space:]]' || \
+   ! printf '%s\n' "$trailers" | grep -Eq '^Task:[[:space:]]+[^[:space:]]'; then
+	cat >&2 <<'EOF'
+commit-msg: 缺少非空 trailer（Agent: 和 Task: 均必填）
+  注意两个 trailer 必须放在同一段落连续两行，不能拆成两个 -m（空行会把 Agent 变成正文）：
+  git commit -m "fix(worker): ..." -m $'Agent: <名字>\nTask: T-<MMDD>-<n>'
 EOF
 	exit 1
 fi

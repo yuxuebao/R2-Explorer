@@ -17,7 +17,7 @@
 ### [2026-12-09] 本机 git 2.25.1 不支持 `git diff --no-relative`
 - **现象**: `pnpm changeset status` 报参考不存在，变更集校验失败。
 - **根因**: `--no-relative` 在 git 2.28+ 才有，旧 git 将参数当 ref 解析。
-- **解决方案**: 本机旧 git 下 `scripts/verify.sh` 退化为变更集文件存在性检查，不校验包名，需人工确认只声明 `r2-explorer`；CI 使用新版 git 做完整校验。
+- **解决方案**: 本机旧 git 下 `scripts/verify.sh` 退化为变更集文件存在性检查，不校验包名，需人工确认只声明 `r2-explorer`。**注意**：PR 专用的 `changeset-check.yml` 已于 2026-12-24 删除，**CI 不再校验 changeset**，本地 `pnpm check:changeset` 是唯一校验，旧 git 机器更不能依赖 CI 兜底。
 
 ### [2026-12-09] `rm` / `os.remove` 被 trash shim 拦截
 - **现象**: 删除未跟踪文件时抛 `PermissionDenied`（`/data/.Trash-1000`）。
@@ -27,7 +27,7 @@
 ### [2026-12-09] 工作流路径忽略与根 `docs/`
 - **现象**: 仅修改 `docs/**`、`README.md` 的推送不会触发 `Build` 工作流。
 - **根因**: `.github/workflows/build.yml` 的 `paths-ignore` 已包含 `docs/**`。
-- **解决方案**: 把经验库与 ADR 放在根 `docs/` 下即可免于触发重构建；改动 CI/代码时仍须附空 changeset。
+- **解决方案**: 把经验库与 ADR 放在根 `docs/`（或 `packages/docs/`）下即可命中 `paths-ignore`；纯文档提交所附的空 changeset（`.changeset/**` 也已加入 `paths-ignore`）不会破坏跳过效果。改动 CI/代码时仍须附 changeset，且只要含非忽略路径就会触发 Build。
 
 ### [2026-12-15] GitHub Actions 默认 bash 开启 pipefail
 - **现象**: `git diff ... | head -c 35000` 在 diff 超过 35 KB 时步骤退出 141，后续步骤不执行。
@@ -84,7 +84,7 @@
 - **解决方案**: 菜单项断言使用精确匹配（`exact: true` 或完整 role 名），避免新功能文案破坏既有选择器。
 
 ### [2026-12-14] 混合 changeset 与 ignore 列表
-- **现象**: 变更集声明了被 `.changeset/config.json` 忽略的包，CI `changeset status` 失败。
+- **现象**: 变更集声明了被 `.changeset/config.json` 忽略的包，本地 `pnpm check:changeset`（`changeset status`）失败（原 PR `changeset-check.yml` 已删除，现 CI 不再拦截此类问题）。
 - **根因**: 忽略列表中的包不能出现在 changeset 声明里。
 - **解决方案**: 变更集只声明 `r2-explorer`；本机旧 git 下需人工核对声明的包名与 `.changeset/config.json` 的 ignore 列表无交集。
 

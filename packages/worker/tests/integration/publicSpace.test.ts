@@ -547,7 +547,9 @@ describe("Public space", () => {
 
 			const response = await call(app, "/pub/note.txt");
 			expect(response.status).toBe(200);
-			expect(response.headers.get("cache-control")).toBe("public, max-age=60");
+			expect(response.headers.get("cache-control")).toBe("private, max-age=60");
+			expect(response.headers.get("vary")).toContain("Cookie");
+			expect(response.headers.get("vary")).toContain("Authorization");
 			expect(response.headers.get("etag")).toMatch(/^".+"$/);
 			await response.text();
 		});
@@ -564,7 +566,10 @@ describe("Public space", () => {
 			});
 			expect(unchanged.status).toBe(304);
 			expect(unchanged.headers.get("etag")).toBe(etag);
-			expect(unchanged.headers.get("cache-control")).toBe("public, max-age=60");
+			expect(unchanged.headers.get("cache-control")).toBe(
+				"private, max-age=60",
+			);
+			expect(unchanged.headers.get("vary")).toContain("Cookie");
 			expect(await unchanged.text()).toBe("");
 
 			// Weak comparison, comma-separated lists and `*` all match, and

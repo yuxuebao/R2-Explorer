@@ -220,9 +220,12 @@ Text messages stay in the Durable Object after their attachment expires.
 User routes use the public-space credential (session cookie, `X-Upload-Key`, or
 verified dashboard administrator). Missing credentials answer `401`, read-only
 mode answers `403`, and a deployment without the `CHAT_ROOM` binding answers
-`503`. Errors are JSON `{ "error": "<code>", "message": "…" }` with codes such
+`503`. Room business errors (`ChatError`) are JSON `{ "error": "<code>", "message": "…" }` with codes such
 as `invalid_channel_name`, `channel_limit`, `channel_archived`,
-`message_deleted` and `rate_limited`.
+`message_deleted` and `rate_limited`. Gate/middleware failures are not that
+shape: `401` (no valid space credential) and `503` (chat disabled / no binding)
+are **plain-text** bodies from `HTTPException`, and read-only `403` is JSON
+`{ "success": false, "errors": [{ "code": 10005, "message": "…" }] }`.
 
 | Method | Path | Purpose |
 | --- | --- | --- |

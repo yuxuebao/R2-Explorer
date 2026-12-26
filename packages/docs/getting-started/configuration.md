@@ -70,9 +70,12 @@ Chat also needs a `[[durable_objects.bindings]]` entry for `ChatRoom`, a
 the Worker entry point, and `/chat/*` in `run_worker_first`. Chat is disabled
 without the binding. See [Chat](/guides/chat.html) for the complete setup.
 
-`showHiddenFiles` and `dashboardUrl` are still declared on `R2ExplorerConfig` for
-compatibility with older configurations, but nothing reads them — they have no
-effect. They are candidates for removal rather than options to rely on.
+`showHiddenFiles` **is active**: it is returned in `config` by the server info
+endpoint, read into the dashboard store (`main-store.js`) and used by
+`appUtils.js` to filter out dot-files (`obj.name.startsWith(".")`) when it is not
+`true`. It defaults to `false` (hidden by default); set `showHiddenFiles: true` to
+show dot-files by default. Only `dashboardUrl` is still declared on
+`R2ExplorerConfig` without any runtime reader — it is a candidate for removal.
 
 `emailRouting` options:
 

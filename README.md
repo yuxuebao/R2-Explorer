@@ -159,9 +159,9 @@ We're actively working on these exciting features:
 
 We welcome contributions! Whether it's bug fixes, new features, or documentation improvements:
 
-1. Read the [协作规范](CONTRIBUTING.md) — branch naming, commit convention, changesets and test gates.
+1. Read the [协作规范](CONTRIBUTING.md) — branch model (`main` + `develop` only), commit convention, changesets and test gates.
 2. Read the [交付流程](DELIVERY.md) — develop integration, production deploy smoke tests, release and rollback.
-3. Fork the repository, create a feature branch from `develop`, run `pnpm verify`, then open a Pull Request.
+3. In this fork, work and push directly on `develop` (no feature branches, no Pull Requests, no GitHub Issues): run the required verification gate, include a changeset and `Agent:`/`Task:` trailers, and push to `origin develop`. Never publish to npm (`pnpm release` / `npm publish` are forbidden); releases are tag-built tarballs on `main`.
 
 ## Support
 

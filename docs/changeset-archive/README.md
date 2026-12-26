@@ -1,0 +1,10 @@
+# Changeset 历史归档
+
+本目录存放从 `.changeset/` 移出的历史变更说明。
+
+本 fork 的版本号由 Git tag 决定并在打包时由 `.github/workflows/fork-release.yml` 注入 `package.json`，**从不运行 `changeset version` 或 `changeset publish`**，因此 Changesets 不会自动消费 `.changeset/` 中的文件（详见 `DELIVERY.md`「版本规则」）。
+
+- `up-to-v1.3.3/`：在最新 Release tag `v1.3.3`（提交 `b899a54`）之前已提交、已包含在该 tag 历史中的 48 个变更说明。
+- `post-v1.3.3/`：在 tag `v1.3.3` 之后、2026-12-26 归档前提交的 11 个变更说明（含个别描述后续已移除功能的记录，仅作历史留档）。
+
+移出 `.changeset/` 是为了避免积压误触发 `changeset version` 时一次性抬版本并写入过时记录；文件内容保持原样未删改，提交历史中也可追溯。

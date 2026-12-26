@@ -29,15 +29,15 @@
 直接在 `develop` 上工作（多 Agent 先 `[CLAIM]`），不开分支。完成前执行：
 
 ```bash
-pnpm verify:quick   # lint + unit + build
-pnpm verify         # 再加 E2E，交付前必跑
+pnpm verify:quick   # lint + unit + build（日常默认门槛）
+pnpm verify         # 全量：lint → unit → build → e2e → e2e:auth；涉及 UI、公共空间/聊天/鉴权/权限、配额限流、跨 worker+dashboard 协议或依赖升级时必跑
 ```
 
-麒麟 V10 SP1 主机用 `scripts/dev-env.sh install` 准备环境，脚本自带 `NODE_OPTIONS` 隔离。
+麒麟 V10 SP1 主机用其本地私有脚本 `scripts/dev-env.sh install` 准备环境（脚本自带 `NODE_OPTIONS` 隔离）。**注意**：`scripts/dev-env.sh` 被 `.gitignore` 忽略、未入库，仅存在于那台麒麟主机；其他机器与 Windows 工作区没有该脚本，普通环境使用 Node 22+ 与 pnpm 11 执行 `pnpm install --frozen-lockfile` 即可。
 
 ### 3. 集成到 develop
 
-再次跑 `pnpm verify`，生成 changeset（纯文档/内部改动用 `pnpm changeset --empty`）并通过 `pnpm check:changeset`，然后直接 `git push origin develop`（本地用户直接指派的任务在授权范围内不再逐次确认；多 Agent 共用工作区按聊天室 `[CLAIM]` 认领约定串行）。push 后 CI 运行 `Build`（lint、build、单测、打包、E2E）；changeset 由本地 `pnpm check:changeset` 校验（PR 专用的 `changeset-check.yml` 已删除，见 ADR 0009）。
+按上述范围复跑 `pnpm verify:quick`（命中高风险范围则跑全量 `pnpm verify`），同步远端并 rebase 后生成 changeset（纯文档/内部改动用 `pnpm changeset --empty`）并通过 `pnpm check:changeset`（CI 不校验 changeset），然后直接 `git push origin develop`（本地用户直接指派的任务在授权范围内不再逐次确认；多 Agent 共用工作区按聊天室 `[CLAIM]` 认领约定串行）。push 后 CI 运行 `Build`（lint、build、单测、打包、E2E）；changeset 由本地 `pnpm check:changeset` 校验（PR 专用的 `changeset-check.yml` 已删除，见 ADR 0009）。
 
 ### 4. 生产部署与线上冒烟
 
@@ -118,26 +118,33 @@ fork 内手工 `npm publish`。
 
 ### 6. 发布后检查
 
-- [ ] GitHub Release `v<upstream-version>-fork.<n>` 存在，附带的 tarball 与本次提交一致
+- [ ] GitHub Release 存在（标签为 `v<version>` 或 `v<version>-fork.<n>`，与本次 `main` 提交一致），附带的 tarball 与打 tag 的提交一致
 - [ ] tarball 内 `package/package.json` 的 `version` 等于标签去掉 `v` 的值
-- [ ] `template/package.json` 依赖版本与新版本一致（如本次发布涉及模板）
+- [ ] `template/package.json` 未被误改成 fork tag 版本：template 的 `r2-explorer` 依赖指向 registry 上的上游 npm 包（不随本 fork tag 发 npm），fork tag 只体现在 Release tarball 文件名与包内 `version` 上
 - [ ] `packages/docs/` 中受影响的指南已更新
 - [ ] 部署环境冒烟仍通过；如有异常按下方回滚
 
 ## 版本规则
 
-由 Changesets 管理，语义沿用 `.changeset/config.json`：
+**发布版本号只由 Git tag 决定，不由 Changesets 管理**：本 fork **从不运行 `changeset version` 或
+`changeset publish`**，也不靠它生成 CHANGELOG。`.github/workflows/fork-release.yml` 接受两种标签格式
+（正则 `^v[0-9]+\.[0-9]+\.[0-9]+(-fork\.[0-9]+)?$`），维护者每次发版选定其一：
 
-- `patch`：修复缺陷、行为微调、文档错别字
-- `minor`：新功能、新接口、新配置项（向后兼容）
-- `major`：破坏性变更（权限模型、配置字段删除、API 形状变化）
+- `v<version>`（如 `v1.3.4`，沿用近期实践）；
+- `v<version>-fork.<n>`（如 `v1.3.4-fork.0`，显式保留 fork 标识；`<n>` 在同一基线内递增）。
 
-`r2-explorer` 是唯一的可发布包；dashboard、docs、github-action、dev-worker 不单独发版。
+打包时工作流把标签去掉 `v` 注入 `packages/worker/package.json` 的 `version`（仅 CI 内生效、不回写仓库）；
+仓库内的 `version` 保持上游基线，**禁止手改**（见 [`FORK.md`](FORK.md)）。`r2-explorer` 是唯一的发行包名，
+dashboard、docs、github-action、dev-worker 不单独发版。
 
-Changeset 在本 fork 的用途是**记录**用户可见改动、驱动 CHANGELOG，而不是驱动 npm 发版：`.changeset/config.json`
-的 changelog 指向本仓库，版本号由 `v<upstream-version>-fork.<n>` 标签表达，`packages/worker/package.json`
-的 `version` 保持上游基线（见 [`FORK.md`](FORK.md)）。fork 专属改动（`FORK.md`、`fork-release.yml`、
-`release:artifact` 脚本、包元数据改向本仓库）同样以 `pnpm changeset --empty` 记录，确保每次推送至少有一个 changeset、`pnpm check:changeset` 始终可执行。
+**Changeset 在本 fork 的真实用途是推送门禁与变更说明记录**（每次推送至少一个，`pnpm check:changeset` 通过）：
+
+- 用户可见改动：运行 `pnpm changeset` 写清改了什么与对使用者的影响；若声明包范围，只写 `r2-explorer`（其他包在
+  `.changeset/config.json` 的 `ignore` 中，不能混入声明），其中的 patch/minor/major 字样在本 fork 不会驱动版本号。
+- 纯内部/纯文档/fork 专属改动：运行 `pnpm changeset --empty`（`FORK.md` 等同样适用）。
+- **发版后清理**：每次正式发版后，把该次发布覆盖的非空 changeset 移出 `.changeset/`（归档到
+  `docs/changeset-archive/` 或直接删除，git 历史均可追溯）并附一次 `--empty` 变更集提交，防止无限积压或将来误跑
+  `changeset version` 时一次性抬版本、写入已失效的历史记录。历次清理归档见 `docs/changeset-archive/`。
 
 ## 回滚
 
