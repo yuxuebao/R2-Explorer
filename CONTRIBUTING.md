@@ -42,7 +42,7 @@ Conf: #<messageId>
 ```
 
 - `type`：`feat`、`fix`、`docs`、`chore`、`test`、`refactor`、`perf`、`build`、`ci`
-- `scope`：`worker`、`dashboard`、`docs`、`ci`、`deps`、`public-space`、`folder`
+- `scope`（单个 scope 权威白名单，与 `.githooks/commit-msg` 保持一致）：`worker`、`dashboard`、`docs`、`ci`、`deps`、`public-space`、`folder`、`chat`、`delivery`、`release`、`e2e`、`fork`（其中 `chat`/`delivery`/`release`/`e2e`/`fork` 为对齐历史常用写法补入；历史上偶见的逗号多 scope 如 `worker,dashboard` 不在钩子白名单内，请改用单一主模块 scope）
 - `subject`：英文小写、祈使语气、不带句末点，例如 `fix(worker): keep probes at 200`。
 - trailer：`Agent:` 与 `Task:` 必填；任务来自聊天室时加 `Ref: #<messageId>`；高风险动作（`main`/tag/部署/改配置等）经确认后加 `Conf: #<messageId>`。
 - 允许例外：合并提交、revert、changesets 自动生成的 `chore: version packages`。

@@ -20,7 +20,7 @@ commit-msg: 提交信息需符合 Conventional Commits
   格式: <type>(<scope>): <subject>
   示例: fix(worker): cache public session per caller
   类型: feat fix docs chore test refactor perf build ci
-  scope(可选): worker dashboard docs ci deps public-space folder
+  scope(可选): worker dashboard docs ci deps public-space folder chat delivery release e2e fork
 EOF
 	exit 1
 fi
@@ -29,9 +29,9 @@ re_scope='^[a-z]+\(([^)]+)\)!?: '
 if [[ "$subject" =~ $re_scope ]]; then
 	scope="${BASH_REMATCH[1]}"
 	case "$scope" in
-	worker | dashboard | docs | ci | deps | public-space | folder) ;;
+	worker | dashboard | docs | ci | deps | public-space | folder | chat | delivery | release | e2e | fork) ;;
 	*)
-		printf 'commit-msg: 非法 scope "%s"（允许: worker dashboard docs ci deps public-space folder）\n' "$scope" >&2
+		printf 'commit-msg: 非法 scope "%s"（允许: worker dashboard docs ci deps public-space folder chat delivery release e2e fork）\n' "$scope" >&2
 		exit 1
 		;;
 	esac

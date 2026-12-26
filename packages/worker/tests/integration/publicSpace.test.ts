@@ -570,6 +570,7 @@ describe("Public space", () => {
 				"private, max-age=60",
 			);
 			expect(unchanged.headers.get("vary")).toContain("Cookie");
+			expect(unchanged.headers.get("vary")).toContain("Authorization");
 			expect(await unchanged.text()).toBe("");
 
 			// Weak comparison, comma-separated lists and `*` all match, and
