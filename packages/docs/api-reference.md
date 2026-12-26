@@ -198,8 +198,10 @@ the 5-page budget and the numbers are lower bounds.
 
 ### `GET /api/buckets/:bucket/zip`
 
-Stream a folder as a ZIP archive. Query: `prefix` (base64, empty for the whole
-bucket), `info=1` for a size summary instead of the archive.
+Stream a folder as a ZIP archive. Query: `prefix` (base64 folder prefix — **omit
+`prefix`** for the whole bucket; a bare `?prefix=` with an empty value is parsed
+as `null` by the query parser and rejected with `400`), `info=1` for a size
+summary instead of the archive.
 
 - `200` with `application/zip` (or JSON `{ name, count, bytes }` when `info=1`)
 - `404` when the folder is empty

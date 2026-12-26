@@ -82,7 +82,7 @@ export function R2Explorer(config?: R2ExplorerConfig)
 - `/api/buckets/:bucket/:key/share` - Create public share link
 - `/api/buckets/:bucket/shares` - List all share links
 - `/api/buckets/:bucket/share/:shareId` - Delete/revoke share link
-- `/api/buckets/:bucket/zip` - Download a folder as a streamed ZIP (`?prefix=` base64, `?info=1` for a size summary instead of the archive)
+- `/api/buckets/:bucket/zip` - Download a folder as a streamed ZIP (`?prefix=` base64 folder prefix — **omit `prefix`** for the whole bucket; bare `?prefix=` empty value is parsed as `null` and returns 400; `?info=1` for a size summary instead of the archive)
 - `/api/buckets/:bucket/folder-sizes` - Bytes per folder at one level (`?prefix=` base64; one capped walk, `partial: true` past the page budget)
 - `/api/emails/send` - Send emails
 - `/api/public/settings` - Read (`GET`) or update (`POST`) the public space settings; requires dashboard basicAuth/CF Access first whenever those are configured on `/api/*`, then `requirePublicManager`
@@ -236,7 +236,8 @@ pnpm build-worker
 # the SPA is built into Worker static assets by pnpm build-dashboard + Deploy workflow.
 # Do not run pnpm deploy-dashboard / deploy-dashboard-dev without maintainer approval.)
 
-# Package tarball (this fork's release artifact form)
+# Package tarball (this fork's release artifact form: worker build + npm pack ONLY,
+# does NOT run publint; run `pnpm --filter r2-explorer publint` manually if needed)
 pnpm package
 
 # NEVER publish to npm from this fork: root has no publish-npm script, and
@@ -432,7 +433,7 @@ Release versions are decided by the Git tag on `main` and injected into `package
 1. Push and verify on `develop` (changeset + `check:changeset` + required verify gate + green `Build` CI), only when the maintainer asks for a release.
 2. Fast-forward `main` on the maintainer's explicit instruction: `git switch main && git merge --ff-only develop && git push origin main`.
 3. Tag on `main` (`vX.Y.Z` or `vX.Y.Z-fork.n`) and push the tag to trigger `.github/workflows/fork-release.yml` (lint → build → `release:artifact` tarball → GitHub Release, never npm). Full checklist in [`DELIVERY.md`](DELIVERY.md).
-4. For a local build artifact only, run `pnpm release:artifact` (or `pnpm build` + `pnpm package`), which does **not** publish anything.
+4. For a local build artifact only, run `pnpm release:artifact` (or `pnpm build` + `pnpm package`), which does **not** publish anything. Both `pnpm package` and `release:artifact` run only worker `build` + `npm pack` — they do **not** run `publint` (the separate `publint` script is only invoked by the forbidden root `pnpm release`; run `pnpm --filter r2-explorer publint` explicitly if tarball linting is desired). `fork-release.yml` likewise runs only `pnpm lint` and `pnpm release:artifact` (no unit/E2E tests or `publint`), so rely on green `develop` Build CI and a `main` branch fast-forwarded to `develop` before tagging (the workflow enforces the tag is on `main`).
 
 ## Important Files Reference
 

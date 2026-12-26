@@ -117,7 +117,7 @@ export class ZipFolder extends OpenAPIRoute {
 					.string()
 					.optional()
 					.describe(
-						"base64 encoded folder prefix; empty means the whole bucket",
+						"base64 encoded folder prefix; omit for the whole bucket",
 					),
 				// `info=1` answers what the archive would contain instead of
 				// building it, so the dashboard can report an empty or oversized

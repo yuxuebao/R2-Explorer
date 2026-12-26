@@ -148,7 +148,7 @@ outside that prefix: it is not counted against the space's size limit, and the
 | `POST` | `/pub/move` | session or `X-Upload-Key` | Rename or move one file inside `share/` |
 | `POST` | `/pub/folder/move` | session or `X-Upload-Key` | Move a folder and everything under it |
 | `POST` | `/pub/folder/delete` | session or `X-Upload-Key` | Delete a folder and everything under it |
-| `GET` | `/public/config` | none | Minimal `{enabled, authenticated, authRequired}` before sign-in; limits, remaining room and `chatEnabled` afterwards |
+| `GET` | `/public/config` | none | Minimal `{enabled, authenticated, authRequired}` before sign-in; limits, `usedBytes` (can be `null` on a usage-cache miss — handle null in clients), remaining room and `chatEnabled` afterwards |
 | `GET` | `/public/session` | none | Whether this visitor is signed in and whether they are a dashboard administrator |
 | `POST` | `/api/public/session` | dashboard auth | Mint a public-space session cookie for a verified administrator |
 | `GET`/`POST` | `/api/public/settings` | dashboard auth when configured; else space session/`X-Upload-Key` for writes | Read or change the settings |
@@ -269,7 +269,7 @@ dashboard never shows.
 | --- | --- | --- |
 | Space size (the `share/` prefix) | 1 GB | yes, 1 MB – 1 GB |
 | Writes per address per day (upload, move, delete) | 200 | yes |
-| Requests per address per day (all `/pub/*` and `/public/*`) | 600 | yes |
+| Requests per address per day (all `/pub`, `/pub/*` and `/public/*`) | 600 | yes |
 | Upload bytes per address per day | 200 MB | yes |
 | Single file | 95 MB | no |
 | Space password | `Share2Public` | yes |

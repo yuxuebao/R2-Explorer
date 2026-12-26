@@ -51,7 +51,7 @@ pnpm verify         # 全量：lint → unit → build → e2e → e2e:auth；�
 gh workflow run deploy.yml -f ref=develop
 ```
 
-部署使用仓库自身构建（不是 npm 上的旧包），变量来自 `R2EXPLORER_*` 与 `CF_API_TOKEN` Secrets。部署完成后冒烟：
+部署使用仓库自身构建（不是 npm 上的旧包）。配置分两类（见 `deploy.yml`）：Secrets 为 `CF_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`、`R2EXPLORER_CONFIG`；GitHub Variables（`vars`）为 `R2EXPLORER_WORKER_NAME`、`R2EXPLORER_BUCKETS`、`R2EXPLORER_DOMAIN`。部署完成后冒烟：
 
 ```bash
 export WORKER_URL=https://<你的 worker 域名>

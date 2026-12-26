@@ -2,39 +2,37 @@
 
 R2-Explorer
 
-## Install the dependencies
+This package is part of a **pnpm workspace** — run `pnpm install` at the repository root (do not use `yarn` or standalone `npm install`).
+
+## Install the dependencies (from the repository root)
 ```bash
-yarn
-# or
-npm install
+pnpm install
 ```
 
 ### Start the app in development mode (hot-code reloading, error reporting, etc.)
 ```bash
-quasar dev
+pnpm --filter r2-explorer-dashboard dev
 ```
 
+### Lint and format the files
 
-### Lint the files
+`packages/dashboard` does not define its own `lint` or `format` scripts; Biome runs from the repository root:
 ```bash
-yarn lint
-# or
-npm run lint
+# Check lint/format (auto-fixes and exits 1 on first pass if changes were needed)
+pnpm lint
+
+# Format/check this package directly
+pnpm exec biome check --write packages/dashboard/src
 ```
 
-
-### Format the files
+### Run tests
 ```bash
-yarn format
-# or
-npm run format
+pnpm --filter r2-explorer-dashboard test
 ```
-
-
 
 ### Build the app for production
 ```bash
-quasar build
+pnpm --filter r2-explorer-dashboard build
 ```
 
 ### Customize the configuration

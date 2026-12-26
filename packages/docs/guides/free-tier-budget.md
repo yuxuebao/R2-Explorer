@@ -11,7 +11,7 @@ Figures below were checked against the [R2 pricing](https://developers.cloudflar
 | Class B operations | 10,000,000 / month | ~322,580 / day (1/31) |
 | Egress | Free | No cap, but 100 Gbps account bandwidth limit |
 
-Three details matter when sizing a budget:
+Four details matter when sizing a budget:
 
 - Storage is billed as **GB-month**: the daily peak averaged over a 30-day period. Briefly exceeding 10 GB does not necessarily incur a charge, but a full month above it does.
 - Usage is **rounded up to the next billing unit**. 1,000,001 operations are billed as 2 million; 1.1 GB-month as 2 GB-month. Staying slightly under the cap is not enough — leave a margin.
@@ -83,8 +83,8 @@ pricing](https://developers.cloudflare.com/durable-objects/platform/pricing/) on
 | Durable Object requests | 100,000 / day | Each channel list, history page, message send and WebSocket connection; incoming WebSocket messages are billed at 20:1 |
 | Compute duration | 13,000 GB-s / day | WebSocket Hibernation lets idle connections sleep, so only active handling is billed |
 | Rows read | 5,000,000 / day | Listing channels and reading history pages (up to 100 messages per query) |
-| Rows written | 100,000 / day | One row per message, plus deletes and edits; an empty database still uses about 12 KB of storage |
-| SQL stored data | 5 GB total | Message text and metadata; attachments live in R2 and are not counted here |
+| Rows written | 100,000 / day | One row per message, plus deletes (chat has no message-edit operation) |
+| SQL stored data | 5 GB total | Message text and metadata (an empty SQLite Durable Object database still occupies about 12 KB of storage; this is a storage metric, not a row write); attachments live in R2 and are not counted here |
 
 Each `/chat/*` request also spends one Workers request (the 100,000/day ceiling
 in the table above); the Durable Object request counter is separate. Exceeding a

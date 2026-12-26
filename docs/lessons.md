@@ -108,7 +108,9 @@
 ### [2026-12-21] workflow_dispatch 无法触发仅存在于功能分支的新工作流
 - **现象**: 为一次性运维任务在临时分支新增 `r2-lifecycle.yml`，`gh workflow run r2-lifecycle.yml --ref <分支>` 返回 404 `not found on the default branch`。
 - **根因**: GitHub 的 `workflow_dispatch` 要求工作流文件存在于默认分支（本仓库为 `main`），只放在功能分支上无法被发现；`--ref` 只决定运行时检出哪份代码。
-- **解决方案**: 不改 `main`，在临时分支给默认分支已有的 `deploy.yml` 增加可选 `task` 输入与条件 job（`if: inputs.task == 'lifecycle'`，原 `deploy` job 相应跳过），用 `gh workflow run deploy.yml --ref <分支> -f task=lifecycle` 执行；完成后删除临时分支。
+- **解决方案（仅限当时维护者特批的历史做法，现行规则禁止照搬）**: 不改 `main`，在临时分支给默认分支已有的 `deploy.yml` 增加可选 `task` 输入与条件 job（`if: inputs.task == 'lifecycle'`，原 `deploy` job 相应跳过），用 `gh workflow run deploy.yml --ref <分支> -f task=lifecycle` 执行；完成后删除临时分支。
+
+> ⚠️ **2026-12-26 适用边界勘误**：上述「在临时远端分支修改 `deploy.yml` 并推送执行」仅为当时一次性运维的特批历史记录。按现行协作规则，**禁止未经确认门确认修改 `.github/workflows/*`，禁止向远端推送临时任务分支**，且手动 `Deploy` 工作流现已支持 `ref` 输入。同类运维需求应优先使用 `main` 上已有工作流的既有 `workflow_dispatch` 输入（如 `Deploy ref=<SHA>`）或把逻辑做成已审查合入的脚本；确需临时调整工作流时必须先走确认门获得明确授权。
 
 ### [2026-12-23] 公共空间出现“匿名免密进入”，实为旧 7 天会话 Cookie 残留
 - **现象**: Edge 打开 `/public?view=chat` 直接进入且显示 `Guest-7071`，未弹密码门；全新无痕浏览器正常弹门，服务端 `/pub`、`/chat/*` 匿名均 401。
