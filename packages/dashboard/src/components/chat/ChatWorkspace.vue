@@ -66,6 +66,9 @@
               {{ connectionLabel }}
               <span v-if="activeChannel"> · {{ onlineMembers.length }} online</span>
             </div>
+            <div v-if="connectionError" class="text-caption text-negative q-mt-xs">
+              {{ connectionError }}
+            </div>
             <div v-if="onlineMembers.length" class="text-caption q-mt-xs">
               {{ onlineMembers.map((member) => member.name).join(", ") }}
             </div>
@@ -250,12 +253,28 @@ import { defineComponent } from "vue";
 
 const NAME_STORAGE = "r2-explorer-chat-name";
 const RECONNECT_DELAYS = [1000, 2000, 5000, 30000];
+const RESERVED_NAME_ERROR =
+	"Names starting with admin- are reserved for administrators.";
 const TYPING_WINDOW_MS = 4000;
 const MAX_MESSAGE_CHARS = 4000;
 
 function randomGuestName() {
 	const suffix = Math.floor(1000 + Math.random() * 9000);
 	return `Guest-${suffix}`;
+}
+
+/**
+ * Mirror the server's `isReservedMemberName` (foundation/chat.ts): names equal
+ * to `admin` or starting with `admin-` are only valid for verified dashboard
+ * administrators. A non-admin sending such a name gets a 403 on the WebSocket
+ * handshake, which the browser surfaces only as a close — hence it must be
+ * filtered client-side before connecting, and stale localStorage values must
+ * be discarded rather than replayed on every reconnect.
+ */
+function isReservedAdminName(raw) {
+	if (typeof raw !== "string") return false;
+	const normalized = raw.normalize("NFKC").trim().toLowerCase();
+	return normalized === "admin" || normalized.startsWith("admin-");
 }
 
 function readStoredName() {
@@ -266,6 +285,17 @@ function readStoredName() {
 	} catch {
 		return "";
 	}
+}
+
+/** Resolve a usable guest display name, discarding any stale reserved name. */
+function resolveGuestName() {
+	const stored = readStoredName();
+	if (!stored) return randomGuestName();
+	if (isReservedAdminName(stored)) {
+		storeName("");
+		return randomGuestName();
+	}
+	return stored;
 }
 
 function storeName(value) {
@@ -289,10 +319,11 @@ export default defineComponent({
 			loadingOlder: false,
 			connected: false,
 			connectionStatus: "connecting",
+			connectionError: "",
 			memberId: null,
 			displayName: publicState.adminName
 				? publicState.adminName
-				: readStoredName() || randomGuestName(),
+				: resolveGuestName(),
 			newChannelName: "",
 			channelError: "",
 			creatingChannel: false,
@@ -426,6 +457,14 @@ export default defineComponent({
 		},
 		connect() {
 			if (this.destroyed) return;
+			// A non-admin cannot use a reserved `admin-*` name: the server
+			// rejects the handshake with 403, which the browser reports only as
+			// a close and would otherwise loop forever. Sanitize before dialing.
+			if (!this.isChatAdmin && isReservedAdminName(this.displayName)) {
+				this.displayName = resolveGuestName();
+				storeName("");
+				this.connectionError = RESERVED_NAME_ERROR;
+			}
 			this.connectionStatus = "connecting";
 			let ws;
 			try {
@@ -440,6 +479,7 @@ export default defineComponent({
 				if (this.destroyed || this.ws !== ws) return;
 				this.connected = true;
 				this.connectionStatus = "connected";
+				this.connectionError = "";
 				this.reconnectAttempt = 0;
 			});
 			ws.addEventListener("message", (event) => {
@@ -469,6 +509,17 @@ export default defineComponent({
 		},
 		scheduleReconnect() {
 			if (this.destroyed || this.reconnectTimer) return;
+			// A rejected handshake (e.g. 403 reserved name, 401 expired session)
+			// is reported by the browser only as a close with no status code.
+			// Stop after a bounded number of attempts instead of spinning at
+			// "Reconnecting…" forever, and tell the user what to check.
+			if (this.reconnectAttempt >= RECONNECT_DELAYS.length * 2) {
+				this.connectionStatus = "offline";
+				this.connectionError =
+					this.connectionError ||
+					"Could not connect to chat. Check your display name and session, then reload.";
+				return;
+			}
 			const delay =
 				RECONNECT_DELAYS[
 					Math.min(this.reconnectAttempt, RECONNECT_DELAYS.length - 1)
@@ -905,9 +956,16 @@ export default defineComponent({
 				.trim()
 				.slice(0, 32);
 			if (!next) {
-				this.displayName = readStoredName() || randomGuestName();
+				this.displayName = resolveGuestName();
 				return;
 			}
+			if (isReservedAdminName(next)) {
+				this.connectionError = RESERVED_NAME_ERROR;
+				this.displayName = resolveGuestName();
+				storeName("");
+				return;
+			}
+			this.connectionError = "";
 			this.displayName = next;
 			storeName(next);
 			if (this.ws && this.connected) {

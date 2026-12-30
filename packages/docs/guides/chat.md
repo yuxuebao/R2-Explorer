@@ -97,7 +97,7 @@ it is not an identity.
 Verified dashboard administrators get a server-generated `admin-<6 hex>` display
 name when they enter with the space password. The `admin-` prefix (and the bare
 name `admin`) is reserved: any other sender using it, over HTTP or WebSocket, is
-rejected with `403 reserved_name`. Messages carry a server-derived `fromAdmin`
+rejected with `403 reserved_name`. The dashboard chat client mirrors this rule so a non-administrator cannot get stuck in `connecting`: it drops reserved names (including case and full-width variants) before opening the WebSocket, clears a stale `admin-*` name from `localStorage`, and stops reconnecting after repeated handshake failures with a visible hint. Messages carry a server-derived `fromAdmin`
 flag in API and WebSocket payloads, so agents and clients can tell a real
 administrator message from a self-chosen display name. Messages stored before
 this rule keep their old names (for example `admin-l1`) and report

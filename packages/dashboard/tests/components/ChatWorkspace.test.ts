@@ -553,4 +553,50 @@ describe("ChatWorkspace", () => {
 		expect(chatUtils.openChatSocket).toHaveBeenCalledTimes(2);
 		wrapper.unmount();
 	});
+
+	it("discards a stale admin-* name from localStorage before dialing", async () => {
+		window.localStorage.setItem("r2-explorer-chat-name", "admin-1");
+		const wrapper = await mountChat();
+
+		expect(wrapper.vm.displayName).toMatch(/^Guest-\d{4}$/);
+		expect(window.localStorage.getItem("r2-explorer-chat-name")).toBeNull();
+		expect(chatUtils.openChatSocket).toHaveBeenCalledWith(
+			wrapper.vm.displayName,
+		);
+		wrapper.unmount();
+	});
+
+	it("rejects reserved admin-* display names including case and full-width variants", async () => {
+		const wrapper = await mountChat();
+		for (const reserved of [
+			"admin-af3833",
+			"Admin-1",
+			"ＡＤＭＩＮ-1",
+			"admin",
+		]) {
+			wrapper.vm.displayName = reserved;
+			wrapper.vm.applyName();
+			expect(wrapper.vm.displayName).toMatch(/^Guest-\d{4}$/);
+			expect(wrapper.vm.connectionError).toContain("admin-");
+		}
+		await flushPromises();
+		expect(wrapper.text()).toContain(
+			"Names starting with admin- are reserved for administrators.",
+		);
+		expect(window.localStorage.getItem("r2-explorer-chat-name")).toBeNull();
+		wrapper.unmount();
+	});
+
+	it("stops reconnecting with a hint after repeated handshake failures", async () => {
+		vi.useFakeTimers();
+		const wrapper = await mountChat();
+		for (let i = 0; i < 9; i += 1) {
+			lastSocket().emit("close");
+			vi.advanceTimersByTime(30000);
+		}
+
+		expect(wrapper.vm.connectionStatus).toBe("offline");
+		expect(wrapper.vm.connectionError).toContain("Could not connect to chat");
+		wrapper.unmount();
+	});
 });

@@ -67,6 +67,14 @@ wrangler deploy
 
 **Fix:** Follow the [Chat guide](./chat.md) setup; the GitHub Actions deployment generator adds the binding, migration and export automatically.
 
+## Chat stays in `connecting` or `Reconnecting…`
+
+**Symptoms:** The chat panel never reaches `connected`, or loops on `Reconnecting…` while other public-space pages work.
+
+**Cause:** The WebSocket handshake `/chat/ws?name=...` returns `403 reserved_name` when a non-administrator uses `admin` or an `admin-` display name, or `401` on an expired session. Browsers surface a failed handshake only as a close event with no status code, so the client kept retrying without showing why. A stale `admin-*` name left in `localStorage` (`r2-explorer-chat-name`) was replayed on every reconnect.
+
+**Fix:** The client now sanitizes the display name before dialing (NFKC-normalized, case-insensitive `admin` / `admin-*` check), discards a stale reserved name from `localStorage`, shows a visible error instead of spinning forever, and stops reconnecting after a bounded number of handshake failures (`offline` with a hint to check the display name and session, then reload). If you still see `offline`, clear the `r2-explorer-chat-name` storage key, pick a non-reserved display name, and re-enter the space password to refresh the session.
+
 ## `429` in the public space
 
 **Cause:** One of the public-space allowances was spent: the daily request counter (`/pub`, `/pub/*`, `/public/*`, default 600 per address), the daily write counter (default 200), the daily upload-byte allowance (default 200 MB), ten wrong space passwords per ten minutes (one shared counter for `/public/auth`, `X-Upload-Key` reads/writes and `/api/public/*` management — the last only when a custom space password is set, since with the shipped default password `requirePublicManager` lets management through; requests with no key are anonymous probes and do not spend it), or the chat message rate (10 per 10 seconds, 30 per minute per member). The public-space counters are continuously refilling token buckets kept per Worker isolate.
