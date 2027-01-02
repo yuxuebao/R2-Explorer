@@ -21,7 +21,8 @@ open, not only the channel on screen:
   their own 2-second toast merge window, counted per channel, so they never
   swallow the toast for the channel on screen or for another channel. Unread
   badges for channels that no longer exist or have been archived are dropped
-  when the channel list refreshes.
+  when the channel list refreshes or when a live channel update reports the
+  channel archived.
 - Still no server push to other pages or closed tabs, no Service Worker and no
   Web Push. Docs updated in `guides/chat.md`, `guides/public-space.md`,
   `guides/troubleshooting.md` and `README.md`.

@@ -150,9 +150,9 @@ disconnected are not replayed as notifications.
   that channel) and increments an unread badge on that channel in the list. The
   badge clears when the channel is opened, and badges for channels that no
   longer exist or have been archived are dropped the next time the channel list
-  refreshes; clicking a desktop notification for another channel switches to it
-  as well. A notice for a channel the list does not know yet refreshes the
-  channel list.
+  refreshes or as soon as a live channel update reports the channel archived;
+  clicking a desktop notification for another channel switches to it as well.
+  A notice for a channel the list does not know yet refreshes the channel list.
 - Desktop notifications are opt-in: **Enable desktop notifications** in the
   **You** card asks the browser for permission, and the switch below it stores
   the preference in `localStorage` under `r2-explorer-chat-notify`. They are

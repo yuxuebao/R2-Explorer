@@ -1297,4 +1297,48 @@ describe("ChatWorkspace", () => {
 			wrapper.unmount();
 		});
 	});
+
+	it("drops an unread badge as soon as a live channel update archives the channel", async () => {
+		await withFocus(true, async () => {
+			vi.mocked(chatUtils.listChatChannels).mockResolvedValue({
+				channels: [
+					{ id: "c1", name: "general", messageCount: 1 },
+					{ id: "c2", name: "ops", messageCount: 0 },
+				],
+			});
+			const wrapper = await mountChat();
+			const socket = await connectSocket(wrapper);
+
+			emitNotice(
+				socket,
+				incoming("n1", "ops news", {
+					channel: "c2",
+					memberId: "other-2",
+					name: "Bob",
+				}),
+				"ops",
+			);
+			await wrapper.vm.$nextTick();
+			expect(wrapper.vm.channelUnread).toEqual({ c2: 1 });
+
+			socket.emit("message", {
+				data: JSON.stringify({
+					type: "channel_updated",
+					channel: {
+						id: "c2",
+						name: "ops",
+						messageCount: 0,
+						archivedAt: "2027-01-02T13:00:00.000Z",
+					},
+				}),
+			});
+			await wrapper.vm.$nextTick();
+
+			expect(wrapper.vm.channels[1].archivedAt).toBeTruthy();
+			expect(wrapper.vm.channelUnread).toEqual({});
+			expect(wrapper.find(".channel-unread").exists()).toBe(false);
+			expect(chatUtils.listChatChannels).toHaveBeenCalledTimes(1);
+			wrapper.unmount();
+		});
+	});
 });

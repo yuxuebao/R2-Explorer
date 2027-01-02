@@ -702,7 +702,10 @@ export default defineComponent({
 					const index = this.channels.findIndex(
 						(channel) => channel.id === updated.id,
 					);
-					if (index >= 0) this.channels.splice(index, 1, updated);
+					if (index >= 0) {
+						this.channels.splice(index, 1, updated);
+						this.pruneChannelUnread();
+					}
 					break;
 				}
 				case "typing":
