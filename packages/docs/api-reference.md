@@ -209,7 +209,7 @@ summary instead of the archive.
 
 ### Multipart upload
 
-Three endpoints implement resumable uploads for large files:
+Four endpoints implement resumable uploads for large files:
 
 #### `POST /api/buckets/:bucket/multipart/create`
 
@@ -227,6 +227,14 @@ Upload one part (raw body). Query: `key` (base64), `uploadId`, `partNumber`
 
 Body: `{ "uploadId": "<id>", "parts": [{ "etag": "<etag>", "partNumber": 1 }],
 "key": "<base64>" }`. Commits the parts into the final object.
+
+#### `POST /api/buckets/:bucket/multipart/abort`
+
+Body: `{ "uploadId": "<id>", "key": "<base64>" }`. Cancels an unfinished
+upload so its parts stop occupying storage; the upload can no longer be
+completed. Returns `{ "success": true }`. An unknown, already completed or
+already aborted upload returns `400`. On the public-space binding the key must
+stay under `share/`, like the other multipart calls.
 
 ## Share links
 

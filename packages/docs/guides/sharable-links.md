@@ -413,10 +413,15 @@ Create permanent public links (no restrictions):
 
 ```javascript
 async function createShareLink(bucket, fileKey, options = {}) {
-  const base64Key = btoa(fileKey);
+  // Keys are base64 of the UTF-8 bytes, percent-encoded as one URL segment:
+  // a Base64 value can contain "/", which would otherwise split the path.
+  const bytes = new TextEncoder().encode(fileKey);
+  const keySegment = encodeURIComponent(
+    btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(''))
+  );
 
   const response = await fetch(
-    `https://your-domain.com/api/buckets/${bucket}/${base64Key}/share`,
+    `https://your-domain.com/api/buckets/${bucket}/${keySegment}/share`,
     {
       method: 'POST',
       headers: {

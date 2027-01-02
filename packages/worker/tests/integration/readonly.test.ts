@@ -112,6 +112,18 @@ describe("Read-only mode (readOnlyMiddleware)", () => {
 			);
 		});
 
+		it("POST multipart/abort", async () => {
+			const request = createTestRequest(
+				`/api/buckets/${BUCKET}/multipart/abort`,
+				"POST",
+				{ uploadId: "readonly-upload", key: b64("readonly-multipart.bin") },
+				{ "Content-Type": "application/json" },
+			);
+			await expectForbidden(
+				await app.fetch(request, env, createExecutionContext()),
+			);
+		});
+
 		it("DELETE share link", async () => {
 			const request = createTestRequest(
 				`/api/buckets/${BUCKET}/share/0123456789`,

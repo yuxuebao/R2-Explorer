@@ -77,6 +77,7 @@ export function R2Explorer(config?: R2ExplorerConfig)
 - `/api/buckets/:bucket/multipart/create` - Start a multipart upload
 - `/api/buckets/:bucket/multipart/upload` - Upload one part
 - `/api/buckets/:bucket/multipart/complete` - Commit the parts
+- `/api/buckets/:bucket/multipart/abort` - Cancel an unfinished multipart upload and free its parts
 - `/api/buckets/:bucket/delete` - Delete objects
 - `/api/buckets/:bucket/:key/head` - Head an object (GET form, for clients that cannot send HEAD)
 - `/api/buckets/:bucket/:key/share` - Create public share link

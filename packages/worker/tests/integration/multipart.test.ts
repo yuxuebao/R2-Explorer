@@ -734,6 +734,171 @@ describe("Multipart Upload Endpoints", () => {
 			expect(await realBucket.head(multipartRecoveryKey(uploadId))).toBeNull();
 		});
 	});
+
+	describe("AbortUpload (POST /api/buckets/:bucket/multipart/abort)", () => {
+		let uploadId: string;
+		let objectKey: string;
+		let base64ObjectKey: string;
+
+		beforeEach(async () => {
+			if (!MY_TEST_BUCKET_1)
+				throw new Error(
+					"MY_TEST_BUCKET_1 not available for AbortUpload beforeEach",
+				);
+			objectKey = "abort-upload-test.dat";
+			base64ObjectKey = btoa(objectKey);
+
+			const createResponse = await app.fetch(
+				createTestRequest(
+					`/api/buckets/${BUCKET_NAME}/multipart/create?key=${encodeURIComponent(base64ObjectKey)}`,
+					"POST",
+					undefined,
+					{ "Content-Type": "application/json" },
+				),
+				env,
+				createExecutionContext(),
+			);
+			const createBody = (await createResponse.json()) as {
+				key: string;
+				uploadId: string;
+			};
+			uploadId = createBody.uploadId;
+		});
+
+		it("aborts an unfinished upload and frees its parts", async () => {
+			const part = await createPart("abandoned part");
+			const uploaded = await app.fetch(
+				createTestRequest(
+					`/api/buckets/${BUCKET_NAME}/multipart/upload?key=${encodeURIComponent(base64ObjectKey)}&uploadId=${uploadId}&partNumber=1`,
+					"POST",
+					part,
+					{
+						"Content-Type": "application/octet-stream",
+						"Content-Length": String(part.size),
+					},
+				),
+				env,
+				createExecutionContext(),
+			);
+			expect(uploaded.status).toBe(200);
+			const { etag } = (await uploaded.json()) as { etag: string };
+			expect(multipartTotal(uploadId)).toBe(part.size);
+
+			const aborted = await app.fetch(
+				createTestRequest(
+					`/api/buckets/${BUCKET_NAME}/multipart/abort`,
+					"POST",
+					{ uploadId, key: base64ObjectKey },
+					{ "Content-Type": "application/json" },
+				),
+				env,
+				createExecutionContext(),
+			);
+			expect(aborted.status).toBe(200);
+			expect(await aborted.json()).toEqual({ success: true });
+
+			// The in-memory part ledger is gone, and the aborted upload can no
+			// longer be committed or leave an object behind.
+			expect(multipartTotal(uploadId)).toBeUndefined();
+			const completed = await app.fetch(
+				createTestRequest(
+					`/api/buckets/${BUCKET_NAME}/multipart/complete`,
+					"POST",
+					{
+						uploadId,
+						key: base64ObjectKey,
+						parts: [{ etag, partNumber: 1 }],
+					},
+					{ "Content-Type": "application/json" },
+				),
+				env,
+				createExecutionContext(),
+			);
+			expect(completed.status).toBe(400);
+			await completed.text();
+			expect(await MY_TEST_BUCKET_1.head(objectKey)).toBeNull();
+		});
+
+		it("drops the snapshot a guarded commit may have left behind", async () => {
+			const recoveryKey = multipartRecoveryKey(uploadId);
+			await MY_TEST_BUCKET_1.put(recoveryKey, "original bytes");
+			expect(await MY_TEST_BUCKET_1.head(recoveryKey)).not.toBeNull();
+
+			const aborted = await app.fetch(
+				createTestRequest(
+					`/api/buckets/${BUCKET_NAME}/multipart/abort`,
+					"POST",
+					{ uploadId, key: base64ObjectKey },
+					{ "Content-Type": "application/json" },
+				),
+				env,
+				createExecutionContext(),
+			);
+			expect(aborted.status).toBe(200);
+			await aborted.text();
+			expect(await MY_TEST_BUCKET_1.head(recoveryKey)).toBeNull();
+		});
+
+		it("should return 400 for a non-existent uploadId", async () => {
+			const aborted = await app.fetch(
+				createTestRequest(
+					`/api/buckets/${BUCKET_NAME}/multipart/abort`,
+					"POST",
+					{ uploadId: "fake-upload-id", key: base64ObjectKey },
+					{ "Content-Type": "application/json" },
+				),
+				env,
+				createExecutionContext(),
+			);
+			expect(aborted.status).toBe(400);
+			expect(await aborted.json()).toEqual({ msg: "Failed to abort upload" });
+		});
+
+		it("should return 400 if key is missing", async () => {
+			const aborted = await app.fetch(
+				createTestRequest(
+					`/api/buckets/${BUCKET_NAME}/multipart/abort`,
+					"POST",
+					{ uploadId },
+					{ "Content-Type": "application/json" },
+				),
+				env,
+				createExecutionContext(),
+			);
+			expect(aborted.status).toBe(400);
+			await aborted.text();
+		});
+
+		it("should return 400 for a malformed key", async () => {
+			const aborted = await app.fetch(
+				createTestRequest(
+					`/api/buckets/${BUCKET_NAME}/multipart/abort`,
+					"POST",
+					{ uploadId, key: "not valid base64!" },
+					{ "Content-Type": "application/json" },
+				),
+				env,
+				createExecutionContext(),
+			);
+			expect(aborted.status).toBe(400);
+			await aborted.text();
+		});
+
+		it("should return 500 for a non-existent bucket", async () => {
+			const aborted = await app.fetch(
+				createTestRequest(
+					"/api/buckets/NON_EXISTENT_BUCKET/multipart/abort",
+					"POST",
+					{ uploadId, key: base64ObjectKey },
+					{ "Content-Type": "application/json" },
+				),
+				env,
+				createExecutionContext(),
+			);
+			expect(aborted.status).toBe(500);
+			await aborted.text();
+		});
+	});
 });
 
 describe("Multipart part budget", () => {

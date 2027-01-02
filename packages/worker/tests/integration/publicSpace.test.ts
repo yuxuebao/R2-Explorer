@@ -2061,6 +2061,57 @@ describe("Public space", () => {
 			expect(await publicBucket.head(key)).toBeNull();
 			expect(await publicBucket.head("share/filler.bin")).not.toBeNull();
 		});
+
+		it("aborts an unfinished upload inside share/", async () => {
+			const app = publicApp();
+			const key = "share/cancel.bin";
+
+			const created = await createUpload(app, key, 10);
+			expect(created.status).toBe(200);
+			const { uploadId } = (await created.json()) as { uploadId: string };
+
+			const part = new Uint8Array(10);
+			const uploaded = await call(
+				app,
+				`/api/buckets/${PUBLIC_BINDING}/multipart/upload?key=${encodeURIComponent(base64(key))}&uploadId=${uploadId}&partNumber=1`,
+				"POST",
+				part,
+				{
+					"Content-Length": String(part.byteLength),
+					"Content-Type": "application/octet-stream",
+				},
+			);
+			expect(uploaded.status).toBe(200);
+			await uploaded.text();
+
+			const aborted = await call(
+				app,
+				`/api/buckets/${PUBLIC_BINDING}/multipart/abort`,
+				"POST",
+				{ uploadId, key: base64(key) },
+				{ "Content-Type": "application/json" },
+			);
+			expect(aborted.status).toBe(200);
+			expect(await aborted.json()).toEqual({ success: true });
+
+			const publicBucket = env[PUBLIC_BINDING] as R2Bucket;
+			expect(await publicBucket.head(key)).toBeNull();
+		});
+
+		it("refuses to abort an upload for a key outside share/", async () => {
+			const app = publicApp();
+
+			const aborted = await call(
+				app,
+				`/api/buckets/${PUBLIC_BINDING}/multipart/abort`,
+				"POST",
+				{ uploadId: "any-upload", key: base64("private.bin") },
+				{ "Content-Type": "application/json" },
+			);
+
+			expect(aborted.status).toBe(400);
+			await aborted.text();
+		});
 	});
 	describe("password gate", () => {
 		const ADMIN = {
