@@ -24,8 +24,9 @@ editor as the private Notes app and reads a separate area under `notes/`,
 markdown only: the file browser hides that folder and the notes view lists
 nothing else, so neither side shows the other's files. Chat keeps its channels
 in a Durable Object and stores attachments under `chat/`; while Chat is open it
-alerts about new messages in the current channel (in-page toast, unseen-message
-counter and optional desktop notifications — see
+alerts about new messages in the open channel and in other channels while the
+chat view is open (in-page toast, unread badges on the channel list,
+unseen-message counter and optional desktop notifications — see
 [Chat notifications](./chat.md#notifications)). The view is selected by
 query parameters (`/public`, `/public?view=notes`, `/public?view=chat`); any
 other path under `/public` is redirected to the page, so a hand-typed

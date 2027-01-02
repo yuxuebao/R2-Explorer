@@ -149,6 +149,21 @@ function emitChatMessage(
 	});
 }
 
+function emitNotice(
+	socket: { emit: (type: string, event: unknown) => void },
+	message: Record<string, unknown>,
+	channelName = "",
+) {
+	socket.emit("message", {
+		data: JSON.stringify({
+			type: "notify",
+			channel: message.channel,
+			channelName,
+			message,
+		}),
+	});
+}
+
 describe("ChatWorkspace", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
@@ -961,6 +976,177 @@ describe("ChatWorkspace", () => {
 			wrapper.vm.selectChannel("c2");
 			expect(wrapper.vm.unseenCount).toBe(0);
 			expect(wrapper.vm.atBottom).toBe(true);
+			wrapper.unmount();
+		});
+	});
+
+	it("shows a toast and an unread badge for another channel and switches on Open", async () => {
+		await withFocus(true, async () => {
+			vi.mocked(chatUtils.listChatChannels).mockResolvedValue({
+				channels: [
+					{ id: "c1", name: "general", messageCount: 1 },
+					{ id: "c2", name: "ops", messageCount: 0 },
+				],
+			});
+			const wrapper = await mountChat();
+			const socket = await connectSocket(wrapper);
+
+			emitNotice(
+				socket,
+				incoming("n1", "deploy done", {
+					channel: "c2",
+					memberId: "other-2",
+					name: "Bob",
+				}),
+				"ops",
+			);
+			await wrapper.vm.$nextTick();
+
+			expect(wrapper.vm.channelUnread).toEqual({ c2: 1 });
+			expect(wrapper.find(".channel-unread").text()).toBe("1");
+			expect(notify).toHaveBeenCalledWith(
+				expect.objectContaining({
+					type: "info",
+					message: "#ops · Bob: deploy done",
+					position: "bottom-right",
+				}),
+			);
+			const toast = notify.mock.calls[notify.mock.calls.length - 1][0] as {
+				actions?: Array<{ handler?: () => void }>;
+			};
+			const open = toast.actions?.[0];
+			expect(open?.handler).toBeTypeOf("function");
+			open?.handler?.();
+			await flushPromises();
+
+			expect(wrapper.vm.activeChannelId).toBe("c2");
+			expect(wrapper.vm.channelUnread).toEqual({});
+			expect(socket.sent).toContainEqual({ type: "subscribe", channel: "c2" });
+			expect(wrapper.find(".channel-unread").exists()).toBe(false);
+			wrapper.unmount();
+		});
+	});
+
+	it("ignores notices for the open channel, own messages and duplicates", async () => {
+		await withFocus(true, async () => {
+			vi.mocked(chatUtils.listChatChannels).mockResolvedValue({
+				channels: [
+					{ id: "c1", name: "general", messageCount: 1 },
+					{ id: "c2", name: "ops", messageCount: 0 },
+				],
+			});
+			const wrapper = await mountChat();
+			const socket = await connectSocket(wrapper);
+
+			emitNotice(
+				socket,
+				incoming("n1", "already shown", { channel: "c1", name: "Bob" }),
+				"general",
+			);
+			emitNotice(
+				socket,
+				incoming("n2", "from my other tab", {
+					channel: "c2",
+					memberId: "me-1",
+					name: "Guest",
+				}),
+				"ops",
+			);
+			const notice = incoming("n3", "hello", {
+				channel: "c2",
+				memberId: "other-2",
+				name: "Bob",
+			});
+			emitNotice(socket, notice, "ops");
+			emitNotice(socket, notice, "ops");
+			await wrapper.vm.$nextTick();
+
+			expect(wrapper.vm.channelUnread).toEqual({ c2: 1 });
+			expect(notify).toHaveBeenCalledTimes(1);
+			expect(notify).toHaveBeenCalledWith(
+				expect.objectContaining({ message: "#ops · Bob: hello" }),
+			);
+			wrapper.unmount();
+		});
+	});
+
+	it("uses a desktop notification for another channel and opens it on click", async () => {
+		vi.mocked(chatUtils.browserNotificationState).mockReturnValue("granted");
+		window.localStorage.setItem("r2-explorer-chat-notify", "on");
+		controlVisibility("hidden");
+		vi.mocked(chatUtils.listChatChannels).mockResolvedValue({
+			channels: [
+				{ id: "c1", name: "general", messageCount: 1 },
+				{ id: "c2", name: "ops", messageCount: 0 },
+			],
+		});
+		const wrapper = await mountChat();
+		const socket = await connectSocket(wrapper);
+
+		emitNotice(
+			socket,
+			incoming("n1", "deploy done", {
+				channel: "c2",
+				memberId: "other-2",
+				name: "Bob",
+			}),
+			"ops",
+		);
+		await wrapper.vm.$nextTick();
+
+		expect(notify).not.toHaveBeenCalled();
+		expect(wrapper.vm.channelUnread).toEqual({ c2: 1 });
+		expect(chatUtils.showBrowserNotification).toHaveBeenCalledWith(
+			expect.objectContaining({
+				title: "#ops · Bob",
+				body: "deploy done",
+				tag: "n1",
+				onClick: expect.any(Function),
+			}),
+		);
+		const options = vi.mocked(chatUtils.showBrowserNotification).mock
+			.calls[0][0] as { onClick?: () => void };
+		options.onClick?.();
+		await flushPromises();
+
+		expect(wrapper.vm.activeChannelId).toBe("c2");
+		expect(wrapper.vm.channelUnread).toEqual({});
+		expect(socket.sent).toContainEqual({ type: "subscribe", channel: "c2" });
+		wrapper.unmount();
+	});
+
+	it("refreshes the channel list when a notice names a channel it does not know", async () => {
+		await withFocus(true, async () => {
+			const wrapper = await mountChat();
+			const socket = await connectSocket(wrapper);
+			expect(wrapper.vm.channels.map((channel) => channel.id)).toEqual(["c1"]);
+
+			vi.mocked(chatUtils.listChatChannels).mockResolvedValue({
+				channels: [
+					{ id: "c1", name: "general", messageCount: 1 },
+					{ id: "c2", name: "ops", messageCount: 3 },
+				],
+			});
+			emitNotice(
+				socket,
+				incoming("n1", "new channel news", {
+					channel: "c2",
+					memberId: "other-2",
+					name: "Bob",
+				}),
+				"ops",
+			);
+			await flushPromises();
+
+			expect(chatUtils.listChatChannels).toHaveBeenCalledTimes(2);
+			expect(wrapper.vm.channels.map((channel) => channel.id)).toEqual([
+				"c1",
+				"c2",
+			]);
+			expect(wrapper.find(".channel-unread").text()).toBe("1");
+			expect(notify).toHaveBeenCalledWith(
+				expect.objectContaining({ message: "#ops · Bob: new channel news" }),
+			);
 			wrapper.unmount();
 		});
 	});

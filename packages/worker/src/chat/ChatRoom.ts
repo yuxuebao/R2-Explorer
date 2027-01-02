@@ -78,6 +78,7 @@ const MAX_BODY_CHARS = 4000;
 const MAX_ATTACHMENT_NAME_CHARS = 255;
 const HISTORY_LIMIT_DEFAULT = 50;
 const HISTORY_LIMIT_MAX = 100;
+const NOTIFY_PREVIEW_CHARS = 80;
 const RATE_SHORT_WINDOW_MS = 10_000;
 const RATE_SHORT_MAX = 10;
 const RATE_LONG_WINDOW_MS = 60_000;
@@ -131,6 +132,28 @@ function jsonResponse(data: unknown, status = 200): Response {
 }
 
 type ChatMessage = ReturnType<typeof messageJson>;
+
+/**
+ * Trimmed message shape for cross-channel notifications, mirroring the
+ * dashboard's `chatMessagePreview()`: at most 80 characters of body, or just
+ * the attachment name. Keys and sizes stay out of the lightweight frame.
+ */
+function noticeJson(message: ChatMessage) {
+	const body = String(message.body ?? "").trim();
+	return {
+		id: message.id,
+		channel: message.channel,
+		memberId: message.memberId,
+		name: message.name,
+		body:
+			body.length > NOTIFY_PREVIEW_CHARS
+				? `${body.slice(0, NOTIFY_PREVIEW_CHARS - 3)}...`
+				: body,
+		attachment: message.attachment ? { name: message.attachment.name } : null,
+		createdAt: message.createdAt,
+		fromAdmin: message.fromAdmin,
+	};
+}
 
 type PostMessageResult =
 	| { message: ChatMessage; duplicate: boolean }
@@ -665,6 +688,7 @@ export class ChatRoom extends DurableObject<AppEnv> {
 					type: "message",
 					message: stored.message,
 				});
+				this.broadcastNotice(stored.message);
 				entry.resolve(stored);
 			} catch (error) {
 				await this.removeAttachment(
@@ -981,6 +1005,7 @@ export class ChatRoom extends DurableObject<AppEnv> {
 					type: "message",
 					message: stored.message,
 				});
+				this.broadcastNotice(stored.message);
 				return stored;
 			} catch (error) {
 				await this.removeAttachment(publicBinding, rawAttachmentKey);
@@ -1260,6 +1285,34 @@ export class ChatRoom extends DurableObject<AppEnv> {
 	private broadcast(channelId: string, payload: unknown, exclude?: WebSocket) {
 		const data = JSON.stringify(payload);
 		for (const { ws } of this.socketsInChannel(channelId, exclude)) {
+			try {
+				ws.send(data);
+			} catch {
+				// A socket that just closed must not fail the sender's request.
+			}
+		}
+	}
+
+	/**
+	 * Tell chat tabs that are subscribed elsewhere that a message was posted:
+	 * they get a lightweight `notify` frame with the channel name and a trimmed
+	 * preview, while the channel's own sockets already received the full
+	 * `message` frame above.
+	 */
+	private broadcastNotice(message: ChatMessage) {
+		const channel = this.row<{ name: string }>(
+			"SELECT name FROM channels WHERE id = ? LIMIT 1",
+			message.channel,
+		);
+		const data = JSON.stringify({
+			type: "notify",
+			channel: message.channel,
+			channelName: channel?.name ?? "",
+			message: noticeJson(message),
+		});
+		for (const ws of this.ctx.getWebSockets()) {
+			const attachment = ws.deserializeAttachment() as SocketAttachment | null;
+			if (!attachment || attachment.channel === message.channel) continue;
 			try {
 				ws.send(data);
 			} catch {

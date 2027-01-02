@@ -116,9 +116,10 @@ The page offers:
   deleted;
 - author deletion of one's own messages, and administrator controls to archive,
   clear or moderate a channel;
-- new-message notifications for the open channel: a bottom-right toast, a
-  floating **N new message(s)** button while scrolled up, and opt-in desktop
-  notifications when the tab is unfocused or hidden.
+- new-message notifications: in-page toasts for the open channel and for other
+  channels while the view is open, unread badges on the channel list, a floating
+  **N new message(s)** button while scrolled up in the open channel, and opt-in
+  desktop notifications when the tab is unfocused or hidden.
 
 The view is selected by query parameter: `/public?view=chat` (a hand-typed
 `/public/chat` redirects there). It is hidden until the space password has been
@@ -126,32 +127,45 @@ accepted and the worker reports `chatEnabled: true` in `/public/config`.
 
 ## Notifications
 
-New-message notifications cover only the channel currently open in the chat view
-(the single WebSocket subscription). There is no server push to other pages or
-to a closed tab, no Service Worker, and no email or Web Push.
+While the chat view is open, new-message notifications cover both the channel on
+screen and other channels. The server sends a full `message` frame only to
+sockets subscribed to that channel and a lightweight `notify` frame (channel id
+and name, sender, 80-character preview) to chat tabs subscribed elsewhere. There
+is still no server push to other pages or to a closed tab, no Service Worker,
+and no email or Web Push; messages that arrive while the page is closed or
+disconnected are not replayed as notifications.
 
-- A message from another member arriving while the tab is focused and the list
-  is scrolled to the bottom appears silently.
+- In the open channel, a message from another member arriving while the tab is
+  focused and the list is scrolled to the bottom appears silently.
 - While scrolled up, an in-page toast (`Alice: preview…`, bottom-right, 4 s)
   appears and a floating **1 new message** / **N new messages** button sits
   above the composer; clicking it jumps to the latest message and clears the
   count. Scrolling back to the bottom also clears it.
-- When the tab is hidden or the window is unfocused, a message from another
-  member still raises a toast by default and increments the unseen count; if a
+- When the tab is hidden or the window is unfocused, a message in the open
+  channel still raises a toast by default and increments the unseen count; if a
   desktop notification is shown, clicking it focuses the window and jumps to the
   latest message.
+- A message in another channel raises an in-page toast even while the tab is
+  focused (`#ops · Alice: preview…`, with an **Open** action that switches to
+  that channel) and increments an unread badge on that channel in the list. The
+  badge clears when the channel is opened; clicking a desktop notification for
+  another channel switches to it as well. A notice for a channel the list does
+  not know yet refreshes the channel list.
 - Desktop notifications are opt-in: **Enable desktop notifications** in the
   **You** card asks the browser for permission, and the switch below it stores
   the preference in `localStorage` under `r2-explorer-chat-notify`. They are
   only shown while the tab is hidden or unfocused; when permission is denied or
-  the API is unavailable, the page falls back to the in-page toast.
+  the API is unavailable, the page falls back to the in-page toast. Their title
+  includes the channel for other-channel notices (`#ops · Alice`).
 - The preview is the same one-line `chatMessagePreview()` used by tests: the
   body trimmed and cut at 80 characters (`...`), or `[file] <name>` for an
-  attachment-only message.
-- Toasts are merged: at most one in-page toast every 2 seconds per tab; the
-  floating button still counts every message.
-- Your own messages (including the `ack` of a message you just sent) never
-  notify.
+  attachment-only message. The `notify` frame is already trimmed to the same 80
+  characters and carries only the attachment name.
+- Toasts are merged: at most one toast every 2 seconds for the open channel and
+  one every 2 seconds for other-channel notices; the floating button and the
+  unread badges still count every message.
+- Your own messages (including the `ack` of a message you just sent, and
+  `notify` frames carrying your own member id) never notify.
 
 Desktop notification previews can be visible on a lock screen or in a screen
 share; turn the switch off on shared machines. Revoke permission from the
@@ -274,8 +288,11 @@ are **plain-text** bodies from `HTTPException`, and read-only `403` is JSON
 
 WebSocket frames are JSON objects with a `type` field: client frames are
 `subscribe`, `history`, `send`, `typing` and `name`; server frames are `welcome`,
-`subscribed`, `history`, `ack`, `message`, `presence`, `typing`,
-`message_deleted`, `channel_cleared`, `channel_updated` and `error`.
+`subscribed`, `history`, `ack`, `message`, `notify`, `presence`, `typing`,
+`message_deleted`, `channel_cleared`, `channel_updated` and `error`. A `notify`
+frame carries `channel` and `channelName` plus a trimmed `message` for sockets
+subscribed to a different channel; the `message` frame stays reserved for the
+subscribed channel.
 
 Administrator routes live under `/api/public/chat/*` and pass through the
 dashboard authentication middleware and `requirePublicManager`:
@@ -316,9 +333,11 @@ and its signed token expires after one day.
 Anyone who knows the space password can read every channel and every message.
 There are no private channels, no message history scoping per person, and display
 names are self-asserted. Treat chat as a shared team room, not a confidential
-channel. New-message notifications are client-side only; if desktop
-notifications are enabled, message previews may appear on a lock screen or in a
-screen share.
+channel. New-message notifications are rendered client-side from WebSocket
+frames; each message also fans out as a small `notify` frame to chat tabs
+subscribed to other channels, so notification traffic grows with the number of
+open chat connections. If desktop notifications are enabled, message previews
+may appear on a lock screen or in a screen share.
 
 Chat runs on the Workers Free Durable Objects allowance: 100,000 requests/day,
 13,000 GB-s compute duration/day, 5 million rows read/day, 100,000 rows written/day

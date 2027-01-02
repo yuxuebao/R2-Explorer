@@ -1277,6 +1277,117 @@ describe("Chat", () => {
 			).toBe(true);
 			ws?.close();
 		});
+
+		it("sends a lightweight notify to sockets subscribed to another channel", async () => {
+			const app = chatApp();
+			const cookie = await login(app);
+			const ctx = {
+				waitUntil() {},
+				passThroughOnException() {},
+			} as never;
+			const created = await request(
+				app,
+				"/chat/channels",
+				"POST",
+				{ name: "ops" },
+				{ Cookie: cookie },
+			);
+			expect(created.status).toBe(201);
+			const channelId = ((await created.json()) as { channel: { id: string } })
+				.channel.id;
+
+			const openSocket = async (name: string) => {
+				const response = await app.fetch(
+					createTestRequest(`/chat/ws?name=${name}`, "GET", undefined, {
+						Cookie: cookie,
+						Upgrade: "websocket",
+					}),
+					env as never,
+					ctx,
+				);
+				expect(response.status).toBe(101);
+				const socket = (response as unknown as { webSocket: WebSocket | null })
+					.webSocket;
+				expect(socket).toBeTruthy();
+				socket?.accept();
+				const events: Array<Record<string, unknown>> = [];
+				socket?.addEventListener("message", (event) => {
+					events.push(
+						JSON.parse(String(event.data)) as Record<string, unknown>,
+					);
+				});
+				return { socket, events };
+			};
+
+			const viewer = await openSocket("Viewer");
+			const poster = await openSocket("Poster");
+			viewer.socket?.send(
+				JSON.stringify({ type: "subscribe", channel: "general" }),
+			);
+			poster.socket?.send(
+				JSON.stringify({ type: "subscribe", channel: channelId }),
+			);
+			await new Promise((resolve) => setTimeout(resolve, 100));
+
+			poster.socket?.send(
+				JSON.stringify({
+					type: "send",
+					clientId: "cross-1",
+					body: "deploy done in ops",
+				}),
+			);
+			await new Promise((resolve) => setTimeout(resolve, 150));
+
+			const notice = viewer.events.find((event) => event.type === "notify") as
+				| {
+						channel?: string;
+						channelName?: string;
+						message?: {
+							channel?: string;
+							body?: string;
+							name?: string;
+						};
+				  }
+				| undefined;
+			expect(notice?.channel).toBe(channelId);
+			expect(notice?.channelName).toBe("ops");
+			expect(notice?.message).toMatchObject({
+				channel: channelId,
+				body: "deploy done in ops",
+				name: "Poster",
+			});
+			expect(viewer.events.some((event) => event.type === "message")).toBe(
+				false,
+			);
+			expect(poster.events.some((event) => event.type === "notify")).toBe(
+				false,
+			);
+			expect(
+				poster.events.some(
+					(event) =>
+						event.type === "message" &&
+						(event.message as { body?: string })?.body === "deploy done in ops",
+				),
+			).toBe(true);
+
+			poster.socket?.send(
+				JSON.stringify({
+					type: "send",
+					clientId: "cross-2",
+					body: "z".repeat(120),
+				}),
+			);
+			await new Promise((resolve) => setTimeout(resolve, 150));
+			const notices = viewer.events.filter(
+				(event) => event.type === "notify",
+			) as Array<{ message?: { body?: string } }>;
+			const longNotice = notices[notices.length - 1];
+			expect(longNotice?.message?.body).toHaveLength(80);
+			expect(longNotice?.message?.body?.endsWith("...")).toBe(true);
+
+			viewer.socket?.close();
+			poster.socket?.close();
+		});
 	});
 
 	describe("administration", () => {

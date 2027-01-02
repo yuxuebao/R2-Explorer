@@ -41,6 +41,11 @@
                   <q-item-label>
                     {{ channel.name }}
                     <q-badge v-if="channel.archivedAt" color="grey" label="archived" />
+                    <q-badge
+                      v-if="channelUnread[channel.id]"
+                      color="red"
+                      class="channel-unread q-ml-xs"
+                    >{{ channelUnread[channel.id] }}</q-badge>
                   </q-item-label>
                   <q-item-label caption>{{ channel.messageCount }} messages</q-item-label>
                 </q-item-section>
@@ -397,9 +402,12 @@ export default defineComponent({
 			notificationState: "unsupported",
 			desktopNotifyOn: false,
 			unseenCount: 0,
+			channelUnread: {},
+			channelRefreshPending: false,
 			atBottom: true,
 			notifiedIds: [],
 			lastToastAt: 0,
+			lastNoticeToastAt: 0,
 			ws: null,
 			reconnectAttempt: 0,
 			reconnectTimer: null,
@@ -626,6 +634,9 @@ export default defineComponent({
 				case "message":
 					this.receiveMessage(payload.message);
 					break;
+				case "notify":
+					this.receiveNotice(payload.message, payload.channelName);
+					break;
 				case "ack": {
 					if (payload.clientId) {
 						this.pending = this.pending.filter(
@@ -786,17 +797,92 @@ export default defineComponent({
 			}
 			this.showInPageToast(message, preview);
 		},
-		showInPageToast(message, preview) {
+		channelLabel(channelId, channelName = "") {
+			const name =
+				channelName ||
+				this.channels.find((channel) => channel.id === channelId)?.name ||
+				"";
+			return name ? `#${name}` : "Another channel";
+		},
+		receiveNotice(message, channelName = "") {
+			if (!message?.id || !message.channel) return;
+			if (message.channel === this.activeChannelId) return;
+			if (this.isOwn(message)) return;
+			if (this.notifiedIds.includes(message.id)) return;
+			this.markNotified(message.id);
+			this.channelUnread = {
+				...this.channelUnread,
+				[message.channel]: (this.channelUnread[message.channel] ?? 0) + 1,
+			};
+			if (!this.channels.some((channel) => channel.id === message.channel)) {
+				void this.refreshChannelsSoon();
+			}
+			this.notifyOtherChannel(message, channelName);
+		},
+		async refreshChannelsSoon() {
+			if (this.channelRefreshPending) return;
+			this.channelRefreshPending = true;
+			try {
+				await this.loadChannels();
+			} finally {
+				this.channelRefreshPending = false;
+			}
+		},
+		notifyOtherChannel(message, channelName) {
+			const preview = chatMessagePreview(message);
+			const label = this.channelLabel(message.channel, channelName);
+			const sender = message.name || "New chat message";
+			if (
+				!this.isPageFocused() &&
+				this.desktopNotifyOn &&
+				this.notificationState === "granted"
+			) {
+				const shown = showBrowserNotification({
+					title: `${label} · ${sender}`,
+					body: preview,
+					tag: message.id,
+					onClick: () => this.selectChannel(message.channel),
+				});
+				if (shown) return;
+			}
+			this.showInPageToast(message, preview, {
+				channelLabel: label,
+				channelId: message.channel,
+			});
+		},
+		showInPageToast(
+			message,
+			preview,
+			{ channelLabel = "", channelId = "" } = {},
+		) {
 			const now = Date.now();
-			if (now - this.lastToastAt < TOAST_MERGE_MS) return;
-			this.lastToastAt = now;
+			// Other-channel notices get their own merge window so they never
+			// swallow the toast for the channel currently on screen.
+			if (channelId) {
+				if (now - this.lastNoticeToastAt < TOAST_MERGE_MS) return;
+				this.lastNoticeToastAt = now;
+			} else {
+				if (now - this.lastToastAt < TOAST_MERGE_MS) return;
+				this.lastToastAt = now;
+			}
 			const name = message.name || "Someone";
-			this.$q.notify({
+			const text = preview ? `${name}: ${preview}` : `${name} sent a message`;
+			const options = {
 				type: "info",
-				message: preview ? `${name}: ${preview}` : `${name} sent a message`,
+				message: channelLabel ? `${channelLabel} · ${text}` : text,
 				position: "bottom-right",
 				timeout: 4000,
-			});
+			};
+			if (channelId) {
+				options.actions = [
+					{
+						label: "Open",
+						color: "white",
+						handler: () => this.selectChannel(channelId),
+					},
+				];
+			}
+			this.$q.notify(options);
 		},
 		onNotificationClick() {
 			if (typeof window !== "undefined" && typeof window.focus === "function") {
@@ -899,6 +985,14 @@ export default defineComponent({
 			this.sendError = "";
 			this.unseenCount = 0;
 			this.atBottom = true;
+			if (this.channelUnread[channelId]) {
+				const next = { ...this.channelUnread };
+				delete next[channelId];
+				this.channelUnread = next;
+			}
+			if (!this.channels.some((channel) => channel.id === channelId)) {
+				void this.loadChannels();
+			}
 			if (this.connected) this.subscribeActive();
 		},
 		async joinOrCreateChannel() {

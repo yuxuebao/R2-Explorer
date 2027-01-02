@@ -77,15 +77,18 @@ wrangler deploy
 
 ## New-message notifications do not appear
 
-**Symptoms:** Another member posts in the open channel but no toast, desktop
-notification or **new messages** button appears.
+**Symptoms:** Another member posts in the open channel or in another channel
+and no toast, desktop notification, unread badge or **new messages** button
+appears.
 
-**Cause:** Notifications are limited to the channel currently open, and the page
-only alerts when the list is scrolled up or the tab is hidden/unfocused. Desktop
-notifications additionally need the browser permission and the switch in the
-**You** card (`r2-explorer-chat-notify` in `localStorage`); messages from your
-own session never notify. There is no Service Worker or Web Push, so a closed tab
-receives nothing.
+**Cause:** Notifications only work while the chat view is open. In the open
+channel the page alerts when the list is scrolled up or the tab is
+hidden/unfocused; messages in other channels raise a toast and an unread badge on
+the channel list even while the tab is focused. Desktop notifications
+additionally need the browser permission and the switch in the **You** card
+(`r2-explorer-chat-notify` in `localStorage`); messages from your own session
+never notify. There is no Service Worker or Web Push, so a closed tab (or a
+disconnected page) receives nothing.
 
 **Fix:** Scroll up in the message list (or hide/unfocus the tab) and confirm
 another member sent the message, click **Enable desktop notifications** in the

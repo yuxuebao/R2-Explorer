@@ -198,7 +198,11 @@ test.describe("public space chat", () => {
 				(_, index) => `line ${index + 1}`,
 			).join("\n");
 			await sendMessage(pageA, longMessage);
-			await expect(pageA.getByText("line 30")).toBeVisible({
+			// The sender briefly shows both the pending bubble and the saved
+			// message until the ack lands; assert on saved messages only.
+			await expect(
+				pageA.locator(".chat-message:not(.pending)").getByText("line 30"),
+			).toBeVisible({
 				timeout: 10_000,
 			});
 
@@ -246,6 +250,59 @@ test.describe("public space chat", () => {
 			await expect(
 				pageB.getByText("ping while scrolled", { exact: true }),
 			).toBeVisible();
+		} finally {
+			await contextA.close();
+			await contextB.close();
+		}
+	});
+
+	test("notifies about another channel and opens it from the toast", async ({
+		browser,
+	}) => {
+		const channelA = uniqueChannel("view");
+		const channelB = uniqueChannel("ping");
+		const contextA = await browser.newContext();
+		const contextB = await browser.newContext();
+		const pageA = await contextA.newPage();
+		const pageB = await contextB.newPage();
+
+		try {
+			await openChat(pageA);
+			await openChat(pageB);
+			const nameA = pageA
+				.locator(".q-card", { hasText: "Display name" })
+				.locator("input");
+			await nameA.fill("Alice");
+			await nameA.press("Enter");
+			const nameB = pageB
+				.locator(".q-card", { hasText: "Display name" })
+				.locator("input");
+			await nameB.fill("Bob");
+			await nameB.press("Enter");
+
+			await createChannel(pageA, channelA);
+			await createChannel(pageB, channelB);
+
+			await sendMessage(pageB, "cross-channel ping");
+
+			const toast = pageA
+				.locator(".q-notification")
+				.filter({ hasText: `#${channelB}` });
+			await expect(toast).toContainText("Bob: cross-channel ping", {
+				timeout: 10_000,
+			});
+			await expect(pageA.locator(".channel-unread")).toHaveText("1", {
+				timeout: 10_000,
+			});
+
+			await toast.getByRole("button", { name: "Open" }).click();
+			await expect(
+				pageA.locator(".chat-panel").getByText(channelB, { exact: true }),
+			).toBeVisible({ timeout: 10_000 });
+			await expect(
+				pageA.getByText("cross-channel ping", { exact: true }),
+			).toBeVisible({ timeout: 10_000 });
+			await expect(pageA.locator(".channel-unread")).toHaveCount(0);
 		} finally {
 			await contextA.close();
 			await contextB.close();
