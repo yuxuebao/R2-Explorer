@@ -18,8 +18,10 @@ open, not only the channel on screen:
   notification title includes the channel (`#ops · Alice`); clicking it switches
   to that channel. Own messages and duplicate ids never notify.
 - Active-channel behaviour is unchanged, except that other-channel notices use
-  their own 2-second toast merge window so they never swallow the toast for the
-  channel on screen.
+  their own 2-second toast merge window, counted per channel, so they never
+  swallow the toast for the channel on screen or for another channel. Unread
+  badges for channels that no longer exist or have been archived are dropped
+  when the channel list refreshes.
 - Still no server push to other pages or closed tabs, no Service Worker and no
   Web Push. Docs updated in `guides/chat.md`, `guides/public-space.md`,
   `guides/troubleshooting.md` and `README.md`.

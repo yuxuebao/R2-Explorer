@@ -1150,4 +1150,151 @@ describe("ChatWorkspace", () => {
 			wrapper.unmount();
 		});
 	});
+
+	it("merges other-channel toasts per channel instead of across channels", async () => {
+		await withFocus(true, async () => {
+			vi.mocked(chatUtils.listChatChannels).mockResolvedValue({
+				channels: [
+					{ id: "c1", name: "general", messageCount: 1 },
+					{ id: "c2", name: "ops", messageCount: 0 },
+					{ id: "c3", name: "dev", messageCount: 0 },
+				],
+			});
+			const wrapper = await mountChat();
+			const socket = await connectSocket(wrapper);
+
+			emitNotice(
+				socket,
+				incoming("n1", "ops first", {
+					channel: "c2",
+					memberId: "other-2",
+					name: "Bob",
+				}),
+				"ops",
+			);
+			emitNotice(
+				socket,
+				incoming("n2", "ops second", {
+					channel: "c2",
+					memberId: "other-2",
+					name: "Bob",
+				}),
+				"ops",
+			);
+			emitNotice(
+				socket,
+				incoming("n3", "dev first", {
+					channel: "c3",
+					memberId: "other-3",
+					name: "Carol",
+				}),
+				"dev",
+			);
+			await wrapper.vm.$nextTick();
+
+			expect(wrapper.vm.channelUnread).toEqual({ c2: 2, c3: 1 });
+			expect(notify).toHaveBeenCalledTimes(2);
+			expect(notify).toHaveBeenNthCalledWith(
+				1,
+				expect.objectContaining({ message: "#ops · Bob: ops first" }),
+			);
+			expect(notify).toHaveBeenNthCalledWith(
+				2,
+				expect.objectContaining({ message: "#dev · Carol: dev first" }),
+			);
+
+			wrapper.vm.noticeToastAt = { c2: Date.now() - 5000 };
+			emitNotice(
+				socket,
+				incoming("n4", "ops third", {
+					channel: "c2",
+					memberId: "other-2",
+					name: "Bob",
+				}),
+				"ops",
+			);
+			await wrapper.vm.$nextTick();
+			expect(notify).toHaveBeenCalledTimes(3);
+			expect(notify).toHaveBeenLastCalledWith(
+				expect.objectContaining({ message: "#ops · Bob: ops third" }),
+			);
+			wrapper.unmount();
+		});
+	});
+
+	it("drops unread badges for channels that disappear or are archived", async () => {
+		await withFocus(true, async () => {
+			vi.mocked(chatUtils.listChatChannels).mockResolvedValue({
+				channels: [
+					{ id: "c1", name: "general", messageCount: 1 },
+					{ id: "c2", name: "ops", messageCount: 0 },
+					{ id: "c3", name: "dev", messageCount: 0 },
+				],
+			});
+			const wrapper = await mountChat();
+			const socket = await connectSocket(wrapper);
+
+			emitNotice(
+				socket,
+				incoming("n1", "ops news", {
+					channel: "c2",
+					memberId: "other-2",
+					name: "Bob",
+				}),
+				"ops",
+			);
+			emitNotice(
+				socket,
+				incoming("n2", "dev news", {
+					channel: "c3",
+					memberId: "other-3",
+					name: "Carol",
+				}),
+				"dev",
+			);
+			await wrapper.vm.$nextTick();
+			expect(wrapper.vm.channelUnread).toEqual({ c2: 1, c3: 1 });
+
+			vi.mocked(chatUtils.listChatChannels).mockResolvedValue({
+				channels: [
+					{ id: "c1", name: "general", messageCount: 1 },
+					{
+						id: "c2",
+						name: "ops",
+						messageCount: 0,
+						archivedAt: "2027-01-02T00:00:00.000Z",
+					},
+				],
+			});
+			await wrapper.vm.loadChannels();
+			await wrapper.vm.$nextTick();
+
+			expect(wrapper.vm.channelUnread).toEqual({});
+			expect(wrapper.find(".channel-unread").exists()).toBe(false);
+			wrapper.unmount();
+		});
+	});
+
+	it("drops an unread badge when the notified channel is missing from the refreshed list", async () => {
+		await withFocus(true, async () => {
+			const wrapper = await mountChat();
+			const socket = await connectSocket(wrapper);
+
+			emitNotice(
+				socket,
+				incoming("n1", "ghost news", {
+					channel: "c9",
+					memberId: "other-9",
+					name: "Ghost",
+				}),
+				"ghost",
+			);
+			await flushPromises();
+
+			expect(chatUtils.listChatChannels).toHaveBeenCalledTimes(2);
+			expect(wrapper.vm.channelUnread).toEqual({});
+			expect(wrapper.find(".channel-unread").exists()).toBe(false);
+			wrapper.unmount();
+		});
+	});
 });

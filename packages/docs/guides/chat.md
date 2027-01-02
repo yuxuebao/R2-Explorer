@@ -148,9 +148,11 @@ disconnected are not replayed as notifications.
 - A message in another channel raises an in-page toast even while the tab is
   focused (`#ops · Alice: preview…`, with an **Open** action that switches to
   that channel) and increments an unread badge on that channel in the list. The
-  badge clears when the channel is opened; clicking a desktop notification for
-  another channel switches to it as well. A notice for a channel the list does
-  not know yet refreshes the channel list.
+  badge clears when the channel is opened, and badges for channels that no
+  longer exist or have been archived are dropped the next time the channel list
+  refreshes; clicking a desktop notification for another channel switches to it
+  as well. A notice for a channel the list does not know yet refreshes the
+  channel list.
 - Desktop notifications are opt-in: **Enable desktop notifications** in the
   **You** card asks the browser for permission, and the switch below it stores
   the preference in `localStorage` under `r2-explorer-chat-notify`. They are
@@ -161,9 +163,10 @@ disconnected are not replayed as notifications.
   body trimmed and cut at 80 characters (`...`), or `[file] <name>` for an
   attachment-only message. The `notify` frame is already trimmed to the same 80
   characters and carries only the attachment name.
-- Toasts are merged: at most one toast every 2 seconds for the open channel and
-  one every 2 seconds for other-channel notices; the floating button and the
-  unread badges still count every message.
+- Toasts are merged: at most one toast every 2 seconds for the open channel, and
+  one every 2 seconds per other channel (a burst in one other channel never
+  hides another channel's toast); the floating button and the unread badges
+  still count every message.
 - Your own messages (including the `ack` of a message you just sent, and
   `notify` frames carrying your own member id) never notify.
 

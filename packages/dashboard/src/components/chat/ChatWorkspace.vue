@@ -407,7 +407,7 @@ export default defineComponent({
 			atBottom: true,
 			notifiedIds: [],
 			lastToastAt: 0,
-			lastNoticeToastAt: 0,
+			noticeToastAt: {},
 			ws: null,
 			reconnectAttempt: 0,
 			reconnectTimer: null,
@@ -520,6 +520,7 @@ export default defineComponent({
 			try {
 				const answer = await listChatChannels();
 				this.channels = answer?.channels ?? [];
+				this.pruneChannelUnread();
 				if (!this.activeChannelId && this.channels.length) {
 					const preferred =
 						this.channels.find((channel) => channel.name === "general") ??
@@ -530,6 +531,19 @@ export default defineComponent({
 			} catch (error) {
 				this.channelError = publicErrorMessage(error);
 			}
+		},
+		pruneChannelUnread() {
+			const next = {};
+			let changed = false;
+			for (const [channelId, count] of Object.entries(this.channelUnread)) {
+				const channel = this.channels.find((entry) => entry.id === channelId);
+				if (channel && !channel.archivedAt) {
+					next[channelId] = count;
+				} else {
+					changed = true;
+				}
+			}
+			if (changed) this.channelUnread = next;
 		},
 		connect() {
 			if (this.destroyed) return;
@@ -856,11 +870,18 @@ export default defineComponent({
 			{ channelLabel = "", channelId = "" } = {},
 		) {
 			const now = Date.now();
-			// Other-channel notices get their own merge window so they never
-			// swallow the toast for the channel currently on screen.
+			// Other-channel notices merge per channel so a burst in one channel
+			// never hides another channel's toast, and they keep their own window
+			// so they never swallow the toast for the channel on screen.
 			if (channelId) {
-				if (now - this.lastNoticeToastAt < TOAST_MERGE_MS) return;
-				this.lastNoticeToastAt = now;
+				if (now - (this.noticeToastAt[channelId] ?? 0) < TOAST_MERGE_MS) {
+					return;
+				}
+				const next = { [channelId]: now };
+				for (const [id, at] of Object.entries(this.noticeToastAt)) {
+					if (id !== channelId && now - at < TOAST_MERGE_MS) next[id] = at;
+				}
+				this.noticeToastAt = next;
 			} else {
 				if (now - this.lastToastAt < TOAST_MERGE_MS) return;
 				this.lastToastAt = now;
