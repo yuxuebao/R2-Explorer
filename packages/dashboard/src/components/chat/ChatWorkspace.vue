@@ -72,6 +72,38 @@
             <div v-if="onlineMembers.length" class="text-caption q-mt-xs">
               {{ onlineMembers.map((member) => member.name).join(", ") }}
             </div>
+            <div class="chat-notify q-mt-sm">
+              <div
+                v-if="notificationState === 'unsupported'"
+                class="text-caption text-grey"
+              >
+                Desktop notifications are not supported in this browser.
+              </div>
+              <div
+                v-else-if="notificationState === 'denied'"
+                class="text-caption text-grey"
+              >
+                Desktop notifications are blocked in your browser settings.
+              </div>
+              <q-toggle
+                v-else-if="notificationState === 'granted'"
+                :model-value="desktopNotifyOn"
+                dense
+                size="sm"
+                label="Desktop notifications"
+                @update:model-value="setDesktopNotify"
+              />
+              <q-btn
+                v-else
+                flat
+                dense
+                no-caps
+                size="sm"
+                color="primary"
+                label="Enable desktop notifications"
+                @click="enableDesktopNotifications"
+              />
+            </div>
           </q-card-section>
         </q-card>
       </div>
@@ -99,7 +131,11 @@
             />
           </q-card-section>
           <q-separator />
-          <div ref="messageList" class="chat-messages q-pa-md">
+          <div
+            ref="messageList"
+            class="chat-messages q-pa-md"
+            @scroll="onMessagesScroll"
+          >
             <div v-if="loadingHistory" class="text-center q-pa-md">
               <q-spinner color="primary" />
             </div>
@@ -181,6 +217,18 @@
             </div>
 
             <div v-if="typingLabel" class="text-caption text-grey">{{ typingLabel }}</div>
+
+            <div v-if="unseenCount > 0" class="new-messages-wrap">
+              <q-btn
+                class="new-messages-btn"
+                color="primary"
+                dense
+                no-caps
+                rounded
+                :label="unseenLabel"
+                @click="jumpToLatest"
+              />
+            </div>
           </div>
           <q-separator />
           <q-card-section>
@@ -236,7 +284,9 @@
 <script>
 import {
 	archiveAdminChatChannel,
+	browserNotificationState,
 	chatAttachmentUrl,
+	chatMessagePreview,
 	checkChatAttachmentAvailable,
 	clearAdminChatChannel,
 	createChatChannel,
@@ -245,6 +295,8 @@ import {
 	generateChatClientId,
 	listChatChannels,
 	openChatSocket,
+	requestBrowserNotificationPermission,
+	showBrowserNotification,
 	uploadChatAttachment,
 } from "src/chatUtils";
 import { publicState } from "src/publicState";
@@ -252,11 +304,15 @@ import { publicErrorMessage, publicStatus } from "src/publicUtils";
 import { defineComponent } from "vue";
 
 const NAME_STORAGE = "r2-explorer-chat-name";
+const NOTIFY_STORAGE = "r2-explorer-chat-notify";
 const RECONNECT_DELAYS = [1000, 2000, 5000, 30000];
 const RESERVED_NAME_ERROR =
 	"Names starting with admin- are reserved for administrators.";
 const TYPING_WINDOW_MS = 4000;
 const MAX_MESSAGE_CHARS = 4000;
+const TOAST_MERGE_MS = 2000;
+const AT_BOTTOM_PX = 40;
+const MAX_NOTIFIED_IDS = 200;
 
 function randomGuestName() {
 	const suffix = Math.floor(1000 + Math.random() * 9000);
@@ -338,6 +394,12 @@ export default defineComponent({
 			typingUsers: {},
 			nowTick: Date.now(),
 			sendError: "",
+			notificationState: "unsupported",
+			desktopNotifyOn: false,
+			unseenCount: 0,
+			atBottom: true,
+			notifiedIds: [],
+			lastToastAt: 0,
 			ws: null,
 			reconnectAttempt: 0,
 			reconnectTimer: null,
@@ -395,6 +457,11 @@ export default defineComponent({
 			if (!names.length) return "";
 			return `${names.join(", ")} ${names.length === 1 ? "is" : "are"} typing…`;
 		},
+		unseenLabel() {
+			return this.unseenCount === 1
+				? "1 new message"
+				: `${this.unseenCount} new messages`;
+		},
 	},
 	watch: {
 		chatEnabled(value) {
@@ -407,6 +474,7 @@ export default defineComponent({
 	},
 	created() {
 		this.destroyed = false;
+		this.initNotifications();
 		if (this.chatEnabled) this.start();
 		this.typingClock = setInterval(() => {
 			this.nowTick = Date.now();
@@ -564,7 +632,9 @@ export default defineComponent({
 							(entry) => entry.clientId !== payload.clientId,
 						);
 					}
-					if (payload.message) this.receiveMessage(payload.message);
+					if (payload.message) {
+						this.receiveMessage(payload.message, { viaAck: true });
+					}
 					break;
 				}
 				case "error": {
@@ -627,10 +697,128 @@ export default defineComponent({
 					break;
 			}
 		},
-		receiveMessage(message) {
+		receiveMessage(message, { viaAck = false } = {}) {
 			if (!message || message.channel !== this.activeChannelId) return;
 			if (this.messages.some((existing) => existing.id === message.id)) return;
 			this.messages.push(message);
+			if (this.isOwn(message)) {
+				this.atBottom = true;
+				this.$nextTick(() => this.scrollToBottom());
+				return;
+			}
+			if (this.atBottom && this.isPageFocused()) {
+				this.$nextTick(() => this.scrollToBottom());
+				return;
+			}
+			if (!viaAck) this.maybeNotify(message);
+			this.unseenCount += 1;
+		},
+		initNotifications() {
+			this.notificationState = browserNotificationState();
+			let stored = false;
+			try {
+				stored = window.localStorage.getItem(NOTIFY_STORAGE) === "on";
+			} catch {
+				// Private browsing can refuse storage; desktop notifications stay off.
+			}
+			this.desktopNotifyOn = this.notificationState === "granted" && stored;
+		},
+		async enableDesktopNotifications() {
+			const result = await requestBrowserNotificationPermission();
+			this.notificationState = result;
+			if (result === "granted") {
+				this.setDesktopNotify(true);
+			} else if (result === "denied") {
+				this.setDesktopNotify(false);
+				this.$q.notify({
+					type: "warning",
+					message:
+						"Desktop notifications are blocked in your browser settings.",
+				});
+			}
+		},
+		setDesktopNotify(on) {
+			this.desktopNotifyOn = Boolean(on);
+			try {
+				if (this.desktopNotifyOn) {
+					window.localStorage.setItem(NOTIFY_STORAGE, "on");
+				} else {
+					window.localStorage.removeItem(NOTIFY_STORAGE);
+				}
+			} catch {
+				// Storage may be unavailable; the switch still works for this page.
+			}
+		},
+		isPageFocused() {
+			const visible = document.visibilityState !== "hidden";
+			let focused = true;
+			if (typeof document.hasFocus === "function") {
+				try {
+					focused = document.hasFocus();
+				} catch {
+					focused = true;
+				}
+			}
+			return visible && focused;
+		},
+		markNotified(id) {
+			this.notifiedIds.push(id);
+			if (this.notifiedIds.length > MAX_NOTIFIED_IDS) {
+				this.notifiedIds.splice(0, this.notifiedIds.length - MAX_NOTIFIED_IDS);
+			}
+		},
+		maybeNotify(message) {
+			if (!message?.id || this.notifiedIds.includes(message.id)) return;
+			this.markNotified(message.id);
+			const preview = chatMessagePreview(message);
+			if (
+				!this.isPageFocused() &&
+				this.desktopNotifyOn &&
+				this.notificationState === "granted"
+			) {
+				const shown = showBrowserNotification({
+					title: message.name || "New chat message",
+					body: preview,
+					tag: message.id,
+					onClick: () => this.onNotificationClick(),
+				});
+				if (shown) return;
+			}
+			this.showInPageToast(message, preview);
+		},
+		showInPageToast(message, preview) {
+			const now = Date.now();
+			if (now - this.lastToastAt < TOAST_MERGE_MS) return;
+			this.lastToastAt = now;
+			const name = message.name || "Someone";
+			this.$q.notify({
+				type: "info",
+				message: preview ? `${name}: ${preview}` : `${name} sent a message`,
+				position: "bottom-right",
+				timeout: 4000,
+			});
+		},
+		onNotificationClick() {
+			if (typeof window !== "undefined" && typeof window.focus === "function") {
+				try {
+					window.focus();
+				} catch {
+					// Browsers may refuse focus without a user gesture.
+				}
+			}
+			this.jumpToLatest();
+		},
+		onMessagesScroll() {
+			const list = this.$refs.messageList;
+			if (!list) return;
+			const distance = list.scrollHeight - list.scrollTop - list.clientHeight;
+			const atBottom = distance <= AT_BOTTOM_PX;
+			this.atBottom = atBottom;
+			if (atBottom && this.unseenCount > 0) this.unseenCount = 0;
+		},
+		jumpToLatest() {
+			this.atBottom = true;
+			this.unseenCount = 0;
 			this.$nextTick(() => this.scrollToBottom());
 		},
 		async onSubscribed() {
@@ -709,6 +897,8 @@ export default defineComponent({
 			this.typingUsers = {};
 			this.onlineMembers = [];
 			this.sendError = "";
+			this.unseenCount = 0;
+			this.atBottom = true;
 			if (this.connected) this.subscribeActive();
 		},
 		async joinOrCreateChannel() {
@@ -1033,5 +1223,17 @@ export default defineComponent({
 .chat-body {
   white-space: pre-wrap;
   word-break: break-word;
+}
+.new-messages-wrap {
+  position: sticky;
+  bottom: 8px;
+  z-index: 2;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.new-messages-btn {
+  pointer-events: auto;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
 }
 </style>

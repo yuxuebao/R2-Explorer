@@ -75,6 +75,24 @@ wrangler deploy
 
 **Fix:** The client now sanitizes the display name before dialing (NFKC-normalized, case-insensitive `admin` / `admin-*` check), discards a stale reserved name from `localStorage`, shows a visible error instead of spinning forever, and stops reconnecting after a bounded number of handshake failures (`offline` with a hint to check the display name and session, then reload). If you still see `offline`, clear the `r2-explorer-chat-name` storage key, pick a non-reserved display name, and re-enter the space password to refresh the session.
 
+## New-message notifications do not appear
+
+**Symptoms:** Another member posts in the open channel but no toast, desktop
+notification or **new messages** button appears.
+
+**Cause:** Notifications are limited to the channel currently open, and the page
+only alerts when the list is scrolled up or the tab is hidden/unfocused. Desktop
+notifications additionally need the browser permission and the switch in the
+**You** card (`r2-explorer-chat-notify` in `localStorage`); messages from your
+own session never notify. There is no Service Worker or Web Push, so a closed tab
+receives nothing.
+
+**Fix:** Scroll up in the message list (or hide/unfocus the tab) and confirm
+another member sent the message, click **Enable desktop notifications** in the
+**You** card and allow notifications for the site, then switch the toggle on. If
+permission was denied, re-allow it in the browser's site settings and reload the
+chat page.
+
 ## `429` in the public space
 
 **Cause:** One of the public-space allowances was spent: the daily request counter (`/pub`, `/pub/*`, `/public/*`, default 600 per address), the daily write counter (default 200), the daily upload-byte allowance (default 200 MB), ten wrong space passwords per ten minutes (one shared counter for `/public/auth`, `X-Upload-Key` reads/writes and `/api/public/*` management — the last only when a custom space password is set, since with the shipped default password `requirePublicManager` lets management through; requests with no key are anonymous probes and do not spend it), or the chat message rate (10 per 10 seconds, 30 per minute per member). The public-space counters are continuously refilling token buckets kept per Worker isolate.

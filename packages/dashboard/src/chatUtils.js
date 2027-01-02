@@ -150,3 +150,79 @@ export function chatMessagePreview(message) {
 	if (message?.attachment?.name) return `[file] ${message.attachment.name}`;
 	return "";
 }
+
+function notificationApi() {
+	const api = globalThis.Notification;
+	return typeof api === "function" ? api : null;
+}
+
+/** Current browser notification permission: unsupported/default/granted/denied. */
+export function browserNotificationState() {
+	const Api = notificationApi();
+	if (!Api) return "unsupported";
+	if (Api.permission === "granted" || Api.permission === "denied") {
+		return Api.permission;
+	}
+	return "default";
+}
+
+/**
+ * Ask the browser for notification permission. Resolves to `unsupported`,
+ * `granted`, `denied` or `default` (prompt dismissed). Handles both the
+ * promise-returning and the legacy callback signature.
+ */
+export function requestBrowserNotificationPermission() {
+	const Api = notificationApi();
+	if (!Api) return Promise.resolve("unsupported");
+	return new Promise((resolve) => {
+		let settled = false;
+		const finish = (permission) => {
+			if (settled) return;
+			settled = true;
+			resolve(
+				permission === "granted" || permission === "denied"
+					? permission
+					: "default",
+			);
+		};
+		try {
+			const result = Api.requestPermission(finish);
+			if (result && typeof result.then === "function") {
+				result.then(finish, () => finish("default"));
+			}
+		} catch {
+			finish("default");
+		}
+	});
+}
+
+/**
+ * Show one desktop notification when permission is already granted. Returns
+ * whether a notification was created; callers fall back when it returns false.
+ */
+export function showBrowserNotification({ title, body, tag, onClick } = {}) {
+	const Api = notificationApi();
+	if (!Api || Api.permission !== "granted") return false;
+	try {
+		const notification = new Api(String(title || "New chat message"), {
+			body: body ? String(body) : "",
+			tag: tag ? String(tag) : undefined,
+		});
+		notification.onclick = () => {
+			try {
+				window.focus();
+			} catch {
+				// Focusing can be refused; the click callback still runs.
+			}
+			try {
+				notification.close?.();
+			} catch {
+				// Already closed.
+			}
+			if (typeof onClick === "function") onClick();
+		};
+		return true;
+	} catch {
+		return false;
+	}
+}

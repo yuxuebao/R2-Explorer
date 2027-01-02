@@ -8,8 +8,15 @@ import { mountWithContext } from "../helpers";
 
 vi.mock("src/chatUtils", () => ({
 	archiveAdminChatChannel: vi.fn(),
-	checkChatAttachmentAvailable: vi.fn(),
+	browserNotificationState: vi.fn(() => "default"),
 	chatAttachmentUrl: vi.fn((key) => `/pub/${key}`),
+	chatMessagePreview: vi.fn((message) => {
+		const body = String(message?.body ?? "").trim();
+		if (body) return body.length > 80 ? `${body.slice(0, 77)}...` : body;
+		if (message?.attachment?.name) return `[file] ${message.attachment.name}`;
+		return "";
+	}),
+	checkChatAttachmentAvailable: vi.fn(),
 	clearAdminChatChannel: vi.fn(),
 	createChatChannel: vi.fn(),
 	deleteChatMessage: vi.fn(),
@@ -17,6 +24,8 @@ vi.mock("src/chatUtils", () => ({
 	generateChatClientId: vi.fn(),
 	listChatChannels: vi.fn(),
 	openChatSocket: vi.fn(),
+	requestBrowserNotificationPermission: vi.fn(),
+	showBrowserNotification: vi.fn(() => true),
 	uploadChatAttachment: vi.fn(),
 }));
 
@@ -79,6 +88,67 @@ function lastSocket() {
 	return results[results.length - 1]?.value;
 }
 
+function controlVisibility(state: "visible" | "hidden") {
+	Object.defineProperty(document, "visibilityState", {
+		configurable: true,
+		get: () => state,
+	});
+}
+
+function restoreVisibility() {
+	delete (document as unknown as Record<string, unknown>).visibilityState;
+}
+
+async function withFocus<T>(
+	value: boolean,
+	callback: () => Promise<T> | T,
+): Promise<T> {
+	const spy = vi.spyOn(document, "hasFocus").mockReturnValue(value);
+	try {
+		return await callback();
+	} finally {
+		spy.mockRestore();
+	}
+}
+
+async function connectSocket(wrapper: Awaited<ReturnType<typeof mountChat>>) {
+	const socket = lastSocket();
+	socket.emit("open");
+	socket.emit("message", {
+		data: JSON.stringify({ type: "welcome", memberId: "me-1" }),
+	});
+	socket.emit("message", {
+		data: JSON.stringify({ type: "subscribed", channel: "c1" }),
+	});
+	await flushPromises();
+	return socket;
+}
+
+function incoming(
+	id: string,
+	body: string,
+	overrides: Record<string, unknown> = {},
+) {
+	return {
+		id,
+		channel: "c1",
+		memberId: "other",
+		name: "Alice",
+		body,
+		createdAt: Date.now(),
+		...overrides,
+	};
+}
+
+function emitChatMessage(
+	socket: { emit: (type: string, event: unknown) => void },
+	message: Record<string, unknown>,
+) {
+	socket.emit("message", {
+		data: JSON.stringify({ type: "message", message }),
+	});
+}
+
 describe("ChatWorkspace", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
@@ -96,11 +166,17 @@ describe("ChatWorkspace", () => {
 			hasMore: false,
 		});
 		vi.mocked(chatUtils.openChatSocket).mockImplementation(() => makeSocket());
+		vi.mocked(chatUtils.browserNotificationState).mockReturnValue("default");
+		vi.mocked(chatUtils.requestBrowserNotificationPermission).mockResolvedValue(
+			"default",
+		);
+		vi.mocked(chatUtils.showBrowserNotification).mockReturnValue(true);
 		notify = vi.fn();
 		dialog = vi.fn(() => ({ onOk: (callback) => callback() }));
 	});
 
 	afterEach(() => {
+		restoreVisibility();
 		vi.useRealTimers();
 	});
 
@@ -598,5 +674,294 @@ describe("ChatWorkspace", () => {
 		expect(wrapper.vm.connectionStatus).toBe("offline");
 		expect(wrapper.vm.connectionError).toContain("Could not connect to chat");
 		wrapper.unmount();
+	});
+
+	it("stays silent for a new message while focused at the bottom", async () => {
+		await withFocus(true, async () => {
+			const wrapper = await mountChat();
+			const socket = await connectSocket(wrapper);
+
+			emitChatMessage(socket, incoming("m1", "hello there"));
+			await wrapper.vm.$nextTick();
+
+			expect(wrapper.vm.messages.map((message) => message.id)).toEqual(["m1"]);
+			expect(wrapper.vm.unseenCount).toBe(0);
+			expect(notify).not.toHaveBeenCalled();
+			expect(chatUtils.showBrowserNotification).not.toHaveBeenCalled();
+			expect(wrapper.find(".new-messages-btn").exists()).toBe(false);
+			wrapper.unmount();
+		});
+	});
+
+	it("shows a toast and a new-messages button while scrolled up", async () => {
+		await withFocus(true, async () => {
+			const wrapper = await mountChat();
+			const socket = await connectSocket(wrapper);
+			wrapper.vm.atBottom = false;
+
+			emitChatMessage(socket, incoming("m1", "hello there"));
+			await wrapper.vm.$nextTick();
+
+			expect(notify).toHaveBeenCalledTimes(1);
+			expect(notify).toHaveBeenCalledWith(
+				expect.objectContaining({
+					type: "info",
+					message: "Alice: hello there",
+					position: "bottom-right",
+				}),
+			);
+			expect(wrapper.vm.unseenCount).toBe(1);
+			expect(wrapper.find(".new-messages-btn").text()).toContain(
+				"1 new message",
+			);
+
+			wrapper.vm.jumpToLatest();
+			await wrapper.vm.$nextTick();
+			expect(wrapper.vm.unseenCount).toBe(0);
+			expect(wrapper.vm.atBottom).toBe(true);
+			expect(wrapper.find(".new-messages-btn").exists()).toBe(false);
+			wrapper.unmount();
+		});
+	});
+
+	it("does not notify for an own message or an acknowledged send", async () => {
+		await withFocus(true, async () => {
+			const wrapper = await mountChat();
+			const socket = await connectSocket(wrapper);
+
+			emitChatMessage(
+				socket,
+				incoming("m1", "from another tab", { memberId: "me-1" }),
+			);
+			wrapper.vm.draft = "mine";
+			wrapper.vm.send();
+			socket.emit("message", {
+				data: JSON.stringify({
+					type: "ack",
+					clientId: "client-1",
+					message: incoming("m2", "mine", {
+						memberId: "me-1",
+						name: "Guest",
+					}),
+				}),
+			});
+			await wrapper.vm.$nextTick();
+
+			expect(notify).not.toHaveBeenCalled();
+			expect(chatUtils.showBrowserNotification).not.toHaveBeenCalled();
+			expect(wrapper.vm.unseenCount).toBe(0);
+			expect(wrapper.vm.messages.map((message) => message.id)).toEqual([
+				"m1",
+				"m2",
+			]);
+			wrapper.unmount();
+		});
+	});
+
+	it("notifies once per message id even if the message arrives again", async () => {
+		await withFocus(true, async () => {
+			const wrapper = await mountChat();
+			const socket = await connectSocket(wrapper);
+			wrapper.vm.atBottom = false;
+			const message = incoming("m1", "hello");
+
+			emitChatMessage(socket, message);
+			emitChatMessage(socket, message);
+			await wrapper.vm.$nextTick();
+			wrapper.vm.messages = wrapper.vm.messages.filter(
+				(existing) => existing.id !== "m1",
+			);
+			emitChatMessage(socket, message);
+			await wrapper.vm.$nextTick();
+
+			expect(notify).toHaveBeenCalledTimes(1);
+			wrapper.unmount();
+		});
+	});
+
+	it("merges in-page toasts for messages arriving within two seconds", async () => {
+		await withFocus(true, async () => {
+			const wrapper = await mountChat();
+			const socket = await connectSocket(wrapper);
+			wrapper.vm.atBottom = false;
+
+			emitChatMessage(socket, incoming("m1", "first"));
+			emitChatMessage(socket, incoming("m2", "second"));
+			await wrapper.vm.$nextTick();
+			expect(notify).toHaveBeenCalledTimes(1);
+			expect(wrapper.vm.unseenCount).toBe(2);
+			expect(wrapper.find(".new-messages-btn").text()).toContain(
+				"2 new messages",
+			);
+
+			wrapper.vm.lastToastAt = Date.now() - 5000;
+			emitChatMessage(socket, incoming("m3", "third"));
+			expect(notify).toHaveBeenCalledTimes(2);
+			expect(notify).toHaveBeenLastCalledWith(
+				expect.objectContaining({ message: "Alice: third" }),
+			);
+			wrapper.unmount();
+		});
+	});
+
+	it("uses a desktop notification when the tab is hidden and notifications are on", async () => {
+		vi.mocked(chatUtils.browserNotificationState).mockReturnValue("granted");
+		window.localStorage.setItem("r2-explorer-chat-notify", "on");
+		controlVisibility("hidden");
+		const wrapper = await mountChat();
+		const socket = await connectSocket(wrapper);
+
+		emitChatMessage(socket, incoming("m1", "hello there"));
+		await wrapper.vm.$nextTick();
+
+		expect(notify).not.toHaveBeenCalled();
+		expect(wrapper.vm.unseenCount).toBe(1);
+		expect(chatUtils.showBrowserNotification).toHaveBeenCalledWith(
+			expect.objectContaining({
+				title: "Alice",
+				body: "hello there",
+				tag: "m1",
+				onClick: expect.any(Function),
+			}),
+		);
+		const options = vi.mocked(chatUtils.showBrowserNotification).mock
+			.calls[0][0] as {
+			onClick?: () => void;
+		};
+		options.onClick?.();
+		await wrapper.vm.$nextTick();
+		expect(wrapper.vm.unseenCount).toBe(0);
+		wrapper.unmount();
+	});
+
+	it("falls back to a toast when the tab is hidden but desktop notifications are off", async () => {
+		vi.mocked(chatUtils.browserNotificationState).mockReturnValue("granted");
+		controlVisibility("hidden");
+		const wrapper = await mountChat();
+		const socket = await connectSocket(wrapper);
+
+		emitChatMessage(socket, incoming("m1", "hello there"));
+		await wrapper.vm.$nextTick();
+
+		expect(chatUtils.showBrowserNotification).not.toHaveBeenCalled();
+		expect(notify).toHaveBeenCalledWith(
+			expect.objectContaining({ message: "Alice: hello there" }),
+		);
+		expect(wrapper.vm.unseenCount).toBe(1);
+		wrapper.unmount();
+	});
+
+	it("falls back to a toast when the page is unfocused without permission", async () => {
+		await withFocus(false, async () => {
+			const wrapper = await mountChat();
+			const socket = await connectSocket(wrapper);
+
+			emitChatMessage(socket, incoming("m1", "hello there"));
+			await wrapper.vm.$nextTick();
+
+			expect(chatUtils.showBrowserNotification).not.toHaveBeenCalled();
+			expect(notify).toHaveBeenCalledWith(
+				expect.objectContaining({ message: "Alice: hello there" }),
+			);
+			expect(wrapper.vm.unseenCount).toBe(1);
+			wrapper.unmount();
+		});
+	});
+
+	it("turns desktop notifications on after permission is granted", async () => {
+		vi.mocked(chatUtils.requestBrowserNotificationPermission).mockResolvedValue(
+			"granted",
+		);
+		const wrapper = await mountChat();
+
+		expect(wrapper.text()).toContain("Enable desktop notifications");
+		await wrapper.vm.enableDesktopNotifications();
+		await wrapper.vm.$nextTick();
+
+		expect(
+			chatUtils.requestBrowserNotificationPermission,
+		).toHaveBeenCalledTimes(1);
+		expect(wrapper.vm.notificationState).toBe("granted");
+		expect(wrapper.vm.desktopNotifyOn).toBe(true);
+		expect(window.localStorage.getItem("r2-explorer-chat-notify")).toBe("on");
+		expect(wrapper.text()).toContain("Desktop notifications");
+		wrapper.unmount();
+	});
+
+	it("explains when desktop notification permission is denied", async () => {
+		vi.mocked(chatUtils.requestBrowserNotificationPermission).mockResolvedValue(
+			"denied",
+		);
+		const wrapper = await mountChat();
+
+		await wrapper.vm.enableDesktopNotifications();
+		await wrapper.vm.$nextTick();
+
+		expect(wrapper.vm.notificationState).toBe("denied");
+		expect(wrapper.vm.desktopNotifyOn).toBe(false);
+		expect(window.localStorage.getItem("r2-explorer-chat-notify")).toBeNull();
+		expect(notify).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "warning",
+				message: expect.stringContaining("blocked"),
+			}),
+		);
+		expect(wrapper.text()).toContain("Desktop notifications are blocked");
+		wrapper.unmount();
+	});
+
+	it("notes when the browser cannot show desktop notifications", async () => {
+		vi.mocked(chatUtils.browserNotificationState).mockReturnValue(
+			"unsupported",
+		);
+		const wrapper = await mountChat();
+
+		expect(wrapper.text()).toContain("not supported in this browser");
+		wrapper.unmount();
+	});
+
+	it("tracks scroll position and clears the unseen count at the bottom or on channel switch", async () => {
+		await withFocus(true, async () => {
+			vi.mocked(chatUtils.listChatChannels).mockResolvedValue({
+				channels: [
+					{ id: "c1", name: "general", messageCount: 1 },
+					{ id: "c2", name: "ops", messageCount: 0 },
+				],
+			});
+			const wrapper = await mountChat();
+			const socket = await connectSocket(wrapper);
+			const list = wrapper.find(".chat-messages").element as HTMLElement;
+			Object.defineProperty(list, "scrollHeight", {
+				configurable: true,
+				value: 1000,
+			});
+			Object.defineProperty(list, "clientHeight", {
+				configurable: true,
+				value: 300,
+			});
+			Object.defineProperty(list, "scrollTop", {
+				configurable: true,
+				writable: true,
+				value: 100,
+			});
+
+			await wrapper.find(".chat-messages").trigger("scroll");
+			expect(wrapper.vm.atBottom).toBe(false);
+
+			emitChatMessage(socket, incoming("m1", "hello"));
+			expect(wrapper.vm.unseenCount).toBe(1);
+
+			list.scrollTop = 700;
+			await wrapper.find(".chat-messages").trigger("scroll");
+			expect(wrapper.vm.atBottom).toBe(true);
+			expect(wrapper.vm.unseenCount).toBe(0);
+
+			wrapper.vm.atBottom = false;
+			wrapper.vm.unseenCount = 2;
+			wrapper.vm.selectChannel("c2");
+			expect(wrapper.vm.unseenCount).toBe(0);
+			expect(wrapper.vm.atBottom).toBe(true);
+			wrapper.unmount();
+		});
 	});
 });

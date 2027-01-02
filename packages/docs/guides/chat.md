@@ -115,11 +115,47 @@ The page offers:
 - attachment upload with progress and a marker when a file has expired or been
   deleted;
 - author deletion of one's own messages, and administrator controls to archive,
-  clear or moderate a channel.
+  clear or moderate a channel;
+- new-message notifications for the open channel: a bottom-right toast, a
+  floating **N new message(s)** button while scrolled up, and opt-in desktop
+  notifications when the tab is unfocused or hidden.
 
 The view is selected by query parameter: `/public?view=chat` (a hand-typed
 `/public/chat` redirects there). It is hidden until the space password has been
 accepted and the worker reports `chatEnabled: true` in `/public/config`.
+
+## Notifications
+
+New-message notifications cover only the channel currently open in the chat view
+(the single WebSocket subscription). There is no server push to other pages or
+to a closed tab, no Service Worker, and no email or Web Push.
+
+- A message from another member arriving while the tab is focused and the list
+  is scrolled to the bottom appears silently.
+- While scrolled up, an in-page toast (`Alice: preview…`, bottom-right, 4 s)
+  appears and a floating **1 new message** / **N new messages** button sits
+  above the composer; clicking it jumps to the latest message and clears the
+  count. Scrolling back to the bottom also clears it.
+- When the tab is hidden or the window is unfocused, a message from another
+  member still raises a toast by default and increments the unseen count; if a
+  desktop notification is shown, clicking it focuses the window and jumps to the
+  latest message.
+- Desktop notifications are opt-in: **Enable desktop notifications** in the
+  **You** card asks the browser for permission, and the switch below it stores
+  the preference in `localStorage` under `r2-explorer-chat-notify`. They are
+  only shown while the tab is hidden or unfocused; when permission is denied or
+  the API is unavailable, the page falls back to the in-page toast.
+- The preview is the same one-line `chatMessagePreview()` used by tests: the
+  body trimmed and cut at 80 characters (`...`), or `[file] <name>` for an
+  attachment-only message.
+- Toasts are merged: at most one in-page toast every 2 seconds per tab; the
+  floating button still counts every message.
+- Your own messages (including the `ack` of a message you just sent) never
+  notify.
+
+Desktop notification previews can be visible on a lock screen or in a screen
+share; turn the switch off on shared machines. Revoke permission from the
+browser's site settings.
 
 ## Channels
 
@@ -280,7 +316,9 @@ and its signed token expires after one day.
 Anyone who knows the space password can read every channel and every message.
 There are no private channels, no message history scoping per person, and display
 names are self-asserted. Treat chat as a shared team room, not a confidential
-channel.
+channel. New-message notifications are client-side only; if desktop
+notifications are enabled, message previews may appear on a lock screen or in a
+screen share.
 
 Chat runs on the Workers Free Durable Objects allowance: 100,000 requests/day,
 13,000 GB-s compute duration/day, 5 million rows read/day, 100,000 rows written/day

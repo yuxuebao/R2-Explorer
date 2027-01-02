@@ -1,5 +1,6 @@
 import {
 	archiveAdminChatChannel,
+	browserNotificationState,
 	chatAttachmentUrl,
 	chatMessagePreview,
 	chatSocketUrl,
@@ -11,12 +12,39 @@ import {
 	fetchChatHistory,
 	listAdminChatChannels,
 	listChatChannels,
+	requestBrowserNotificationPermission,
 	sendChatMessage,
+	showBrowserNotification,
 	uploadChatAttachment,
 } from "src/chatUtils";
 import { publicApi } from "src/publicUtils";
 import { clearSessionToken, storeSessionToken } from "src/sessionToken";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+function stubNotification(permission: string) {
+	const instances: Array<{
+		title: string;
+		options: Record<string, unknown>;
+		onclick: (() => void) | null;
+		close: ReturnType<typeof vi.fn>;
+	}> = [];
+	class FakeNotification {
+		static permission = permission;
+		static requestPermission: (callback?: (result: string) => void) => unknown =
+			vi.fn(() => Promise.resolve(permission));
+		title: string;
+		options: Record<string, unknown>;
+		onclick: (() => void) | null = null;
+		close = vi.fn();
+		constructor(title: string, options: Record<string, unknown> = {}) {
+			this.title = title;
+			this.options = options;
+			instances.push(this);
+		}
+	}
+	vi.stubGlobal("Notification", FakeNotification);
+	return { FakeNotification, instances };
+}
 
 describe("chatUtils", () => {
 	beforeEach(() => {
@@ -24,6 +52,7 @@ describe("chatUtils", () => {
 		window.localStorage.clear();
 	});
 	afterEach(() => {
+		vi.unstubAllGlobals();
 		vi.restoreAllMocks();
 	});
 
@@ -183,5 +212,91 @@ describe("chatUtils", () => {
 			"[file] a.txt",
 		);
 		expect(chatMessagePreview({})).toBe("");
+	});
+
+	it("reports unsupported when the browser has no Notification API", async () => {
+		vi.stubGlobal("Notification", undefined);
+
+		expect(browserNotificationState()).toBe("unsupported");
+		expect(showBrowserNotification({ title: "Alice", body: "hi" })).toBe(false);
+		await expect(requestBrowserNotificationPermission()).resolves.toBe(
+			"unsupported",
+		);
+	});
+
+	it("maps Notification.permission to a state", () => {
+		for (const permission of ["default", "granted", "denied"]) {
+			stubNotification(permission);
+			expect(browserNotificationState()).toBe(permission);
+		}
+	});
+
+	it("resolves permission requests from promises and legacy callbacks", async () => {
+		const { FakeNotification } = stubNotification("default");
+		FakeNotification.requestPermission = vi.fn(() =>
+			Promise.resolve("granted"),
+		);
+		await expect(requestBrowserNotificationPermission()).resolves.toBe(
+			"granted",
+		);
+
+		FakeNotification.requestPermission = vi.fn(
+			(callback?: (result: string) => void) => {
+				callback?.("denied");
+			},
+		);
+		await expect(requestBrowserNotificationPermission()).resolves.toBe(
+			"denied",
+		);
+
+		FakeNotification.requestPermission = vi.fn(() => Promise.resolve("weird"));
+		await expect(requestBrowserNotificationPermission()).resolves.toBe(
+			"default",
+		);
+	});
+
+	it("shows a desktop notification and wires click handling", () => {
+		const { instances } = stubNotification("granted");
+		const onClick = vi.fn();
+		const focus = vi.spyOn(window, "focus").mockImplementation(() => {});
+
+		const shown = showBrowserNotification({
+			title: "Alice",
+			body: "hello there",
+			tag: "m1",
+			onClick,
+		});
+
+		expect(shown).toBe(true);
+		expect(instances).toHaveLength(1);
+		expect(instances[0].title).toBe("Alice");
+		expect(instances[0].options).toEqual({
+			body: "hello there",
+			tag: "m1",
+		});
+
+		instances[0].onclick?.();
+		expect(focus).toHaveBeenCalled();
+		expect(instances[0].close).toHaveBeenCalled();
+		expect(onClick).toHaveBeenCalledTimes(1);
+	});
+
+	it("refuses desktop notifications without permission or when construction fails", () => {
+		stubNotification("default");
+		expect(showBrowserNotification({ title: "Alice", body: "hi" })).toBe(false);
+
+		stubNotification("denied");
+		expect(showBrowserNotification({ title: "Alice", body: "hi" })).toBe(false);
+
+		vi.stubGlobal(
+			"Notification",
+			class {
+				static permission = "granted";
+				constructor() {
+					throw new Error("blocked");
+				}
+			},
+		);
+		expect(showBrowserNotification({ title: "Alice", body: "hi" })).toBe(false);
 	});
 });

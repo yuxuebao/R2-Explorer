@@ -169,6 +169,89 @@ test.describe("public space chat", () => {
 		});
 	});
 
+	test("shows a toast and a new-messages button for a scrolled-up reader", async ({
+		browser,
+	}) => {
+		const channel = uniqueChannel("notify");
+		const contextA = await browser.newContext();
+		const contextB = await browser.newContext();
+		const pageA = await contextA.newPage();
+		const pageB = await contextB.newPage();
+
+		try {
+			await openChat(pageA);
+			await openChat(pageB);
+			const nameA = pageA
+				.locator(".q-card", { hasText: "Display name" })
+				.locator("input");
+			await nameA.fill("Alice");
+			await nameA.press("Enter");
+			const nameB = pageB
+				.locator(".q-card", { hasText: "Display name" })
+				.locator("input");
+			await nameB.fill("Bob");
+			await nameB.press("Enter");
+
+			await createChannel(pageA, channel);
+			const longMessage = Array.from(
+				{ length: 30 },
+				(_, index) => `line ${index + 1}`,
+			).join("\n");
+			await sendMessage(pageA, longMessage);
+			await expect(pageA.getByText("line 30")).toBeVisible({
+				timeout: 10_000,
+			});
+
+			await createChannel(pageB, channel);
+			await expect(pageB.getByText("line 30")).toBeVisible({
+				timeout: 10_000,
+			});
+
+			await pageB.bringToFront();
+			await pageB.evaluate(() => {
+				// Shrink the list below its content and scroll to the top so the
+				// next message reaches a reader who is not at the bottom.
+				const list = document.querySelector(".chat-messages");
+				if (!(list instanceof HTMLElement)) {
+					throw new Error("chat message list not found");
+				}
+				document.hasFocus = () => true;
+				list.style.minHeight = "0";
+				list.style.height = "120px";
+				list.style.maxHeight = "120px";
+				list.scrollTop = 0;
+				list.dispatchEvent(new Event("scroll"));
+			});
+			await expect
+				.poll(() =>
+					pageB.evaluate(() => {
+						const list = document.querySelector(".chat-messages");
+						return list instanceof HTMLElement ? list.scrollTop : -1;
+					}),
+				)
+				.toBe(0);
+
+			await sendMessage(pageA, "ping while scrolled");
+			const button = pageB.locator(".new-messages-btn");
+			await expect(button).toBeVisible({ timeout: 10_000 });
+			await expect(button).toContainText("1 new message");
+			await expect(
+				pageB
+					.locator(".q-notification")
+					.filter({ hasText: "Alice: ping while scrolled" }),
+			).toBeVisible({ timeout: 10_000 });
+
+			await button.click();
+			await expect(button).toHaveCount(0);
+			await expect(
+				pageB.getByText("ping while scrolled", { exact: true }),
+			).toBeVisible();
+		} finally {
+			await contextA.close();
+			await contextB.close();
+		}
+	});
+
 	test("changing the space password invalidates open chat sessions", async ({
 		page,
 		request,
