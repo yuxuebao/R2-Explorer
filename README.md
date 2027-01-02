@@ -78,6 +78,7 @@ R2-Explorer transforms your Cloudflare R2 storage experience with a modern, user
   - Optional second bucket behind a shared space password, with an HttpOnly session cookie
   - Files, Notes and Chat views; members can upload, move and delete with per-address daily quotas
   - Chat channels, attachments stored in the public space, and administrator moderation
+  - New-message alerts while Chat is open: an in-page toast and unseen counter when scrolled up, plus opt-in desktop notifications when the tab is unfocused or hidden
   - Downloads are forced to `attachment` and sandboxed, so nothing uploaded there can run on your domain
 
 ## Public Space
@@ -106,6 +107,15 @@ response keeps an uploaded `.html` or `.svg` inert on your domain. Chat
 attachments live under `share/chat/` and are ordinary public-space files; chat
 messages and channels live in a SQLite Durable Object (`CHAT_ROOM`, see the
 [Chat guide](packages/docs/guides/chat.md)).
+
+While the **Chat** view is open, messages from other members in the channel on
+screen raise an in-page toast, and a floating **new messages** button counts
+what arrived while the list is scrolled up. An optional, opt-in desktop
+notification covers the case where the tab is hidden or unfocused. Notifications
+are client-side only — nothing is pushed to other pages or to a closed tab — and
+desktop previews may be visible on a lock screen. See the
+[Notifications section](packages/docs/guides/chat.md#notifications) of the Chat
+guide.
 
 Defaults are 1 GB of space, 95 MB per file, and four limits the dashboard's
 **Settings** page can change: the space size, plus per-address daily quotas for

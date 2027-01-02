@@ -116,3 +116,13 @@
 - **现象**: Edge 打开 `/public?view=chat` 直接进入且显示 `Guest-7071`，未弹密码门；全新无痕浏览器正常弹门，服务端 `/pub`、`/chat/*` 匿名均 401。
 - **根因**: 管理员从私有页进入 `/public` 时页面自动调用 `POST /api/public/session`，签发的是 7 天 `Max-Age` 的普通访客会话 Cookie；之后即使退出/关闭浏览器，旧 Cookie 仍让页面跳过门禁。
 - **解决方案**: 公开页加载时不再自动调用 `ensurePublicAdminSession()`；Cookie 去掉 `Max-Age` 改为会话级、令牌 TTL 缩短为 1 天并加 `iat` 校验，旧令牌因缺 `iat` 或超期自动失效；管理员改为每次在密码门登录并携带 dashboard 凭据换取 `admin-<short>` 会话（仅当标签页从私有 dashboard 进入 `/public` 时，过门后调用一次 `POST /api/public/session` 升级，匿名直访不发请求以免触发 Basic Auth 弹窗）；同时移除私有页跳转公共页时预置 `admin/authenticated` 的 `privateHint`。
+
+### [2026-12-30] 非管理员残留 `admin-*` 显示名导致聊天握手 403 后无限重连
+- **现象**: 本地 `localStorage` 存有旧 `admin-*` 显示名的非管理员访客进入聊天页后长期停在 connecting，控制台反复出现 WebSocket 握手失败。
+- **根因**: 服务端对保留名（`admin` 或 `admin-` 开头，NFKC 规范化后比较）返回 403，浏览器 WebSocket 只表现为 close，客户端未做前置校验便按退避无限重连。
+- **解决方案**: 客户端拨号前镜像服务端保留名校验（NFKC + trim + 小写），发现残留则清空存储并改用随机 `Guest-xxxx`，同时在页面显示错误提示；握手连续失败有界后停止重连。
+
+### [2027-01-02] happy-dom 中 `document.hasFocus()` 默认为 false 使通知静默用例误判
+- **现象**: `ChatWorkspace` 单测里「页面聚焦且位于底部时新消息不提醒」用例失败，实际走了提醒与未读计数分支。
+- **根因**: happy-dom 的 `document.hasFocus()` 默认返回 `false`；部分测试环境还可能缺少该方法或调用抛错。
+- **解决方案**: 组件的 `isPageFocused()` 对 `hasFocus` 缺失/异常按聚焦处理；单测显式 `vi.spyOn(document, "hasFocus")` 并用 `Object.defineProperty(document, "visibilityState", ...)` 设置可见性，`afterEach` 恢复。

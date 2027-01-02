@@ -21,6 +21,9 @@ features:
   - title: 📁 Flexible R2 Bucket Management
     details: Configure and manage access to multiple R2 buckets with customizable bindings.
     link: /getting-started/add-r2-buckets.md
+  - title: 🌐 Public Space & Chat
+    details: A shared, password-gated space for files, notes and team chat with attachments, moderation and new-message alerts.
+    link: /guides/public-space.md
   - title: ✍️ Read/Write Operations
     details: Enable write operations for file uploads, folder creation, and modifications (default is readonly).
     link: /getting-started/configuration.md#disabling-readonly-mode
