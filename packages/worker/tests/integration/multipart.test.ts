@@ -682,6 +682,79 @@ describe("Multipart Upload Endpoints", () => {
 			expect(await realBucket.head(multipartRecoveryKey(uploadId))).toBeNull();
 		});
 
+		it("drops the copy when the original cannot be restored", async () => {
+			// The commit lands over budget and the copy exists, but putting the
+			// original back fails. `complete()` has consumed the upload, so
+			// abort can never run for it: a copy left here would stay under the
+			// internal prefix forever.
+			resetStorageQuotaCache();
+			endMultipartBudget(uploadId);
+			const realBucket = env.MY_TEST_BUCKET_1;
+			await realBucket.put(objectKey, "ORIGINAL");
+
+			await expect(
+				assertStorageQuota(nearCapBucket(MAX_TOTAL_BYTES), BUCKET_NAME, 1),
+			).rejects.toMatchObject({ status: 413 });
+
+			const proxy = new Proxy(realBucket, {
+				get(target, prop) {
+					if (prop === "resumeMultipartUpload") {
+						return (key: string) => ({
+							complete: async () => {
+								await target.put(key, "REPLACEMENT");
+								return { key, size: 2000, etag: "oversized" };
+							},
+						});
+					}
+					if (prop === "put") {
+						return async (key: string, value: unknown, options?: unknown) => {
+							// The copy itself is written under the recovery key; only
+							// the restore write names the object key.
+							if (key === objectKey) {
+								// Close the snapshot's body: a read left open would
+								// outlive the test's isolated storage frame.
+								const stream = value as { cancel?: () => Promise<void> };
+								await stream.cancel?.();
+								throw new Error("restore failed");
+							}
+							const put = target.put.bind(target) as unknown as (
+								k: string,
+								v: unknown,
+								o?: unknown,
+							) => Promise<unknown>;
+							return put(key, value, options);
+						};
+					}
+					const value = Reflect.get(target, prop, target);
+					return typeof value === "function" ? value.bind(target) : value;
+				},
+			});
+			const proxiedEnv = { ...env, MY_TEST_BUCKET_1: proxy } as typeof env;
+
+			const response = await app.fetch(
+				createTestRequest(
+					`/api/buckets/${BUCKET_NAME}/multipart/complete`,
+					"POST",
+					{
+						key: base64ObjectKey,
+						uploadId,
+						parts: [{ partNumber: part1Number, etag: part1Etag }],
+					},
+					{ "Content-Type": "application/json" },
+				),
+				proxiedEnv,
+				createExecutionContext(),
+			);
+
+			expect(response.status).toBe(507);
+			await response.text();
+
+			// The rejected commit is gone, and so is the copy that could not be
+			// put back.
+			expect(await realBucket.head(objectKey)).toBeNull();
+			expect(await realBucket.head(multipartRecoveryKey(uploadId))).toBeNull();
+		});
+
 		it("drops the copy when the commit fits after all", async () => {
 			// Same unknown-size start, but the bucket has room: the commit is
 			// kept and the copy of the replaced object is removed.

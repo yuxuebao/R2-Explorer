@@ -413,6 +413,9 @@ Create permanent public links (no restrictions):
 
 ```javascript
 async function createShareLink(bucket, fileKey, options = {}) {
+  // A stored key never starts with "/"; drop it the way the dashboard does.
+  if (fileKey && fileKey !== '/' && fileKey.startsWith('/')) fileKey = fileKey.slice(1);
+
   // Keys are base64 of the UTF-8 bytes, percent-encoded as one URL segment:
   // a Base64 value can contain "/", which would otherwise split the path.
   const bytes = new TextEncoder().encode(fileKey);

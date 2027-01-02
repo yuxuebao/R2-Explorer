@@ -52,6 +52,12 @@ export class AbortUpload extends OpenAPIRoute {
 			// Keep R2's internals out of the response; log them for debugging.
 			// A completed or already aborted upload lands here as a 400, and its
 			// in-memory ledger (if any) expires on its own after a day idle.
+			// The recovery copy is left alone on purpose: R2's binding cannot
+			// list uploads, so a failed abort cannot tell "already gone" from a
+			// transient error, and deleting the copy while a complete is still
+			// in flight would take away the original it may need to restore.
+			// `complete()` drops the copy on every exit of its own, so only a
+			// crash after commit can leave one with no upload to abort.
 			console.error(`Aborting upload ${uploadId} for ${key} failed:`, error);
 			return Response.json({ msg: "Failed to abort upload" }, { status: 400 });
 		}

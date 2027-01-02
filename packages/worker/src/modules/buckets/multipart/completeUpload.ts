@@ -240,6 +240,12 @@ export class CompleteUpload extends OpenAPIRoute {
 					adjustStorageUsage(data.params.bucket, -result.size, quotaPrefix);
 				}
 
+				// The upload is consumed by `complete()`, so abort can no longer
+				// run for it. Whether or not the original could be put back, the
+				// copy has no reader left after this answer: drop it here or it
+				// stays under the internal prefix forever.
+				if (recoveryKey) await bucket.delete(recoveryKey).catch(() => {});
+
 				return Response.json(
 					{
 						msg: overObject

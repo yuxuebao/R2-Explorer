@@ -8,6 +8,7 @@ import {
 } from "../../src/foundation/publicSpace";
 import {
 	cachedStorageUsage,
+	multipartTotal,
 	resetMultipartBudgets,
 	resetStorageQuotaCache,
 } from "../../src/foundation/quota";
@@ -2082,7 +2083,8 @@ describe("Public space", () => {
 				},
 			);
 			expect(uploaded.status).toBe(200);
-			await uploaded.text();
+			const { etag } = (await uploaded.json()) as { etag: string };
+			expect(multipartTotal(uploadId)).toBe(part.byteLength);
 
 			const aborted = await call(
 				app,
@@ -2094,23 +2096,72 @@ describe("Public space", () => {
 			expect(aborted.status).toBe(200);
 			expect(await aborted.json()).toEqual({ success: true });
 
+			// The upload is really gone: its part ledger is released and a
+			// commit can no longer turn it into an object.
+			expect(multipartTotal(uploadId)).toBeUndefined();
+			const completed = await call(
+				app,
+				`/api/buckets/${PUBLIC_BINDING}/multipart/complete`,
+				"POST",
+				{ uploadId, key: base64(key), parts: [{ etag, partNumber: 1 }] },
+				{ "Content-Type": "application/json" },
+			);
+			expect(completed.status).toBe(400);
+			await completed.text();
+
 			const publicBucket = env[PUBLIC_BINDING] as R2Bucket;
 			expect(await publicBucket.head(key)).toBeNull();
 		});
 
 		it("refuses to abort an upload for a key outside share/", async () => {
 			const app = publicApp();
+			const key = "share/keep.bin";
 
-			const aborted = await call(
+			// A real upload inside the space: a refusal that merely happened to
+			// return 400 could otherwise pass by also failing to find the upload.
+			const created = await createUpload(app, key, 10);
+			expect(created.status).toBe(200);
+			const { uploadId } = (await created.json()) as { uploadId: string };
+
+			const part = new Uint8Array(10);
+			const uploaded = await call(
+				app,
+				`/api/buckets/${PUBLIC_BINDING}/multipart/upload?key=${encodeURIComponent(base64(key))}&uploadId=${uploadId}&partNumber=1`,
+				"POST",
+				part,
+				{
+					"Content-Length": String(part.byteLength),
+					"Content-Type": "application/octet-stream",
+				},
+			);
+			expect(uploaded.status).toBe(200);
+			const { etag } = (await uploaded.json()) as { etag: string };
+
+			const refused = await call(
 				app,
 				`/api/buckets/${PUBLIC_BINDING}/multipart/abort`,
 				"POST",
-				{ uploadId: "any-upload", key: base64("private.bin") },
+				{ uploadId, key: base64("private.bin") },
 				{ "Content-Type": "application/json" },
 			);
+			expect(refused.status).toBe(400);
+			expect(await refused.text()).toContain("Only files under share/");
 
-			expect(aborted.status).toBe(400);
-			await aborted.text();
+			// The guard answered, not R2: the upload is untouched and still
+			// commits under its own key.
+			expect(multipartTotal(uploadId)).toBe(part.byteLength);
+			const completed = await call(
+				app,
+				`/api/buckets/${PUBLIC_BINDING}/multipart/complete`,
+				"POST",
+				{ uploadId, key: base64(key), parts: [{ etag, partNumber: 1 }] },
+				{ "Content-Type": "application/json" },
+			);
+			expect(completed.status).toBe(200);
+			await completed.text();
+
+			const publicBucket = env[PUBLIC_BINDING] as R2Bucket;
+			expect(await publicBucket.head(key)).not.toBeNull();
 		});
 	});
 	describe("password gate", () => {
